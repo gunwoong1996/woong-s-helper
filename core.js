@@ -1,4 +1,4 @@
-/* rules-version: 14 */
+/* rules-version: 15 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -211,7 +211,7 @@ const T = {
   author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
-  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]'],
+  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]'],
   email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a'],
 };
 const VALID = {
@@ -305,33 +305,68 @@ function pickField(field, cands, samples) {
   return null;
 }
 
-/* ---------- 본문 정제 ---------- */
+/* ---------- 본문 정제 (프로젝트 지침의 제외 항목) ---------- */
+// [이름, 감지 정규식(단락 텍스트), XPath 조건, 짧은 단락에만 적용할 최대 길이]
+const NOISE = [
+  ['해시태그', /^#/, 'starts-with(.,"#")', 0],
+  ['재배포 금지·저작권', /무단\s?전재|재배포|무단전재|ⓒ|©|Copyright|저작권자/i, t => `contains(.,"${(t.match(/무단|재배포|ⓒ|©|Copyright|저작권자/i) || ['무단'])[0]}")`, 200],
+  ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
+  ['사진·영상 출처', /^(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => `starts-with(.,"${t.match(/^(사진|영상|그래픽|이미지)/)[1]}")`, 0],
+  ['자료·출처 표기', /^(자료|출처|출처자료)\s?[:=]/, t => `starts-with(.,"${t.match(/^(자료|출처자료|출처)/)[1]}")`, 0],
+  ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
+  ['기자 더보기', /다른\s?기사|기사\s?더\s?보기|기자의\s?기사/, t => `contains(.,"${t.match(/다른\s?기사|기사\s?더\s?보기|기자의\s?기사/)[0]}")`, 60],
+  ['SNS 링크', /카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/, t => `contains(.,"${t.match(/카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/)[0]}")`, 60],
+  ['후원 문구', /후원\s?(하기|계좌|안내|문의)|정기\s?후원|구독\s?(하기|신청)/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
+  ['추천 키워드', /^(추천\s?키워드|키워드|태그)\s?[:：]/, t => `starts-with(.,"${t.match(/^(추천\s?키워드|키워드|태그)/)[1]}")`, 0],
+  ['광고 문구', /^(광고|AD|\[광고\])/, 'starts-with(.,"광고")', 40],
+  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?$/, 'string-length(.)<25 and contains(.,"기자")', 25],
+  ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
+];
 function refineContent(sel, samples) {
   const notes = [];
-  if (!/\/p$/.test(sel.xpath) || /\|/.test(sel.xpath)) return { xpath: sel.xpath, notes };
-  const conds = [];
-  const allP = sel.nodes.flat();
-  const texts = allP.map(n => n.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  if (texts.some(t => t.startsWith('#'))) conds.push('starts-with(.,"#")');
-  const cr = texts.find(t => /무단|ⓒ|©|Copyright|저작권/i.test(t) && t.length < 120);
-  if (cr) conds.push(`contains(.,"${(cr.match(/무단|ⓒ|©|Copyright|저작권/i) || ['무단'])[0]}")`);
-  const em = texts.find(t => t.length < 80 && /@[\w-]+\.[\w.]+/.test(t));
-  if (em) { const dom = em.match(/@([\w-]+\.[\w.]+)/)[1]; conds.push(`contains(.,"@${dom}")`); }
-  if (texts.some(t => /^(사진|영상)\s?[:=]/.test(t))) conds.push('starts-with(.,"사진")');
-  const imgP = allP.filter(n => n.querySelector && n.querySelector('img'));
-  if (imgP.length && imgP.every(n => n.textContent.trim().length < 120)) conds.push('.//img');
-  const byl = texts.filter(t => /^[가-힣]{2,4}\s?기자\.?$/.test(t));
-  if (byl.length) conds.push('string-length(.)<12 and contains(.,"기자")');
-  // 컨테이너에 직접 텍스트 노드가 있는지
-  const cont = sel.xpath.replace(/\/p$/, '');
-  const tn = samples.map(s => xp(s.doc, cont + '/text()').vals.filter(v => v.length > 30).length);
+  const m = sel.xpath.match(/^(.*)\/(p|text\(\))$/);
+  if (!m || /\|/.test(sel.xpath)) { notes.push(...containerNoise(sel, samples)); return { xpath: sel.xpath, notes }; }
+  const cont = m[1], tail = m[2];
+  const allN = sel.nodes.flat();
+  const texts = allN.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const conds = [], found = [];
+  for (const [name, re, cond, maxLen] of NOISE) {
+    const hit = texts.find(t => re.test(t) && (!maxLen || t.length <= maxLen));
+    if (!hit) continue;
+    let c = typeof cond === 'function' ? cond(hit) : cond;
+    // 본문 단락이 통째로 빠지지 않도록 짧은 단락에만 적용 (지침: contains는 단락 전체를 제거하므로 주의)
+    if (maxLen && !/string-length/.test(c)) c = `(${c} and string-length(.)<${maxLen + 1})`;
+    else if (/ and /.test(c)) c = `(${c})`;
+    if (!conds.includes(c)) { conds.push(c); found.push(`${name}: "${hit.slice(0, 30)}${hit.length > 30 ? '…' : ''}"`); }
+  }
+  if (tail === 'p') {
+    const imgP = allN.filter(n => n.querySelector && n.querySelector('img'));
+    if (imgP.length && imgP.every(n => n.textContent.trim().length < 120)) { conds.push('.//img'); found.push('사진·사진설명 단락'); }
+  }
   let xpath = sel.xpath;
   if (conds.length) xpath = sel.xpath + '[not(' + conds.join(' or ') + ')]';
-  if (tn.some(n => n > 0)) { xpath = xpath + ' | ' + cont + '/text()'; notes.push('본문 일부가 <p> 없이 텍스트로 들어 있어 /text()를 함께 잡았습니다.'); }
-  if (conds.length) notes.push('제외 조건 자동 추가: ' + conds.join(', '));
+  if (tail === 'p') {
+    const tn = samples.map(s => xp(s.doc, cont + '/text()').vals.filter(v => v.length > 30).length);
+    if (tn.some(n => n > 0)) { xpath = xpath + ' | ' + cont + '/text()'; notes.push('본문 일부가 <p> 없이 텍스트로 들어 있어 /text()를 함께 잡았습니다.'); }
+  }
+  if (found.length) notes.push('지침에 따라 제외: ' + found.join(' / '));
+  // 남는 잡음 재검사
+  const after = samples.flatMap(s => xp(s.doc, xpath).vals).filter(Boolean);
+  const left = NOISE.filter(([n, re, , ml]) => after.some(t => re.test(t) && (!ml || t.length <= ml))).map(x => x[0]);
+  if (left.length) notes.push('아직 남은 것으로 보이는 항목: ' + left.join(', ') + ' → 단락 안에 본문과 섞여 있으면 XPath로 분리할 수 없습니다.');
   const first = texts[0] || '';
-  if (/^\[.{2,20}(=|\s)[가-힣]{2,4}\s?기자\]|기자\s?=/.test(first)) notes.push('첫 단락의 [매체=기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다.');
+  if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
   return { xpath, notes };
+}
+// 본문 영역 전체를 잡을 때: 단락 단위로 뺄 수 없으니 섞인 항목만 알려 준다
+function containerNoise(sel, samples) {
+  const notes = [];
+  const allText = sel.per.flat().join(' ');
+  const left = NOISE.filter(([n, re]) => n !== '끝 기자명' && n !== '해시태그' && new RegExp(re.source.replace(/^\^/, ''), re.flags).test(allText)).map(x => x[0]);
+  const caps = samples.some(s => sel.xpath && xp(s.doc, sel.xpath + '//figcaption').vals.length);
+  if (caps) notes.push(`사진 설명(figcaption)이 섞여 있습니다 → nocontent: ${sel.xpath}//figcaption`);
+  if (left.length) notes.push('본문 영역 안에 섞인 것으로 보이는 항목: ' + left.join(', ') + ' → 데이터에서 확인 후 필요하면 nocontent로 제외하세요.');
+  return notes;
 }
 
 /* ---------- 메인 분석 ---------- */
