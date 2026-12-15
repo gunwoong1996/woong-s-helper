@@ -1,0 +1,666 @@
+/* rules-version: 14 */
+/* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
+'use strict';
+const DAY = 86400000;
+let LOG = () => {};
+
+/* ---------- 네트워크 ---------- */
+async function api(url) {
+  const r = await fetch('/api/fetch?url=' + encodeURIComponent(url) + '&ua=' + encodeURIComponent(window.__UA || ''));
+  const j = await r.json();
+  if (j.b64) {
+    const bin = atob(j.b64); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    j.text = decodeBytes(bytes, j.ct || '');
+  } else j.text = '';
+  return j; // {ok,status,ct,final,text,err,insecure}
+}
+function decodeBytes(bytes, ct) {
+  let cs = (ct.match(/charset=([\w-]+)/i) || [])[1];
+  if (!cs) {
+    const head = new TextDecoder('latin1').decode(bytes.slice(0, 4096));
+    cs = (head.match(/charset=["']?([\w-]+)/i) || [])[1] || (head.match(/encoding=["']([\w-]+)/i) || [])[1];
+  }
+  cs = (cs || 'utf-8').toLowerCase();
+  if (/ks_c_5601|euc-kr|cp949|ksc5601|x-windows-949/.test(cs)) cs = 'euc-kr';
+  try { return new TextDecoder(cs).decode(bytes); } catch (e) { return new TextDecoder('utf-8').decode(bytes); }
+}
+async function pool(items, n, fn) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (i < items.length) { const k = i++; try { out[k] = await fn(items[k], k); } catch (e) { out[k] = { error: String(e) }; } }
+  }));
+  return out;
+}
+
+/* ---------- 파싱 유틸 ---------- */
+const parseHTML = t => new DOMParser().parseFromString(t, 'text/html');
+function parseXML(t) {
+  const d = new DOMParser().parseFromString(t, 'text/xml');
+  return d.getElementsByTagName('parsererror').length ? null : d;
+}
+function xp(doc, expr) {
+  try {
+    let r = doc.evaluate(expr, doc, null, XPathResult.ANY_TYPE, null);
+    if (r.resultType === XPathResult.STRING_TYPE) return { ok: true, vals: r.stringValue.trim() ? [r.stringValue.replace(/\s+/g, ' ').trim()] : [], nodes: [], str: true };
+    if (r.resultType === XPathResult.NUMBER_TYPE) return { ok: true, vals: [String(r.numberValue)], nodes: [] };
+    if (r.resultType === XPathResult.BOOLEAN_TYPE) return { ok: true, vals: [String(r.booleanValue)], nodes: [] };
+    r = doc.evaluate(expr, doc, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+    const vals = [], nodes = [];
+    for (let i = 0; i < r.snapshotLength; i++) {
+      const n = r.snapshotItem(i); nodes.push(n);
+      vals.push(((n.nodeType === 2 || n.nodeType === 3) ? n.nodeValue : n.textContent || '').replace(/\s+/g, ' ').trim());
+    }
+    return { ok: true, vals, nodes };
+  } catch (e) { return { ok: false, err: String(e.message || e), vals: [], nodes: [] }; }
+}
+function decodeEnt(s) {
+  return s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+}
+function tagText(b, tag) {
+  const t = tag.replace(':', '\\:');
+  const m = b.match(new RegExp('<' + t + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + t + '>', 'i'));
+  return m ? m[1].replace(/<!\[CDATA\[|\]\]>/g, '').trim() : '';
+}
+function parseDate(s) {
+  if (!s) return null; s = String(s).trim();
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) { const d = Date.parse(s); if (!isNaN(d)) return d; }
+  if (/^[A-Z][a-z]{2},/.test(s) || /GMT$|[+-]\d{4}$/.test(s)) { const d = Date.parse(s); if (!isNaN(d)) return d; }
+  const m = s.match(/(20\d\d|\b\d\d)[-.\/년]\s?(\d{1,2})[-.\/월]\s?(\d{1,2})(?:[^\d]{1,12}?(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    let y = +m[1]; if (y < 100) y += 2000;
+    let h = m[4] ? +m[4] : 0; if (/오후/.test(s) && h < 12) h += 12;
+    const p = x => String(x).padStart(2, '0');
+    const d = Date.parse(`${y}-${p(m[2])}-${p(m[3])}T${p(h)}:${m[5] || '00'}:${m[6] || '00'}+09:00`);
+    if (!isNaN(d)) return d;
+  }
+  const d = Date.parse(s); return isNaN(d) ? null : d;
+}
+const fmt = ms => ms ? new Date(ms + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '-';
+const fmtMD = ms => ms ? new Date(ms + 9 * 3600000).toISOString().slice(5, 10) : '-';
+function safeDec(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
+function abs(href, base) { try { return new URL(href, base).href; } catch (e) { return null; } }
+
+/* ---------- URL 분류 ---------- */
+const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+)/i;
+const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|articleList|\/section\/|\/page\/\d+|\/search|\/login|\/signup|\/register|\/member|\/about|\/privacy|\/terms|\/policy|\/wp-content\/|\/sitemaps?\/|\/rss)/i;
+function classifyUrl(u) {
+  let url; try { url = new URL(u); } catch (e) { return 'bad'; }
+  const p = url.pathname + url.search;
+  if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  if (LIST_RE.test(p)) return 'list';
+  if (ART_RE.test(p)) return 'article';
+  const segs = url.pathname.split('/').filter(Boolean);
+  if (!segs.length) return 'list';
+  const last = safeDec(segs[segs.length - 1]);
+  if (/\d{3,}/.test(last) || last.length >= 12) return 'article';
+  if (segs.length >= 2 && last.length >= 6) return 'article';
+  return 'list';
+}
+
+/* ---------- CMS 판별 ---------- */
+const CMS_RULES = [
+  ['ND소프트', /articleView\.html\?idxno=|\/news\/articleList\.html/],
+  ['jtnews형', /\/news\/article\.html\?no=/],
+  ['list.php 계열', /list\.php\?mcode=|\/news\/view\.php\?idx=/],
+  ['coenworks', /View\.aspx\?No=|List\.aspx\?CNO=/],
+  ['WordPress', /wp-content\/|content="WordPress/i],
+  ['그누보드', /\/bbs\/board\.php\?bo_table=/],
+  ['ICMS', /front\/news\/view\.do/],
+  ['JSP 자체', /news_view\.jsp/],
+  ['Next.js', /\/_next\/static/],
+];
+const detectCMS = html => CMS_RULES.filter(r => r[1].test(html)).map(r => r[0]);
+
+/* ---------- robots.txt ---------- */
+function parseRobots(txt) {
+  const groups = []; let cur = null, lastWasAgent = false; const sitemaps = [];
+  for (let line of txt.split(/\r?\n/)) {
+    line = line.replace(/#.*/, '').trim(); if (!line) continue;
+    const m = line.match(/^([\w-]+)\s*:\s*(.*)$/); if (!m) continue;
+    const k = m[1].toLowerCase(), v = m[2].trim();
+    if (k === 'sitemap') { sitemaps.push(v); continue; }
+    if (k === 'user-agent') { if (!lastWasAgent || !cur) { cur = { agents: [], rules: [] }; groups.push(cur); } cur.agents.push(v.toLowerCase()); lastWasAgent = true; continue; }
+    lastWasAgent = false;
+    if (cur && (k === 'allow' || k === 'disallow')) cur.rules.push({ allow: k === 'allow', path: v });
+  }
+  const star = groups.filter(g => g.agents.includes('*')).flatMap(g => g.rules);
+  const blockedAll = groups.filter(g => g.rules.some(r => !r.allow && r.path === '/')).flatMap(g => g.agents);
+  return { groups, star, blockedAll, sitemaps };
+}
+function robotsAllows(rules, path) {
+  let best = null;
+  for (const r of rules) {
+    if (!r.path) continue;
+    const re = new RegExp('^' + r.path.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\\\$$/, '$'));
+    if (re.test(path) && (!best || r.path.length > best.path.length || (r.path.length === best.path.length && r.allow))) best = r;
+  }
+  return !best || best.allow;
+}
+
+/* ---------- 피드/사이트맵 ---------- */
+function parseFeed(text) {
+  const t = text.slice(0, 4e6); let kind = null;
+  if (/<sitemapindex[\s>]/i.test(t)) kind = 'index';
+  else if (/<urlset[\s>]/i.test(t)) kind = 'urlset';
+  else if (/<rss[\s>]|<rdf:RDF/i.test(t)) kind = 'rss';
+  else if (/<feed[\s>]/i.test(t) && /2005\/Atom/.test(t)) kind = 'atom';
+  if (!kind) return null;
+  const tag = { index: 'sitemap', urlset: 'url', rss: 'item', atom: 'entry' }[kind];
+  const re = new RegExp('<' + tag + '[\\s>][\\s\\S]*?</' + tag + '>', 'gi');
+  const entries = []; let dblEsc = false;
+  for (const m of t.matchAll(re)) {
+    const b = m[0]; let link;
+    if (kind === 'rss') link = tagText(b, 'link') || tagText(b, 'guid');
+    else if (kind === 'atom') link = (b.match(/<link[^>]*href="([^"]+)"/i) || [])[1] || '';
+    else link = tagText(b, 'loc');
+    if (/&amp;amp;/.test(link)) dblEsc = true;
+    const ds = tagText(b, 'pubDate') || tagText(b, 'dc:date') || tagText(b, 'news:publication_date') || tagText(b, 'published') || tagText(b, 'updated') || tagText(b, 'lastmod');
+    entries.push({ link: decodeEnt(link || ''), dateStr: ds, date: parseDate(ds) });
+  }
+  return { kind, entries, dblEsc };
+}
+
+/* ---------- 목록 페이지 XPath 자동 생성 ---------- */
+function buildListXPath(doc, baseUrl, homeHost) {
+  const anchors = [...doc.querySelectorAll('a[href]')];
+  const score = new Map();
+  for (const a of anchors) {
+    const u = abs(a.getAttribute('href'), baseUrl); if (!u) continue;
+    let h; try { h = new URL(u).host; } catch (e) { continue; }
+    if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '') || classifyUrl(u) !== 'article') continue;
+    let p = a.parentElement;
+    for (let lv = 0; lv < 6 && p && p.tagName !== 'BODY'; lv++, p = p.parentElement) {
+      const id = p.getAttribute('id'), cls = p.getAttribute('class');
+      if (!id && !cls) continue;
+      if (id && /^\d|[\s"]/.test(id)) continue;
+      const key = id ? `//${p.tagName.toLowerCase()}[@id="${id}"]` : `//${p.tagName.toLowerCase()}[@class="${cls}"]`;
+      if (cls && /"/.test(cls)) continue;
+      if (!score.has(key)) score.set(key, { set: new Set(), lv });
+      score.get(key).set.add(u);
+      break;
+    }
+  }
+  let best = null;
+  for (const [key, v] of score) if (!best || v.set.size > best.n) best = { key, n: v.set.size };
+  if (!best || best.n < 3) return null;
+  for (const tail of ['/a/@href', '//a/@href']) {
+    const x = best.key + tail; const r = xp(doc, x);
+    const links = r.vals.map(v => abs(v, baseUrl)).filter(Boolean);
+    const arts = links.filter(l => classifyUrl(l) === 'article');
+    if (links.length && arts.length / links.length >= 0.8) return { xpath: x, links: [...new Set(arts)], raw: links.length };
+  }
+  return null;
+}
+
+/* ---------- 기사 날짜 추정(목록용) ---------- */
+function sniffDate(html) {
+  const m1 = html.match(/property="article:published_time"\s+content="([^"]+)"/) || html.match(/"datePublished"\s*:\s*"([^"]+)"/) || html.match(/<time[^>]+datetime="([^"]+)"/);
+  if (m1) return parseDate(m1[1]);
+  const m2 = html.replace(/<[^>]+>/g, ' ').match(/(등록|입력|승인|게재|작성|발행|기사입력|글쓴날)[^0-9]{0,15}((?:20)?\d\d[-.]\d\d[-.]\d\d[ \d:]*)/);
+  return m2 ? parseDate(m2[2]) : null;
+}
+
+/* ---------- 추출정보 후보 ---------- */
+const FIELDS = [
+  ['title', 'title (제목)'], ['author', 'author (기자명)'], ['inserted', 'inserted (게재시간)'],
+  ['content', 'content (본문)'], ['category', 'category (카테고리)'], ['email', 'email (이메일)'],
+];
+const T = {
+  title: ['//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
+  author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
+  content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
+  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]'],
+  email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a'],
+};
+const VALID = {
+  title: v => v.join(' ').length >= 5 && v[0].length <= 300,
+  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]),
+  inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
+  content: v => v.filter(Boolean).join('').length >= 100,
+  category: v => v[0] && v[0].length <= 40,
+  email: v => v.some(x => /[\w.-]+@[\w-]+\.[\w.]+/.test(x)),
+};
+function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; }
+
+function dynamicCandidates(samples) {
+  const c = { title: [], author: [], inserted: [], content: [], category: [], email: [] };
+  const d0 = samples[0].doc, raw0 = samples[0].raw;
+  // JSON-LD datePublished (따옴표 없는 substring)
+  const ld = [...d0.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent).find(t => /datePublished/.test(t));
+  if (ld) {
+    const after = ld.slice(ld.indexOf('datePublished') + 13);
+    const off = after.search(/\d/); const m = after.slice(off).match(/^[^"]+/);
+    if (off > 0 && m) c.inserted.push(`substring(substring-after(//script[@type="application/ld+json"],"datePublished"),${off + 1},${m[0].length})`);
+  }
+  // 단일 h1
+  const h1s = [...d0.querySelectorAll('h1')].filter(h => h.textContent.trim());
+  if (h1s.length === 1) c.title.push('//h1');
+  else h1s.forEach(h => { const cl = h.getAttribute('class'); if (cl && !/sr-only|logo|hidden/.test(cl) && !/"/.test(cl)) c.title.push(`//h1[@class="${cl}"]`); });
+  c.title.push('//meta[@property="og:title"]/@content');
+  // 본문 컨테이너 추정
+  // 본문 컨테이너: <p> 단락형과 <br> 텍스트형을 모두 찾는다
+  const bodies = [];
+  d0.querySelectorAll('div,article,section,td').forEach(el => {
+    let pl = 0, tl = 0;
+    for (const ch of el.childNodes) {
+      if (ch.nodeType === 1 && ch.tagName === 'P') pl += ch.textContent.trim().length;
+      else if (ch.nodeType === 3) tl += ch.nodeValue.trim().length;
+    }
+    if (pl > 150) bodies.push({ el, len: pl, tail: '/p' });
+    if (tl > 150) bodies.push({ el, len: tl, tail: '/text()' });
+  });
+  bodies.sort((a, b) => b.len - a.len);
+  for (const b of bodies.slice(0, 3)) {
+    const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
+    let base = null;
+    if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
+    else if (cl && !/"/.test(cl)) base = /\s/.test(cl.trim()) ? `//${tag}[contains(@class,"${cl.trim().split(/\s+/).sort((a, b) => b.length - a.length)[0]}")]` : `//${tag}[@class="${cl.trim()}"]`;
+    else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
+    if (base) c.content.push(base + b.tail, base);
+  }
+  // 기자명 요소 추정
+  for (const el of d0.querySelectorAll('span,div,p,a,em,strong,li')) {
+    const t = el.textContent.trim();
+    if (t.length > 25 || el.children.length > 2) continue;
+    if (/^[가-힣]{2,4}\s?(기자|특파원|논설위원|객원기자|에디터|칼럼니스트)$/.test(t)) {
+      const cl = el.getAttribute('class');
+      if (cl && !/"/.test(cl)) { c.author.push(`//${el.tagName.toLowerCase()}[@class="${cl}"]`); break; }
+    }
+  }
+  // Cloudflare 이메일
+  if (/__cf_email__/.test(raw0)) c.email.unshift('CF');
+  c.email.push('//a[starts-with(@href,"mailto:") and not(starts-with(@href,"mailto:?"))]/@href');
+  return c;
+}
+
+function pickField(field, cands, samples) {
+  const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
+  const tried = [];
+  for (const x of cands) {
+    if (x === 'CF') {
+      const per = samples.map(s => { const r = xp(s.doc, '//a[@class="__cf_email__"]/@data-cfemail'); return r.vals.map(cfDecode); });
+      const pass = per.filter(v => VALID.email(v)).length;
+      if (pass >= need) return { xpath: '//a[@class="__cf_email__"]', type: 'cfemails', per, pass, tried };
+      continue;
+    }
+    const per = samples.map(s => xp(s.doc, x));
+    if (per.some(r => !r.ok)) { tried.push(x); continue; }
+    const pass = per.filter(r => r.vals.length && VALID[field](r.vals)).length;
+    if (pass >= need && field === 'content') {
+      const cont = x.replace(/\/(p|text\(\))(\[.*\])?$/, '');
+      if (cont !== x) {
+        const low = samples.filter((s, i) => {
+          const full = xp(s.doc, cont).vals.join('').replace(/\s/g, '').length;
+          const got = per[i].vals.join('').replace(/\s/g, '').length;
+          return full > 200 && got / full < 0.6;
+        });
+        if (low.length) { tried.push(x + ' (일부 기사 본문 누락)'); continue; }
+      }
+    }
+    if (pass >= need) return { xpath: x, type: field === 'email' ? 'emails' : field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried };
+    tried.push(x);
+  }
+  return null;
+}
+
+/* ---------- 본문 정제 ---------- */
+function refineContent(sel, samples) {
+  const notes = [];
+  if (!/\/p$/.test(sel.xpath) || /\|/.test(sel.xpath)) return { xpath: sel.xpath, notes };
+  const conds = [];
+  const allP = sel.nodes.flat();
+  const texts = allP.map(n => n.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (texts.some(t => t.startsWith('#'))) conds.push('starts-with(.,"#")');
+  const cr = texts.find(t => /무단|ⓒ|©|Copyright|저작권/i.test(t) && t.length < 120);
+  if (cr) conds.push(`contains(.,"${(cr.match(/무단|ⓒ|©|Copyright|저작권/i) || ['무단'])[0]}")`);
+  const em = texts.find(t => t.length < 80 && /@[\w-]+\.[\w.]+/.test(t));
+  if (em) { const dom = em.match(/@([\w-]+\.[\w.]+)/)[1]; conds.push(`contains(.,"@${dom}")`); }
+  if (texts.some(t => /^(사진|영상)\s?[:=]/.test(t))) conds.push('starts-with(.,"사진")');
+  const imgP = allP.filter(n => n.querySelector && n.querySelector('img'));
+  if (imgP.length && imgP.every(n => n.textContent.trim().length < 120)) conds.push('.//img');
+  const byl = texts.filter(t => /^[가-힣]{2,4}\s?기자\.?$/.test(t));
+  if (byl.length) conds.push('string-length(.)<12 and contains(.,"기자")');
+  // 컨테이너에 직접 텍스트 노드가 있는지
+  const cont = sel.xpath.replace(/\/p$/, '');
+  const tn = samples.map(s => xp(s.doc, cont + '/text()').vals.filter(v => v.length > 30).length);
+  let xpath = sel.xpath;
+  if (conds.length) xpath = sel.xpath + '[not(' + conds.join(' or ') + ')]';
+  if (tn.some(n => n > 0)) { xpath = xpath + ' | ' + cont + '/text()'; notes.push('본문 일부가 <p> 없이 텍스트로 들어 있어 /text()를 함께 잡았습니다.'); }
+  if (conds.length) notes.push('제외 조건 자동 추가: ' + conds.join(', '));
+  const first = texts[0] || '';
+  if (/^\[.{2,20}(=|\s)[가-힣]{2,4}\s?기자\]|기자\s?=/.test(first)) notes.push('첫 단락의 [매체=기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다.');
+  return { xpath, notes };
+}
+
+/* ---------- 메인 분석 ---------- */
+async function analyze(input, progress) {
+  LOG = progress || LOG;
+  const R = { input, notes: [], warns: [], candidates: [] };
+  let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  LOG('홈페이지 접속: ' + url);
+  const home = await api(url);
+  if (!home.ok || home.status >= 400) throw new Error(`홈페이지 접속 실패 (${home.status || ''} ${home.err || ''})`);
+  if (home.insecure) R.warns.push('SSL 인증서 오류가 있어 검증을 건너뛰고 접속했습니다.');
+  const fin = new URL(home.final || url); const origin = fin.origin; const homeHost = fin.host;
+  R.origin = origin; R.homeHost = homeHost;
+  if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
+  R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
+  const homeDoc = parseHTML(home.text);
+
+  // robots
+  LOG('robots.txt 확인');
+  const rb = await api(origin + '/robots.txt');
+  R.robots = { text: rb.ok && rb.status === 200 && !/<html/i.test(rb.text) ? rb.text : '' };
+  const rp = parseRobots(R.robots.text);
+  R.robots.parsed = rp;
+
+  // 후보 탐색
+  const paths = ['/rss/allArticle.xml', '/data/rss/news.xml', '/feed/', '/rss.xml', '/rss', '/sitemap.xml', '/news-sitemap.xml', '/sitemap_news.xml', '/sitemap-news.xml', '/sitemap_googlenews.xml', '/csitemap.xml', '/sitemap_index.xml', '/bbs/rss.php'];
+  const urls = [...new Set(paths.map(p => origin + p).concat(rp.sitemaps.map(s => abs(s, origin)).filter(Boolean)))];
+  // 홈페이지에 노출된 RSS 링크
+  homeDoc.querySelectorAll('link[type*="rss"],link[type*="atom"]').forEach(l => { const u = abs(l.getAttribute('href'), origin); if (u) urls.push(u); });
+  LOG(`RSS/사이트맵 후보 ${urls.length}곳 확인 중`);
+  const feeds = [];
+  const fetched = await pool([...new Set(urls)], 4, async u => ({ u, r: await api(u) }));
+  const indexChildren = [];
+  for (const f of fetched) {
+    if (!f || !f.r || f.r.status !== 200) continue;
+    const pf = parseFeed(f.r.text); if (!pf) continue;
+    if (pf.kind === 'index') {
+      const kids = pf.entries.map(e => e.link).filter(Boolean);
+      const pick = [...kids.filter(k => /news/i.test(k)).slice(0, 2), kids[0], kids[kids.length - 1]].filter(Boolean);
+      pick.forEach(k => indexChildren.push({ k, parent: f.u }));
+      continue;
+    }
+    feeds.push({ url: f.u, ct: f.r.ct, text: f.r.text, ...pf });
+  }
+  const seen = new Set(feeds.map(f => f.url));
+  const kidRes = await pool(indexChildren.filter(c => !seen.has(c.k)).filter((c, i, a) => a.findIndex(x => x.k === c.k) === i), 3, async c => ({ c, r: await api(c.k) }));
+  for (const f of kidRes) {
+    if (!f || !f.r || f.r.status !== 200) continue;
+    const pf = parseFeed(f.r.text); if (!pf || pf.kind === 'index') continue;
+    feeds.push({ url: f.c.k, ct: f.r.ct, text: f.r.text, fromIndex: f.c.parent, ...pf });
+  }
+  // 같은 내용 중복 제거
+  const sig = new Set();
+  for (const f of feeds) {
+    const s = f.kind + f.entries.slice(0, 5).map(e => e.link).join('|');
+    if (sig.has(s)) { f.dup = true; continue; } sig.add(s);
+  }
+  for (const f of feeds.filter(f => !f.dup)) R.candidates.push(feedCandidate(f, homeHost));
+
+  // 목록(Gate/일반) 후보
+  await listCandidates(R, home, homeDoc, origin, homeHost);
+
+  // 점수 및 추천
+  scoreCandidates(R);
+  const best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
+  if (!best) throw new Error('기사 링크를 가진 RSS/사이트맵/목록을 찾지 못했습니다. 전체기사 페이지 URL을 직접 넣어 보세요.');
+  R.best = best;
+  LOG('추천: ' + best.label);
+
+  // 기사 샘플
+  const arts = best.articleLinks.slice();
+  if (classifyUrl(url) === 'article' && !arts.includes(url)) arts.unshift(url);
+  const idxs = [...new Set([0, Math.floor(Math.min(arts.length, best.N || arts.length) / 2), Math.min(arts.length, best.N || arts.length) - 1])].filter(i => i >= 0 && i < arts.length);
+  LOG(`기사 ${idxs.length}건 내려받아 추출정보 검증`);
+  const samples = (await pool(idxs.map(i => arts[i]), 3, async u => { const r = await api(u); return { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }; })).filter(s => s && s.doc && s.status === 200);
+  if (!samples.length) throw new Error('기사 페이지를 열지 못했습니다.');
+  R.samples = samples.map(s => s.url);
+
+  // 고유키/비교제외키
+  keysFromLinks(R, arts.slice(0, 30));
+
+  // AJAX 의심
+  const thin = samples.filter(s => (s.doc.body ? s.doc.body.textContent.replace(/\s+/g, '').length : 0) < 400 || /<div id="(root|__next|app)"><\/div>/.test(s.raw));
+  R.ajax = thin.length === samples.length;
+  if (R.ajax) R.warns.push('기사 원본 소스에 본문이 거의 없습니다. AJAX 렌더링(Article)이 필요할 수 있고, 이 도구의 추출 결과는 부정확할 수 있습니다.');
+
+  // 추출정보
+  const dyn = dynamicCandidates(samples);
+  R.fields = [];
+  for (const [f, label] of FIELDS) {
+    const cands = [...(f === 'email' && dyn.email[0] === 'CF' ? ['CF'] : []), ...T[f], ...dyn[f].filter(x => x !== 'CF')];
+    const sel = pickField(f, [...new Set(cands)], samples);
+    const out = { field: f, label, sel, notes: [] };
+    if (sel && f === 'content') {
+      const ref = refineContent(sel, samples);
+      out.notes.push(...ref.notes);
+      if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
+    }
+    fieldNotes(out, samples, R);
+    R.fields.push(out);
+  }
+  // 주기·메모
+  cycleAndMemo(R);
+  return R;
+}
+
+function feedCandidate(f, homeHost) {
+  const typeName = { rss: 'RSS', atom: 'Atom', urlset: /news|google/i.test(f.url) ? '뉴스 사이트맵' : '사이트맵' }[f.kind];
+  const c = { label: `${typeName} ${new URL(f.url).pathname}`, type: f.kind, typeName, startUrl: f.url, ct: f.ct, notes: [], good: [], fromIndex: f.fromIndex, dblEsc: f.dblEsc };
+  c.total = f.entries.length;
+  const cls = f.entries.map(e => classifyUrl(e.link));
+  c.articleIdx = cls.map((k, i) => k === 'article' ? i : -1).filter(i => i >= 0);
+  c.articleLinks = c.articleIdx.map(i => f.entries[i].link);
+  c.dates = c.articleIdx.map(i => f.entries[i].date);
+  c.hosts = [...new Set(c.articleLinks.map(l => { try { return new URL(l).host; } catch (e) { return ''; } }))];
+  c.hostMatch = c.hosts.length > 0 && c.hosts.every(h => h === homeHost);
+  const nonArt = cls.map((k, i) => k !== 'article' ? i : -1).filter(i => i >= 0);
+  c.prefix = nonArt.length && nonArt.every((v, i) => v === i) ? nonArt.length : 0;
+  c.mixed = nonArt.length > 0 && !c.prefix;
+  c.xmlOk = !!parseXML(f.text);
+  c.xmlText = f.text;
+  c.isXmlCt = /xml|rss|atom/i.test(f.ct || '');
+  stats(c);
+  return c;
+}
+function stats(c) {
+  const ds = c.dates.filter(Boolean);
+  c.newest = ds.length ? Math.max(...ds) : null;
+  c.oldest = ds.length ? Math.min(...ds) : null;
+  const span = c.newest && c.oldest ? (c.newest - c.oldest) / DAY : 0;
+  c.spanDays = span;
+  c.rate = ds.length > 1 && span > 0 ? ds.length / Math.max(span, 0.1) : null;
+  c.usable = c.articleLinks.length > 0;
+}
+
+async function listCandidates(R, home, homeDoc, origin, homeHost) {
+  const cms = R.cms;
+  // list.php 전체기사 itid 스캔
+  if (cms.includes('list.php 계열')) {
+    const ids = new Set([...home.text.matchAll(/itid=(\d+)/g)].map(m => m[1]));
+    for (let i = 1; i <= 25; i++) ids.add(String(i));
+    LOG(`list.php 전체기사 탐색 (itid ${ids.size}개)`);
+    const res = await pool([...ids], 5, async id => {
+      const u = `${origin}/news/list.php?mcode=more&itid=${id}`; const r = await api(u);
+      const d = parseHTML(r.text); const v = xp(d, '//div[@class="basicList"]//dt[@class="title"]/a/@href').vals;
+      const nums = v.map(h => +(h.match(/(\d+)$/) || [])[1]).filter(Boolean);
+      return { id, u, v, nums };
+    });
+    const good = res.filter(r => r && r.nums && r.nums.length >= 5).map(r => {
+      const con = r.nums.slice(0, 10).filter((n, i, a) => i === 0 || a[i - 1] - n === 1).length;
+      return { ...r, top: Math.max(...r.nums), con };
+    }).sort((a, b) => b.top - a.top || b.con - a.con);
+    if (good.length) {
+      const g = good[0];
+      const links = g.v.map(h => abs(h, g.u));
+      R.candidates.push(await htmlCandidate({ label: `전체기사 목록 itid=${g.id}`, type: 'gate', typeName: 'Gate(전체기사)', startUrl: `${origin}/news/list.php?mcode=more&itid=${g.id}&page={page}`, xpath: '//div[@class="basicList"]//dt[@class="title"]/a/@href', links, homeHost, perPage: links.length, extra: `itid ${good.length}개 중 최신 번호가 가장 크고 연속적인 목록 (최대 ${g.top}, 연속 ${g.con}/10)` }));
+    }
+  }
+  // 그누보드 최신글
+  if (cms.includes('그누보드')) {
+    const u = origin + '/bbs/new.php'; const r = await api(u);
+    if (r.status === 200) { const d = parseHTML(r.text); const b = buildListXPath(d, u, homeHost); if (b) R.candidates.push(await htmlCandidate({ label: '그누보드 최신글 /bbs/new.php', type: 'gate', typeName: 'Gate(최신글)', startUrl: origin + '/bbs/new.php?page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 댓글(#c_) 링크는 제외하세요.' })); }
+  }
+  // 전체기사/최신기사 링크
+  const allLinks = [...homeDoc.querySelectorAll('a[href]')].filter(a => /전체\s?기사|최신\s?기사|최신\s?뉴스|전체\s?뉴스/.test(a.textContent)).map(a => abs(a.getAttribute('href'), origin)).filter(Boolean);
+  const listUrls = [...new Set(allLinks)].slice(0, 2);
+  if (cms.includes('ND소프트')) listUrls.push(origin + '/news/articleList.html?view_type=sm');
+  for (const u of [...new Set(listUrls)]) {
+    const r = await api(u); if (r.status !== 200) continue;
+    const b = buildListXPath(parseHTML(r.text), u, homeHost);
+    if (b && R.candidates.some(c => c.articleLinks && c.articleLinks.slice(0, 5).join() === b.links.slice(0, 5).join())) continue;
+    if (b) R.candidates.push(await htmlCandidate({ label: '목록 페이지 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(목록)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length }));
+  }
+  // 홈페이지 자체 (최후 수단)
+  const hb = buildListXPath(homeDoc, origin + '/', homeHost);
+  if (hb) R.candidates.push(await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: origin + '/', xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }));
+}
+async function htmlCandidate(o) {
+  const c = { label: o.label, type: o.type, typeName: o.typeName, startUrl: o.startUrl, xpath: o.xpath, notes: [], good: [], perPage: o.perPage, extra: o.extra };
+  c.articleLinks = [...new Set(o.links)]; c.total = c.articleLinks.length; c.prefix = 0; c.mixed = false; c.isXmlCt = true; c.xmlOk = true;
+  c.hosts = [...new Set(c.articleLinks.map(l => new URL(l).host))]; c.hostMatch = c.hosts.every(h => h === o.homeHost);
+  // 첫/중간/마지막 기사 날짜 추정
+  const pick = [...new Set([0, Math.floor(c.articleLinks.length / 2), c.articleLinks.length - 1])];
+  const ds = await pool(pick.map(i => c.articleLinks[i]), 3, async u => sniffDate((await api(u)).text));
+  c.dates = ds; stats(c);
+  if (c.dates.filter(Boolean).length >= 2 && c.spanDays > 0) c.rate = c.articleLinks.length / Math.max(c.spanDays, 0.1);
+  return c;
+}
+
+function scoreCandidates(R) {
+  const now = Date.now();
+  const bestNewest = Math.max(...R.candidates.filter(c => c.usable && c.newest).map(c => c.newest), 0);
+  for (const c of R.candidates) {
+    if (!c.usable) { c.score = -999; c.notes.push('기사 링크 없음'); continue; }
+    let s = { rss: 50, atom: 45, urlset: /뉴스/.test(c.typeName) ? 42 : 36, gate: 34, html: 30, home: 20 }[c.type] || 20;
+    c.good.push(`${c.typeName} 형식`);
+    if (['rss', 'atom', 'urlset'].includes(c.type)) {
+      if (!c.isXmlCt) { s -= 25; c.notes.push(`Content-Type이 ${c.ct} → 크롤러가 HTML로 읽으면 link가 비는 문제 가능`); }
+      if (!c.xmlOk) { s -= 15; c.notes.push('XML 파싱 오류 (특수문자 등)'); }
+      if (c.dblEsc) { s -= 10; c.notes.push('&amp;amp; 이중 이스케이프 → 링크가 깨질 수 있음'); }
+    }
+    if (!c.hostMatch) { s -= 40; c.notes.push(`기사 링크 도메인(${c.hosts.join(', ')})이 홈페이지(${R.homeHost})와 다름`); } else c.good.push('링크 도메인 = 홈페이지 도메인');
+    if (c.newest && bestNewest && bestNewest - c.newest > DAY) { s -= 30; c.notes.push(`최신 기사 반영이 ${Math.round((bestNewest - c.newest) / DAY)}일 늦음`); }
+    if (c.newest && now - c.newest > 90 * DAY) c.notes.push('최종 기사가 3개월 이상 지남');
+    if (c.mixed) { s -= 20; c.notes.push('기사 외 주소(목록·카테고리)가 중간에 섞여 있음'); }
+    if (c.prefix) { s -= 5; c.notes.push(`앞쪽 ${c.prefix}건은 기사 외 주소 → position()으로 건너뜀`); }
+    if (c.type !== 'gate' && c.type !== 'html' && c.type !== 'home') {
+      if (c.spanDays < 1 && c.total >= 10) { s -= 8; c.notes.push('담긴 범위가 하루 미만 → 주기를 짧게 해야 누락 없음'); }
+      if (c.spanDays >= 2) c.good.push(`약 ${Math.round(c.spanDays)}일치 기사 수록`);
+    }
+    if (c.newest && now - c.newest < 3 * DAY) c.good.push('최신 기사 반영됨 (' + fmt(c.newest) + ')');
+    c.score = s;
+    planRange(c);
+  }
+}
+function planRange(c) {
+  const rate = c.rate || 0;
+  const target = rate >= 50 ? 1.5 : rate >= 15 ? 2.5 : 6;
+  if (['rss', 'atom', 'urlset'].includes(c.type)) {
+    const ds = c.dates; let n = c.articleLinks.length;
+    if (c.newest) {
+      let mn = Infinity;
+      for (let i = 0; i < ds.length; i++) { if (ds[i]) mn = Math.min(mn, ds[i]); if (c.newest - mn >= target * DAY) { n = i + 1; break; } }
+    }
+    const nice = [10, 20, 30, 40, 50, 60, 80, 100, 150, 200, 300];
+    let N = nice.find(x => x >= n) || n; N = Math.min(N, c.articleLinks.length);
+    if (c.articleLinks.length <= 12) N = c.articleLinks.length;
+    c.N = N;
+    const covDs = ds.slice(0, N).filter(Boolean);
+    c.coverDays = covDs.length ? (c.newest - Math.min(...covDs)) / DAY : null;
+    const K = c.prefix;
+    if (c.type === 'rss') c.xpath = `//*[local-name()="item"][position()<=${N}]/*[local-name()="link"]/text()`;
+    else if (c.type === 'atom') c.xpath = `//*[local-name()="entry"][position()<=${N}]/*[local-name()="link"]/@href`;
+    else c.xpath = K ? `//*[local-name()="url"][position()>${K} and position()<=${K + N}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"][position()<=${N}]/*[local-name()="loc"]/text()`;
+    const doc = parseXML(c.xmlText);
+    if (doc) { const r = xp(doc, c.xpath); c.verify = r.vals.length; c.verifyFirst = r.vals[0]; c.verifyLast = r.vals[r.vals.length - 1]; }
+    delete c.xmlText;
+  } else {
+    c.N = c.articleLinks.length;
+    if (c.type === 'gate') {
+      const per = c.perPage || 20; const need = rate ? Math.ceil(rate * 3 / per) : 2;
+      c.pages = Math.min(Math.max(need, 1), 5);
+    }
+    c.coverDays = c.spanDays || null;
+    c.verify = c.articleLinks.length; c.verifyFirst = c.articleLinks[0]; c.verifyLast = c.articleLinks[c.articleLinks.length - 1];
+  }
+}
+
+function keysFromLinks(R, links) {
+  const params = {};
+  for (const l of links) { let u; try { u = new URL(l); } catch (e) { continue; } for (const [k, v] of u.searchParams) (params[k] = params[k] || []).push(v); }
+  const known = ['idxno', 'no', 'idx', 'No', 'ncd', 'articleId', 'nid', 'aid', 'news_id', 'newsid'];
+  let key = null;
+  for (const k of Object.keys(params)) { const vs = params[k]; if (new Set(vs).size > 1 && vs.every(v => /^[\w-]+$/.test(v)) && (known.includes(k) || vs.every(v => /^\d+$/.test(v)))) { if (!key || known.includes(k)) key = k; } }
+  if (params.bo_table) { key = null; R.notes.push('그누보드는 wr_id가 게시판별 번호라 고유키를 비워 둡니다.'); }
+  R.uniqueKey = key;
+  R.excludeKeys = Object.keys(params).filter(k => k !== key && k !== 'bo_table' && k !== 'wr_id');
+}
+
+function fieldNotes(out, samples, R) {
+  const s = out.sel; if (!s) { out.notes.push('자동으로 찾지 못했습니다. 직접 확인이 필요합니다.'); return; }
+  const v0 = s.per.map(v => (v && v[0]) || '');
+  if (out.field === 'inserted') {
+    if (v0.some(v => /Z$|\+00:00$|GMT/.test(v))) {
+      if (R.cms.includes('coenworks')) out.notes.push('coenworks는 메타 시간이 GMT로 잘못 표기됩니다.');
+      else out.notes.push('UTC 기준 시간입니다 (한국 시각 +9시간).');
+    }
+    if (/^substring/.test(s.xpath)) out.notes.push('JSON-LD에서 잘라 쓰는 값입니다 (작은따옴표 없는 형태).');
+  }
+  if (out.field === 'author') {
+    if (v0.every(v => v && !/기자|특파원|위원|에디터|칼럼|대표|교수|변호사/.test(v))) out.notes.push('직책 없이 이름만 나옵니다 → "직책 없는 언론인 맵핑 허용" 필요');
+    if (new Set(v0).size === 1 && samples.length > 1 && !/기자/.test(v0[0])) out.notes.push('모든 기사가 같은 값입니다 (매체명/편집국일 수 있음).');
+  }
+  if (out.field === 'email') {
+    const all = s.per.flat().join(' ');
+    const ems = [...new Set(all.match(/[\w.-]+@[\w-]+\.[\w.]+/g) || [])];
+    if (ems.length && ems.every(e => /^(webmaster|admin|help|info|editor|news|press|contact|master)@/i.test(e))) out.notes.push('대표 메일로 보입니다 (기자 개인 메일 아님).');
+    if (s.type === 'cfemails') out.notes.push('Cloudflare 이메일 난독화 → XPath 타입을 cfemails로 지정 (속성 /@data-cfemail 붙이지 말 것).');
+  }
+  if (out.field === 'content' && !/\/(p|text\(\))(\[.*\])?$/.test(s.xpath) && !/\|/.test(s.xpath)) out.notes.push('기사마다 본문 구조가 달라 본문 영역 전체를 잡았습니다. 사진 설명·기자명 등이 섞이는지 데이터에서 확인하세요.');
+  if (out.field === 'category' && /section1/.test(s.xpath)) out.notes.push('article:section은 상위 섹션이라 세부 섹션(section1)을 썼습니다.');
+  if (out.field === 'title' && R.cms.includes('list.php 계열') && /div\[@class="article-head-title"\]/.test(s.xpath)) out.notes.push('이 스킨은 제목이 h1이 아니라 div입니다.');
+}
+
+function cycleAndMemo(R) {
+  const c = R.best; const rate = c.rate || 0; const age = c.newest ? (Date.now() - c.newest) / DAY : null;
+  let cyc, why;
+  if (age !== null && age > 90) { cyc = '3시간 이상'; why = '최종 기사가 3개월 넘음'; }
+  else if (!rate) { cyc = '1시간'; why = '기사량을 계산하지 못해 신규 기본값'; }
+  else if (rate < 1) { cyc = '3시간'; why = '하루 1건 미만'; }
+  else if (rate < 10) { cyc = '1시간 → 안정 후 2시간'; why = `하루 약 ${Math.round(rate)}건`; }
+  else { cyc = '1시간 → 안정 후 30분'; why = `하루 약 ${Math.round(rate)}건 (기사량 많음)`; }
+  if (c.coverDays !== null && c.coverDays < 0.5 && rate >= 10) why += ', 수집 범위가 짧아 주기를 늦추면 누락 위험';
+  R.cycle = { cyc, why };
+  const rb = R.robots.parsed;
+  let path = '/'; try { const u = new URL(c.articleLinks[0]); path = u.pathname + u.search; } catch (e) { }
+  R.robotsOk = robotsAllows(rb.star, path);
+  const generic = rb.blockedAll.filter(a => /^(bot|crawler|spider|scrapy|python|curl|wget)$/i.test(a));
+  R.robotsMsg = !R.robots.text ? 'robots.txt 없음' : (R.robotsOk ? '`*` 기준 기사 경로 허용' : '`*` 기준 기사 경로가 Disallow → 담당자 확인 필요') + (generic.length ? ` / UA에 "${generic.join('", "')}" 단어가 들어가면 전면 차단` : '') + (rb.blockedAll.length ? ` / 전면 차단 UA: ${rb.blockedAll.slice(0, 6).join(', ')}${rb.blockedAll.length > 6 ? ' 외' : ''}` : '');
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.');
+  const src = c.type === 'gate' ? `${c.startUrl.replace(R.origin, '')} Gate 1~${c.pages}페이지` : `${c.startUrl.replace(R.origin, '')} ${c.N}건${c.coverDays ? `(약 ${Math.max(1, Math.round(c.coverDays))}일치)` : ''}`;
+  const extra = R.fields.flatMap(f => f.notes.filter(n => /직책 없는|cfemails|UTC|GMT|대표 메일|div입니다/.test(n)).map(n => n.split(/[.(→]/)[0].trim())).filter((v, i, a) => a.indexOf(v) === i);
+  R.memo = `${today} 신규 등록. ${R.cms[0] || '자체 CMS'}, ${src}${R.uniqueKey ? ', 고유키 ' + R.uniqueKey : ''}${R.excludeKeys.length ? ', 비교 제외키 ' + R.excludeKeys.join('·') : ''}.${extra.length ? ' ' + extra.join(', ') + '.' : ''} ${rate ? (rate < 1 ? '하루 1건 미만.' : `하루 약 ${Math.round(rate)}건.`) : ''}`.trim();
+}
+
+/* ---------- 오류 로그 분석 (규칙) ---------- */
+const LOG_RULES = [
+  { re: /'str' object has no attribute 'attrib'[\s\S]{0,300}|data-cfemail[\s\S]{0,200}'str' object/, t: 'cfemails에 속성(@data-cfemail)을 지정함', d: 'cfemails는 요소를 받아 속성을 직접 읽습니다. XPath 끝의 /@data-cfemail 을 지우고 //a[@class="__cf_email__"] 처럼 요소를 지정하세요.' },
+  { re: /Skip Old News[\s\S]{0,80}inserted: None/, t: 'inserted(게재시간)를 못 읽음', d: '날짜 XPath가 비었거나 형식을 인식하지 못했습니다. 같은 블록의 URL이 목록 주소(List, list.php, category)라면 파싱 링크에 기사 외 주소가 섞인 것입니다.' },
+  { re: /Skip Old News(?![\s\S]{0,80}inserted: None)/, t: '오래된 기사로 건너뜀', d: '게재시간이 최소 크롤링 분량(기간) 밖입니다. 정상일 수 있습니다. 최신 기사도 이렇게 나오면 inserted 값과 시간대(UTC 여부)를 확인하세요.' },
+  { re: /Please check following fields: ([\w, ]+)/, t: '필드 추출 실패', d: m => `비어 있는 필드: ${m[1]}. 모든 필드가 비면 기사 페이지가 아니거나(목록 주소) AJAX가 필요한 경우가 많습니다.` },
+  { re: /Crawled \(202\)/, t: '202 응답 (WAF/봇 챌린지)', d: '방화벽이 챌린지 페이지를 돌려줍니다. 범위·주기를 줄여 보고, 우회는 승인 후에만 진행하세요.' },
+  { re: /Crawled \(403\)|HTTP status code is not handled[\s\S]{0,40}403/, t: '403 접근 거부', d: '차단이 의심됩니다. 사이트 장애 여부 → 주기 늘리기 → (승인 시) 뉴스와이어 식별 UA 변경 순서로 대응하세요.' },
+  { re: /Crawled \(503\)|Crawled \(429\)/, t: '503/429 과부하·빈도 제한', d: '접속 빈도 초과로 보입니다. 크롤링 주기와 범위를 줄이세요.' },
+  { re: /Crawled \(404\)/, t: '404 페이지 없음', d: '시작 URL이나 기사 링크가 틀렸습니다. 사이트 주소 변경(www 유무 포함)을 확인하세요.' },
+  { re: /Filtered offsite request to '([^']+)'/, t: '허용 도메인 밖 링크', d: m => `${m[1]} 링크가 허용 도메인과 달라 버려졌습니다. www 유무를 맞추거나 링크 도메인이 같은 수집 경로를 쓰세요.` },
+  { re: /XPathEvalError|Invalid expression|Invalid predicate|Unfinished literal/i, t: 'XPath 문법 오류', d: '따옴표 짝, 괄호, 작은따옴표 사용, 맨 앞 "(" 시작 여부를 확인하세요. 끝 공백이 필요한 경우도 있습니다.' },
+  { re: /playwright[\s\S]{0,200}(Timeout|TimeoutError)|TimeoutError[\s\S]{0,200}playwright/i, t: 'AJAX(playwright) 타임아웃', d: '사이트맵/RSS 방식에서는 Article 외 AJAX를 체크하면 타임아웃이 납니다. 원본 소스에 본문이 있으면 AJAX를 모두 해제하세요.' },
+  { re: /DNSLookupError|ConnectionRefusedError|TCPTimedOutError|Gave up retrying/i, t: '사이트 접속 불가', d: '사이트 장애 또는 IP 차단입니다. 브라우저로 직접 접속해 보고, 일시 장애면 24시간 주기로 바꾼 뒤 재확인하세요.' },
+  { re: /UnicodeDecodeError|codec can't decode/i, t: '인코딩 오류', d: 'EUC-KR 등 인코딩 문제입니다. "인코딩 오류" 장애 꼬리표 및 개발팀 문의가 필요할 수 있습니다.' },
+  { re: /SSLError|CERTIFICATE_VERIFY_FAILED/i, t: 'SSL 인증서 오류', d: '사이트 인증서 문제입니다. http 주소 사용 여부를 검토하거나 개발팀에 문의하세요.' },
+  { re: /(List\.aspx|list\.php|\/category\/)[^>]*> \(referer: [^)]*(sitemap|rss|feed)/i, t: '사이트맵에 목록 주소가 섞임', d: '파싱 링크가 기사 외 주소까지 가져옵니다. 기사만 담긴 뉴스 사이트맵(sitemap_googlenews.xml 등)이나 position() 범위로 바꾸세요.' },
+  { re: /\['playwright'\]/, t: 'AJAX 렌더링이 켜져 있음', d: '원본 소스에 본문이 있는 사이트라면 AJAX를 끄는 것이 빠르고 안정적입니다.' },
+];
+function analyzeLog(text) {
+  const hits = [];
+  for (const r of LOG_RULES) { const m = text.match(r.re); if (m) hits.push({ title: r.t, detail: typeof r.d === 'function' ? r.d(m) : r.d }); }
+  const spider = (text.match(/\bsp(\d{3,})\b/) || [])[1];
+  const urls = [...new Set((text.match(/<GET (https?:\/\/[^>\s]+)>/g) || []).map(s => s.slice(5, -1)))].slice(0, 8);
+  const refs = [...new Set((text.match(/referer: (https?:\/\/[^)\s]+)/g) || []).map(s => s.slice(9)))].slice(0, 3);
+  return { hits, spider, urls, refs };
+}
