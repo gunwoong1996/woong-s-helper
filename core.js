@@ -1,4 +1,4 @@
-/* rules-version: 26 */
+/* rules-version: 27 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -502,6 +502,8 @@ function containerNoise(sel, samples) {
   const allText = sel.per.flat().join(' ');
   const left = NOISE.filter(([n, re]) => n !== '끝 기자명' && n !== '해시태그' && new RegExp(re.source.replace(/^\^/, ''), re.flags).test(allText)).map(x => x[0]);
   const caps = samples.some(s => sel.xpath && xp(s.doc, sel.xpath + '//figcaption').vals.length);
+  sel.nocontent = [];
+  if (caps) sel.nocontent.push(`${sel.xpath}//figcaption`);
   if (caps) notes.push(`사진 설명(figcaption)이 섞여 있습니다 → nocontent: ${sel.xpath}//figcaption`);
   if (left.length) notes.push('본문 영역 안에 섞인 것으로 보이는 항목: ' + left.join(', ') + ' → 데이터에서 확인 후 필요하면 nocontent로 제외하세요.');
   // 공유·인쇄·SNS 버튼 영역, 스타일/스크립트 코드처럼 본문이 아닌 상자
@@ -517,6 +519,7 @@ function containerNoise(sel, samples) {
       if (![...junk.keys()].some(k => xp(s.doc, k).nodes.some(n => n.contains(el)))) junk.set(x, el.textContent.replace(/\s+/g, ' ').trim().slice(0, 25));
     });
   }
+  [...junk.keys()].slice(0, 3).forEach(x => sel.nocontent.push(x));
   if (junk.size) notes.push('본문 영역 안에 공유·인쇄 버튼 같은 영역이 있습니다 → nocontent로 제외하세요: ' + [...junk].slice(0, 3).map(([x, t]) => `${x} ("${t}")`).join(' / '));
   if (samples.some(s => xp(s.doc, sel.xpath + '/style | ' + sel.xpath + '/script').nodes.length)) notes.push('본문 영역 안에 스타일·스크립트 코드가 들어 있습니다. 데이터에 코드 글자가 섞이면 /p로 좁히거나 nocontent로 제외하세요.');
   return notes;
@@ -909,6 +912,7 @@ async function analyze(input, progress) {
       if (sel.skipped && sel.skipped.length) out.notes.push('본문 상자 안의 별도 영역은 단락(p)이 아니라 제외됩니다: ' + sel.skipped.slice(0, 3).join(' / ') + ' → 기사 내용이 맞다면 //p 대신 범위를 넓혀야 하니 데이터에서 확인하세요.');
       const ref = refineContent(sel, samples);
       out.notes.push(...ref.notes);
+      out.extras = ref.extras || [];
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
     }
     lxmlGuard(out, samples);
@@ -917,6 +921,7 @@ async function analyze(input, progress) {
   }
   // 주기·메모
   cycleAndMemo(R);
+  if (typeof window !== 'undefined') window.__lastR = R;
   return R;
 }
 
@@ -1182,3 +1187,129 @@ function analyzeLog(text) {
   const refs = [...new Set((text.match(/referer: (https?:\/\/[^)\s]+)/g) || []).map(s => s.slice(9)))].slice(0, 3);
   return { hits, spider, urls, refs };
 }
+
+/* ---------- 크롤러 설정 자동 입력 (미디어패스 크롤러 설정 페이지용) ---------- */
+// 도우미 결과 → JSON으로 복사 → 크롤러 설정 페이지에서 북마클릿이 칸을 채움 (저장은 사람이 직접)
+const FIELD_CODE = { title: 1, author: 2, inserted: 3, content: 5, category: 7, email: 6 };
+function cycleValue(txt) {
+  const m = String(txt || '').match(/(\d+(?:\.\d+)?)\s*(시간|분)/); if (!m) return '';
+  const h = m[2] === '분' ? +m[1] / 60 : +m[1];
+  const opts = [24, 12, 8, 6, 4, 3, 2, 1.5, 1, 0.5, 0.2];
+  return String(opts.reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a));
+}
+function crawlerSettings(R) {
+  const b = R.best, gate = b.type === 'gate';
+  const host = R.homeHost || '';
+  const alt = host.startsWith('www.') ? host.slice(4) : 'www.' + host;
+  const fields = [];
+  for (const f of R.fields || []) {
+    if (!f.sel) continue;
+    fields.push({ type: f.sel.type === 'cfemails' ? 14 : FIELD_CODE[f.field], name: f.field, val: f.sel.xpath });
+    if (f.field === 'content') {
+      (f.extras || []).forEach(x => fields.push({ type: 5, name: 'content(추가 줄)', val: x }));
+      (f.sel.nocontent || []).forEach(x => fields.push({ type: 10, name: 'nocontent', val: x }));
+    }
+  }
+  const author = (R.fields || []).find(f => f.field === 'author');
+  return {
+    src: 'woong-helper', v: 1, media: host,
+    spiderTypeID: gate ? '2' : '1',
+    startUrl: gate ? '' : b.startUrl,
+    urlPattern: gate ? b.startUrl : '', startNo: gate ? '1' : '', endNo: gate ? String(b.pages || 1) : '',
+    parsed: { type: 'article', via: 'xpath', val: b.xpath },
+    domains: [host, alt].filter(Boolean),
+    uniq: R.uniqueKey || '', ignore: R.excludeKeys || [],
+    cycle: cycleValue(R.cycle && R.cycle.cyc), minCrawlDays: '2',
+    ajaxArticle: !!R.ajax,
+    allowNoTitleAuthor: !!(author && author.notes.some(n => /직책 없는/.test(n))),
+    fields, memo: R.memo || ''
+  };
+}
+
+// 크롤러 설정 페이지에서 실행되는 코드 (북마클릿 본문). 페이지의 jQuery와 "+" 버튼을 그대로 사용하고, 저장은 누르지 않는다.
+const FILLER_SRC = String(async function () {
+  const $ = window.jQuery;
+  if (!/\/admin\/crawler\/edit\//.test(location.pathname) || !$ || !document.querySelector('#spider-edit')) { alert('미디어패스 크롤러 설정 페이지에서 눌러 주세요.'); return; }
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch (e) { }
+  if (!/"src":"woong-helper"/.test(t)) t = prompt('도우미에서 "크롤러 설정 복사"한 내용을 붙여 넣으세요 (Ctrl+V)') || '';
+  let d; try { d = JSON.parse(t); } catch (e) { }
+  if (!d || d.src !== 'woong-helper') { alert('도우미 결과가 아닙니다. 도우미에서 "크롤러 설정 복사"를 먼저 눌러 주세요.'); return; }
+  const Q = s => [...document.querySelectorAll('#spider-edit ' + s)];
+  const had = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
+  if (had && !confirm('이미 입력된 값이 있습니다. 도우미 결과(' + d.media + ')로 덮어쓸까요?\n저장 전이면 새로고침으로 되돌릴 수 있어요.')) return;
+  const done = [], warn = [];
+  const mark = el => { el.style.background = '#fff3b0'; };
+  const setVal = (el, v) => { if (!el) return; $(el).val(v).trigger('change'); mark(el); };
+  const wait = (fn, ms) => new Promise(r => { const t0 = Date.now(); (function loop() { if (fn() || Date.now() - t0 > ms) r(fn()); else setTimeout(loop, 100); })(); });
+  async function rows(row, name, n) {
+    for (let k = 0; k < 20 && Q('[name="' + name + '"]:enabled').length < n; k++) {
+      const before = Q('[name="' + name + '"]').length;
+      $('#spider-edit button[todo="addRow"][row="' + row + '"]').first().trigger('click');
+      if (!await wait(() => Q('[name="' + name + '"]').length > before, 5000)) { warn.push(row + ' 줄 추가 실패'); break; }
+    }
+    return Q('[name="' + name + '"]:enabled');
+  }
+  // 1) 필드 입력방식
+  setVal(document.querySelector('#spiderTypeID'), d.spiderTypeID); done.push('필드 입력방식');
+  await wait(() => false, 300);
+  // 2) 허용 도메인 (비어 있을 때만)
+  const doms = await rows('domain', 'allowedDomains[]', d.domains.length);
+  if (doms.every(i => !i.value.trim())) { d.domains.forEach((h, i) => doms[i] && setVal(doms[i], h)); done.push('허용 도메인'); }
+  // 3) 시작 페이지 / Gate
+  if (d.spiderTypeID === '2') {
+    setVal(document.querySelector('#spider-edit input[name="urlPattern"]'), d.urlPattern);
+    setVal(document.querySelector('#spider-edit input[name="startNo"]'), d.startNo);
+    setVal(document.querySelector('#spider-edit input[name="endNo"]'), d.endNo);
+    done.push('Gate URL·페이지');
+  } else { const s = (await rows('startPage', 'startUrls[]', 1))[0]; setVal(s, d.startUrl); done.push('시작 페이지'); }
+  // 4) 파싱 링크 (첫 줄)
+  const pr = Q('td[inside="parsed"] div.row').find(r => r.querySelector('[name="parsedVal[]"]:enabled'));
+  if (pr) { setVal(pr.querySelector('[name="parsedType[]"]'), d.parsed.type); setVal(pr.querySelector('[name="parsedVia[]"]'), d.parsed.via); setVal(pr.querySelector('[name="parsedVal[]"]'), d.parsed.val); done.push('파싱 링크'); }
+  // 5) 고유키·비교 제외키
+  setVal(document.querySelector('#spider-edit input[name="uniqInNewsUrl"]'), d.uniq);
+  setVal(document.querySelector('#spider-edit input[name="ignoreParams"]'), d.ignore.join(','));
+  if (d.ignore.length > 1) warn.push('비교 제외키 여러 개를 쉼표로 넣었어요 (' + d.ignore.join(',') + ') → 형식이 맞는지 확인하세요');
+  // 6) 주기·최소 크롤링 분량
+  if (d.cycle) { setVal(document.querySelector('#spider-edit select[name="cycle"]'), d.cycle); done.push('크롤링 주기'); }
+  const mcd = document.querySelector('#spider-edit select[name="min_crawl_days"]'); if (mcd && +mcd.value < +d.minCrawlDays) setVal(mcd, d.minCrawlDays);
+  // 7) 추출정보 (필요한 만큼 줄을 만들고, 남는 빈 줄은 지움)
+  const vals = await rows('field', 'fieldVal[]', d.fields.length);
+  const frows = vals.map(v => v.closest('div.row'));
+  d.fields.forEach((f, i) => { const r = frows[i]; if (!r) return; setVal(r.querySelector('[name="fieldType[]"]'), String(f.type)); setVal(r.querySelector('[name="fieldVia[]"]'), 'xpath'); setVal(r.querySelector('[name="fieldVal[]"]'), f.val); });
+  frows.slice(d.fields.length).forEach(r => { const inp = r.querySelector('[name="fieldVal[]"]'); inp.value = ''; const del = r.querySelector('button[todo="delRow"]'); if (del) $(del).trigger('click'); else { $(r.querySelector('[name="fieldType[]"]')).val('0'); warn.push('남는 추출정보 첫 줄은 직접 지워 주세요'); } });
+  done.push('추출정보 ' + d.fields.length + '줄');
+  // 8) 체크박스·메모
+  const ck = (n, on) => { const el = document.querySelector('#spider-edit input[name="' + n + '"]'); if (el && on && !el.checked) { el.checked = true; $(el).trigger('change'); mark(el.parentElement); done.push(n === 'ajaxArticle' ? 'AJAX(Article)' : '직책 없는 언론인 맵핑'); } };
+  ck('ajaxArticle', d.ajaxArticle); ck('allowNoTitleAuthor', d.allowNoTitleAuthor);
+  const memo = document.querySelector('#spider-edit textarea[name="memo"]');
+  if (memo && d.memo && !memo.value.includes(d.memo)) { memo.value = (memo.value.trim() ? memo.value.trim() + '\n' : '') + d.memo; mark(memo); done.push('관리자 메모(뒤에 추가)'); }
+  alert('도우미 결과로 채웠어요 (노란 칸).\n\n✔ ' + done.join(', ') + (warn.length ? '\n\n⚠ ' + warn.join('\n⚠ ') : '') + '\n\n값을 확인한 뒤 직접 [저장]을 눌러 주세요.');
+});
+const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC) + ')()';
+
+// 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
+(function attachAutofillPanel() {
+  if (typeof document === 'undefined') return;
+  const out = document.getElementById('out'); if (!out) return;
+  new MutationObserver(() => {
+    const R = window.__lastR; if (!R || !R.best || out.querySelector('#autofill-panel')) return;
+    if (!out.querySelector('.card')) return;
+    const box = document.createElement('div');
+    box.id = 'autofill-panel'; box.className = 'card';
+    box.innerHTML = '<h2>⚡ 크롤러 설정에 자동 입력</h2>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+      '<button class="btn" id="af-copy" type="button">📋 크롤러 설정 복사</button>' +
+      '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 도우미 붙여넣기</a>' +
+      '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 → 복사 후 미디어패스 크롤러 설정 페이지에서 그 즐겨찾기 클릭 → 노란 칸 확인 후 직접 [저장]</span></div>' +
+      '<div id="af-msg" style="font-size:13px;margin-top:8px"></div>';
+    out.insertBefore(box, out.firstChild);
+    box.querySelector('#af-bm').setAttribute('href', FILLER_BOOKMARKLET);
+    box.querySelector('#af-bm').addEventListener('click', e => { e.preventDefault(); box.querySelector('#af-msg').textContent = '이 버튼은 누르는 게 아니라 즐겨찾기 바로 끌어다 놓는 거예요.'; });
+    box.querySelector('#af-copy').onclick = async () => {
+      const s = crawlerSettings(R), txt = JSON.stringify(s);
+      try { await navigator.clipboard.writeText(txt); } catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+      box.querySelector('#af-msg').textContent = `복사했어요: ${s.spiderTypeID === '2' ? 'Gate' : '일반'} · 파싱 링크 · 추출정보 ${s.fields.length}줄${s.cycle ? ' · 주기' : ''} · 관리자 메모`;
+    };
+  }).observe(out, { childList: true });
+})();
