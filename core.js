@@ -1,4 +1,4 @@
-/* rules-version: 18 */
+/* rules-version: 23 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -84,12 +84,33 @@ function abs(href, base) { try { return new URL(href, base).href; } catch (e) { 
 /* ---------- URL 분류 ---------- */
 const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+)/i;
 const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|articleList|\/section\/|\/page\/\d+|\/search|\/login|\/signup|\/register|\/member|\/about|\/privacy|\/terms|\/policy|\/wp-content\/|\/sitemaps?\/|\/rss)/i;
+// 처음 보는 CMS용: 상세 페이지 파일명 + id·no·number 계열 숫자 파라미터 (예: /atl/view.asp?a_id=5680, detail.php?number=2576)
+const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
+// 사이트 안에서 배운 기사 주소 모양 (홈페이지에서 같은 주소·같은 파라미터로 숫자만 바뀌는 링크가 5개 이상)
+let LEARNED_ART = [];
+const ID_PARAM_SKIP = /^(page|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
+function learnArticlePatterns(doc, base) {
+  const host = new URL(base).host.replace(/^www\./, ''), groups = {};
+  doc.querySelectorAll('a[href]').forEach(a => {
+    let u; try { u = new URL(a.getAttribute('href'), base); } catch (e) { return; }
+    if (u.host.replace(/^www\./, '') !== host) return;
+    for (const [k, v] of u.searchParams) {
+      if (!/^\d{3,}$/.test(v) || ID_PARAM_SKIP.test(k)) continue;
+      if (!/(view|read|detail|show|article|news|content|post)/i.test(u.pathname) && !/(id|no|num|number|idx|seq|key)$/i.test(k)) continue;
+      const key = u.pathname + '\n' + k; (groups[key] = groups[key] || new Set()).add(v);
+    }
+  });
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  LEARNED_ART = Object.entries(groups).filter(([, set]) => set.size >= 5).map(([key]) => { const [path, k] = key.split('\n'); return { path, key: k, re: new RegExp('^' + esc(path) + '\\?(?:[^#]*&)?' + esc(k) + '=\\d{3,}') }; });
+  return LEARNED_ART;
+}
 function classifyUrl(u) {
   let url; try { url = new URL(u); } catch (e) { return 'bad'; }
   const p = url.pathname + url.search;
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  if (LEARNED_ART.some(l => l.re.test(p))) return 'article';
   if (LIST_RE.test(p)) return 'list';
-  if (ART_RE.test(p)) return 'article';
+  if (ART_RE.test(p) || ART_GENERIC.test(p)) return 'article';
   if (/\.(php|html?|aspx?|jsp|do)$/i.test(url.pathname)) return 'list';
   const segs = url.pathname.split('/').filter(Boolean);
   if (!segs.length) return 'list';
@@ -225,6 +246,23 @@ const VALID = {
 };
 function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; }
 
+// 같은 class를 여러 영역이 같이 쓸 때(예: Elementor의 elementor-widget-container) 문서에서 딱 한 곳만 가리키는 경로를 만든다
+function uniquePreds(el) {
+  const out = [], id = el.getAttribute('id');
+  if (id && fbQ(id) && !/\d{3,}/.test(id)) out.push(`@id="${id}"`);
+  const ip = el.getAttribute('itemprop'); if (ip && fbQ(ip)) out.push(`@itemprop="${ip}"`);
+  for (const a of el.attributes) if (/^data-.*(type|widget|role|name|section)/i.test(a.name) && a.value && fbQ(a.value) && a.value.length <= 60) out.push(`@${a.name}="${a.value}"`);
+  (el.getAttribute('class') || '').trim().split(/\s+/).filter(t => t && fbQ(t) && !/\d{4,}|^elementor-element-[0-9a-f]+$/.test(t)).sort((a, b) => b.length - a.length).forEach(t => out.push(`contains(@class,"${t}")`));
+  return out;
+}
+function uniqueBase(el, doc) {
+  const tag = el.tagName.toLowerCase();
+  for (const p of uniquePreds(el)) { const x = `//${tag}[${p}]`; if (xp(doc, x).nodes.length === 1) return x; }
+  const par = el.parentElement; if (!par) return null;
+  const same = [...par.children].filter(c => c.tagName === el.tagName), nth = same.length > 1 ? `[${same.indexOf(el) + 1}]` : '';
+  for (const p of uniquePreds(par)) { const x = `//${par.tagName.toLowerCase()}[${p}]/${tag}${nth}`; if (xp(doc, x).nodes.length === 1) return x; }
+  return null;
+}
 function dynamicCandidates(samples) {
   const c = { title: [], author: [], inserted: [], content: [], category: [], email: [] };
   const d0 = samples[0].doc, raw0 = samples[0].raw;
@@ -268,6 +306,7 @@ function dynamicCandidates(samples) {
       else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
       else base = fbPath(el);
     }
+    if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) c.content.push(u + b.tail, u); }
     if (base) c.content.push(base + b.tail, base);
   }
   // 기자명 요소 추정
@@ -296,7 +335,20 @@ function bodyTextLen(node, skipped) {
   });
   return c.textContent.replace(/\s/g, '').length;
 }
+// 지침: tbody는 브라우저(DOMParser)가 끼워 넣는 태그라 원본 소스에 없으면 XPath에 넣지 않는다 → '//'로 건너뛴다
+function noTbody(x, samples) {
+  if (typeof x !== 'string' || !/\/tbody/.test(x) || samples.some(s => /<tbody/i.test(s.raw || ''))) return x;
+  return x.replace(/\/+tbody(\[\d+\])?(?=\/)/g, '/');
+}
+// 기자명이 두 번 나오는지 (예: meta가 2개라 "홍길동"이 두 번, 또는 "홍길동 기자 홍길동")
+function authorDup(vals) {
+  const v = vals.filter(Boolean);
+  if (v.length > 1 && new Set(v).size < v.length) return true;
+  const toks = (v[0] || '').split(/[^가-힣]+/).filter(t => t.length >= 2 && t.length <= 4 && !/^(기자|특파원|에디터|위원|객원기자|통신원)$/.test(t));
+  return new Set(toks).size < toks.length;
+}
 function pickField(field, cands, samples) {
+  cands = [...new Set(cands.map(x => noTbody(x, samples)))];
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
   const tried = [];
   for (const x of cands) {
@@ -308,6 +360,8 @@ function pickField(field, cands, samples) {
     }
     const per = samples.map(s => xp(s.doc, x));
     if (per.some(r => !r.ok)) { tried.push(x); continue; }
+    // 지침: meta 기자명이 중복으로 추출되면 meta는 쓰지 않는다
+    if (field === 'author' && /\/\/meta\[/.test(x) && per.some(r => authorDup(r.vals))) { tried.push(x + ' (기자명 중복 추출)'); continue; }
     const pass = per.filter(r => r.vals.length && VALID[field](r.vals)).length;
     if (pass >= need && field === 'content') {
       const cont = x.replace(/\/(p|text\(\))(\[.*\])?$/, '');
@@ -335,6 +389,8 @@ function pickField(field, cands, samples) {
 const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
   ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, t => `contains(.,"${(t.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]}")`, 150],
+  ['취재·편집 크레딧', /^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
+  ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
   ['사진·영상 출처', /^(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => `starts-with(.,"${t.match(/^(사진|영상|그래픽|이미지)/)[1]}")`, 0],
   ['자료·출처 표기', /^[<\[(〈]?\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
@@ -344,7 +400,7 @@ const NOISE = [
   ['후원 문구', /후원\s?(하기|계좌|안내|문의)|정기\s?후원|구독\s?(하기|신청)/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
   ['추천 키워드', /^(추천\s?키워드|키워드|태그)\s?[:：]/, t => `starts-with(.,"${t.match(/^(추천\s?키워드|키워드|태그)/)[1]}")`, 0],
   ['광고 문구', /^(광고|AD|\[광고\])/, 'starts-with(.,"광고")', 40],
-  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?$/, 'string-length(.)<25 and contains(.,"기자")', 25],
+  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
 function refineContent(sel, samples) {
@@ -355,8 +411,11 @@ function refineContent(sel, samples) {
   const allN = sel.nodes.flat();
   const texts = allN.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean);
   const conds = [], found = [];
+  const covered = new Set();
   for (const [name, re, cond, maxLen] of NOISE) {
-    const hit = texts.find(t => re.test(t) && (!maxLen || t.length <= maxLen));
+    const hits = texts.filter(t => re.test(t) && (!maxLen || t.length <= maxLen));
+    const hit = hits.find(t => !covered.has(t));
+    if (hit) hits.forEach(t => covered.add(t));
     if (!hit) continue;
     let c = typeof cond === 'function' ? cond(hit) : cond;
     // 본문 단락이 통째로 빠지지 않도록 짧은 단락에만 적용 (지침: contains는 단락 전체를 제거하므로 주의)
@@ -380,8 +439,31 @@ function refineContent(sel, samples) {
   const left = NOISE.filter(([n, re, , ml]) => after.some(t => re.test(t) && (!ml || t.length <= ml))).map(x => x[0]);
   if (left.length) notes.push('아직 남은 것으로 보이는 항목: ' + left.join(', ') + ' → 단락 안에 본문과 섞여 있으면 XPath로 분리할 수 없습니다.');
   const first = texts[0] || '';
-  if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
-  return { xpath, notes };
+  // 지침(본문 마지막 xxx기자 제외): "…말했다. /홍길동 기자"처럼 마지막 문단 끝에 붙은 기자명은 문단째 빼지 않고 "/" 앞 본문만 살린다
+  const extras = [];
+  const tailRe = /\/\s?[가-힣]{2,4}\s?(기자|특파원|통신원)\s*$/;
+  const tailHits = samples.map(s => xp(s.doc, sel.xpath).vals.find(t => t.length > 25 && tailRe.test(t) && t.split('/').length === 2) || null);
+  if (tailHits.filter(Boolean).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
+    const role = tailHits.find(Boolean).match(tailRe)[1];
+    const pred = `string-length(substring-after(.,"/"))<12 and contains(substring-after(.,"/"),"${role}")`;
+    xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(${pred})]`);
+    const ex = `substring-before(${cont}/${tail}[${pred}],"/")`;
+    extras.push(ex);
+    notes.push(`마지막 문단 끝에 "/홍길동 ${role}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
+  }
+  // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
+  const firstOf = s => (xp(s.doc, sel.xpath).vals.find(Boolean) || '');
+  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?=/); return m && m.index < 60 ? m[0] : null; };
+  const toks = samples.map(s => tokOf(firstOf(s)));
+  const tok = toks.find(Boolean);
+  let extra = null;
+  if (tok && toks.filter(t => t === tok).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
+    const lead = `${cont}/${tail}[contains(.,"${tok}")]`;
+    xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(contains(.,"${tok}"))]`);
+    extra = `substring-after(${lead},"${tok}")`; extras.unshift(extra);
+    notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 두 줄로 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extra} (그 줄에서 "${tok}" 뒤 본문만)`);
+  } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
+  return { xpath, notes, extra: extras[0] || null, extras };
 }
 // 본문 영역 전체를 잡을 때: 단락 단위로 뺄 수 없으니 섞인 항목만 알려 준다
 function containerNoise(sel, samples) {
@@ -420,7 +502,8 @@ function fbPath(el) {
   const steps = []; let cur = el;
   for (let i = 0; i < 5 && cur && cur.nodeType === 1 && !/^(BODY|HTML)$/.test(cur.tagName); i++) {
     const tag = cur.tagName.toLowerCase(), a = fbAttr(cur);
-    if (a) { steps.unshift(tag + a); return '//' + steps.join('/'); }
+    if (a) { steps.unshift(tag + a); return '//' + steps.join('/').replace(/\/\//g, '//'); }
+    if (/^(TBODY|THEAD|TFOOT)$/.test(cur.tagName)) { steps.unshift(''); cur = cur.parentElement; continue; } // tbody 자리는 '//'
     const sib = cur.parentElement ? [...cur.parentElement.children].filter(c => c.tagName === cur.tagName) : [cur];
     steps.unshift(tag + (sib.length > 1 ? `[${sib.indexOf(cur) + 1}]` : ''));
     cur = cur.parentElement;
@@ -611,6 +694,50 @@ function whyMissing(field, samples, R) {
   return why;
 }
 
+/* ---------- 태그 짝 오류 대비 (브라우저 ≠ 크롤러 lxml) ---------- */
+// 브라우저(이 도구)는 <h1>…</h2> 같은 잘못된 닫는 태그를 알아서 고쳐 읽지만, 크롤러(lxml)는 무시해서 <h1>이 계속 열린 채
+// 뒤의 부제·기자명·스크립트까지 h1 안으로 들어간다. 원본 소스에서 선택한 요소가 제대로 닫히는지 직접 확인한다.
+const VOID_TAGS = /^(br|img|hr|input|meta|link|wbr|source|area|col|embed|param|track|base)$/;
+function badClose(raw, node) {
+  if (!raw || !node || node.nodeType !== 1) return null;
+  const tag = node.tagName.toLowerCase();
+  const n = [...node.ownerDocument.getElementsByTagName(tag)].indexOf(node); if (n < 0) return null;
+  const open = new RegExp('<' + tag + '(?=[\\s>/])', 'gi'); let m, k = 0, at = -1;
+  while ((m = open.exec(raw))) { if (k++ === n) { at = m.index; break; } }
+  if (at < 0) return null;
+  const gt = raw.indexOf('>', at); if (gt < 0) return null;
+  const seg = raw.slice(gt + 1, gt + 4000).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
+  const re = /<(\/?)([a-zA-Z][\w-]*)[^>]*?(\/?)>/g, stack = [];
+  while ((m = re.exec(seg))) {
+    const t = m[2].toLowerCase();
+    if (!m[1]) { if (!m[3] && !VOID_TAGS.test(t)) stack.push(t); continue; }
+    if (stack.length && stack[stack.length - 1] === t) { stack.pop(); continue; }
+    if (!stack.length) {                                  // 자기 짝이 와야 할 자리에 다른 닫는 태그
+      if (t === tag) return null;
+      for (let p = node.parentElement; p; p = p.parentElement) if (p.tagName.toLowerCase() === t) return null; // 바깥 상자가 닫히며 함께 닫힘(정상)
+      return t;
+    }
+    const i = stack.lastIndexOf(t); if (i >= 0) stack.length = i; // 안쪽 태그가 덜 닫힌 경우는 넘어감
+  }
+  return null;
+}
+function lxmlGuard(out, samples) {
+  const s = out.sel; if (!s || !s.nodes) return;
+  const x = s.xpath;
+  if (/\/@[\w:-]+$|text\(\)(\[\d+\])?$|^(substring|concat|normalize|string|translate)\(|\|/.test(x)) return;
+  const bad = samples.map((sm, i) => badClose(sm.raw, (s.nodes[i] || [])[0]));
+  const hit = bad.find(Boolean); if (!hit) return;
+  const tag = s.nodes[bad.indexOf(hit)][0].tagName.toLowerCase();
+  const why = `원본 소스에서 <${tag}>가 </${hit}>로 잘못 닫혀 있습니다. 브라우저는 고쳐 읽지만 크롤러(lxml)는 <${tag}>를 닫지 않은 채 읽어 뒤의 부제·기자명·스크립트까지 값에 섞입니다.`;
+  const nx = x + '/text()[1]';
+  const per = samples.map(sm => xp(sm.doc, nx).vals);
+  const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
+  if (out.field !== 'content' && per.filter(v => v.length && v[0] && VALID[out.field](v)).length >= need) {
+    out.sel = { ...s, xpath: nx, per };
+    out.notes.push(why + ' → 첫 번째 텍스트만 가져오도록 /text()[1]을 붙였습니다.');
+  } else out.notes.push(why + ' → 데이터에서 값이 길게 섞이지 않는지 꼭 확인하세요.');
+}
+
 /* ---------- 메인 분석 ---------- */
 async function analyze(input, progress) {
   LOG = progress || LOG;
@@ -618,13 +745,28 @@ async function analyze(input, progress) {
   let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   LOG('홈페이지 접속: ' + url);
   const home = await api(url);
-  if (!home.ok || home.status >= 400) throw new Error(`홈페이지 접속 실패 (${home.status || ''} ${home.err || ''})`);
+  const uaName = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)';
+  if (!home.ok || home.status >= 400) {
+    const st = home.status;
+    let why = '';
+    if ([401, 403, 406, 429, 503].includes(st)) why = `\n\n서버가 접속을 거절했습니다 (User Agent: ${uaName}).` +
+      (st === 429 ? '\n· 429: 짧은 시간에 너무 자주 접속했다는 뜻입니다. 잠시 후 다시 시도하고, 크롤러는 주기를 늘려 보세요.' :
+       '\n· 브라우저로는 열리면 User Agent 차단일 가능성이 큽니다 → 오른쪽 위 User Agent를 바꿔 다시 분석해 보세요.' +
+       '\n· 뉴스와이어를 알 수 있는 값이 모두 막히면 서버가 봇을 통째로 막는 것이라, 임의로 우회하지 말고 담당자에게 보고하세요 (차단 대응 정책).') +
+      '\n· 통과한 User Agent를 실제 크롤러에 쓰려면 승인 후 변경하고 사유·날짜를 관리자 메모에 남기세요.';
+    else if (!st) why = '\n\n응답이 없습니다. 주소(www 유무, http/https)와 사이트 장애 여부를 확인하세요.';
+    throw new Error(`홈페이지 접속 실패 (${st || ''} ${home.err || ''})${why}`);
+  }
+  if (window.__UA) R.notes.push(`이번 분석은 User Agent "${uaName}"로 접속했습니다. 크롤러에 반영하려면 차단 대응 정책에 따라 승인 후 변경하고 관리자 메모에 남기세요.`);
   if (home.insecure) R.warns.push('SSL 인증서 오류가 있어 검증을 건너뛰고 접속했습니다.');
   const fin = new URL(home.final || url); const origin = fin.origin; const homeHost = fin.host;
   R.origin = origin; R.homeHost = homeHost;
   if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
   const homeDoc = parseHTML(home.text);
+  LEARNED_ART = [];
+  const learned = learnArticlePatterns(homeDoc, fin.href);
+  if (learned.length) LOG('기사 주소 모양 학습: ' + learned.map(l => `${l.path}?${l.key}=숫자`).join(', '));
 
   // robots
   LOG('robots.txt 확인');
@@ -638,6 +780,8 @@ async function analyze(input, progress) {
   const urls = [...new Set(paths.map(p => origin + p).concat(rp.sitemaps.map(s => abs(s, origin)).filter(Boolean)))];
   // 홈페이지에 노출된 RSS 링크
   homeDoc.querySelectorAll('link[type*="rss"],link[type*="atom"]').forEach(l => { const u = abs(l.getAttribute('href'), origin); if (u) urls.push(u); });
+  // 본문 링크로만 걸어 둔 RSS (예: <a href="/rss/">)
+  homeDoc.querySelectorAll('a[href]').forEach(a => { const h = a.getAttribute('href') || ''; if (!/rss|feed|atom/i.test(h) || /^javascript|^mailto|feedly|feedburner\.google/i.test(h)) return; const u = abs(h, origin); try { if (u && new URL(u).host.replace(/^www\./, '') === homeHost.replace(/^www\./, '')) urls.push(u); } catch (e) { } });
   LOG(`RSS/사이트맵 후보 ${urls.length}곳 확인 중`);
   const feeds = [];
   const fetched = await pool([...new Set(urls)], 4, async u => ({ u, r: await api(u) }));
@@ -673,7 +817,12 @@ async function analyze(input, progress) {
 
   // 점수 및 추천
   scoreCandidates(R);
-  const best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
+  let best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
+  // 지침: 전체기사·RSS·사이트맵이 없으면 사이트 검색에 %%를 넣은 결과 페이지를 전체기사 페이지로 활용
+  if (!best || !R.candidates.some(c => c.usable && c.type !== 'home')) {
+    LOG('전체기사·RSS·사이트맵이 없어 사이트 검색(%%) 결과 페이지 확인');
+    if (await searchCandidate(R, homeDoc, origin, homeHost)) { scoreCandidates(R); best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0]; }
+  }
   if (!best) throw new Error('기사 링크를 가진 RSS/사이트맵/목록을 찾지 못했습니다. 전체기사 페이지 URL을 직접 넣어 보세요.');
   R.best = best;
   LOG('추천: ' + best.label);
@@ -716,6 +865,7 @@ async function analyze(input, progress) {
       out.notes.push(...ref.notes);
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
     }
+    lxmlGuard(out, samples);
     fieldNotes(out, samples, R);
     R.fields.push(out);
   }
@@ -798,6 +948,23 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   // 홈페이지 자체 (최후 수단)
   const hb = buildListXPath(homeDoc, origin + '/', homeHost);
   if (hb) R.candidates.push(await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: origin + '/', xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }));
+}
+async function searchCandidate(R, homeDoc, origin, homeHost) {
+  const urls = [];
+  for (const f of [...homeDoc.querySelectorAll('form')].slice(0, 5)) {
+    if ((f.getAttribute('method') || 'get').toLowerCase() === 'post') continue;
+    const inp = f.querySelector('input[type="search"],input[type="text"],input:not([type])'); const name = inp && inp.getAttribute('name'); if (!name) continue;
+    const act = abs(f.getAttribute('action') || '', origin); if (!act) continue;
+    try { const u = new URL(act); if (u.host.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue; f.querySelectorAll('input[type="hidden"][name]').forEach(h => u.searchParams.set(h.getAttribute('name'), h.getAttribute('value') || '')); u.searchParams.set(name, '%%'); urls.push(u.href); } catch (e) { }
+  }
+  urls.push(origin + '/?s=%25%25'); // 워드프레스 기본 검색
+  for (const u of [...new Set(urls)]) {
+    const r = await api(u); if (!r.ok || r.status !== 200) continue;
+    const b = buildListXPath(parseHTML(r.text), u, homeHost); if (!b || b.links.length < 5) continue;
+    R.candidates.push(await htmlCandidate({ label: '사이트 검색(%%) 결과 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(검색 %%)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '전체기사·RSS·사이트맵이 없어 사이트 검색에 %%를 넣은 결과 페이지를 전체기사 페이지로 씁니다 (지침).' }));
+    return true;
+  }
+  return false;
 }
 async function htmlCandidate(o) {
   const c = { label: o.label, type: o.type, typeName: o.typeName, startUrl: o.startUrl, xpath: o.xpath, notes: [], good: [], perPage: o.perPage, extra: o.extra };
@@ -904,6 +1071,10 @@ function fieldNotes(out, samples, R) {
   }
   if (out.field === 'content' && !/\/(p|text\(\))(\[.*\])?$/.test(s.xpath) && !/\|/.test(s.xpath)) out.notes.push('기사마다 본문 구조가 달라 본문 영역 전체를 잡았습니다. 사진 설명·기자명 등이 섞이는지 데이터에서 확인하세요.');
   if (out.field === 'category' && /section1/.test(s.xpath)) out.notes.push('article:section은 상위 섹션이라 세부 섹션(section1)을 썼습니다.');
+  if (out.field === 'title' && /og:title|name="title"/.test(s.xpath)) {
+    const pre = v0.map(v => (v.match(/^\s*\[[^\]]{2,20}\]/) || [''])[0].trim());
+    if (pre[0] && pre.every(p => p === pre[0])) out.notes.push(`meta 제목 앞에 "${pre[0]}"가 붙어 있습니다 → 기사 화면의 제목 요소를 쓰는 편이 좋습니다.`);
+  }
   if (out.field === 'title' && R.cms.includes('list.php 계열') && /div\[@class="article-head-title"\]/.test(s.xpath)) out.notes.push('이 스킨은 제목이 h1이 아니라 div입니다.');
 }
 
@@ -917,6 +1088,7 @@ function cycleAndMemo(R) {
   else { cyc = '1시간 → 안정 후 30분'; why = `하루 약 ${Math.round(rate)}건 (기사량 많음)`; }
   if (c.coverDays !== null && c.coverDays < 0.5 && rate >= 10) why += ', 수집 범위가 짧아 주기를 늦추면 누락 위험';
   R.cycle = { cyc, why };
+  R.notes.push('최소 크롤링 분량은 2일 이상을 권장합니다 (신규 등록 체크리스트).' + (c.coverDays !== null && c.coverDays !== undefined && c.coverDays < 2 && c.type !== 'gate' ? ` 이 수집 경로는 약 ${Math.max(0.1, Math.round(c.coverDays * 10) / 10)}일치만 담고 있어 2일보다 짧으니 주기를 너무 늦추지 마세요.` : ''));
   const rb = R.robots.parsed;
   let path = '/'; try { const u = new URL(c.articleLinks[0]); path = u.pathname + u.search; } catch (e) { }
   R.robotsOk = robotsAllows(rb.star, path);

@@ -1,4 +1,4 @@
-/* rules-version: 22 */
+/* rules-version: 23 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -745,7 +745,19 @@ async function analyze(input, progress) {
   let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   LOG('홈페이지 접속: ' + url);
   const home = await api(url);
-  if (!home.ok || home.status >= 400) throw new Error(`홈페이지 접속 실패 (${home.status || ''} ${home.err || ''})`);
+  const uaName = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)';
+  if (!home.ok || home.status >= 400) {
+    const st = home.status;
+    let why = '';
+    if ([401, 403, 406, 429, 503].includes(st)) why = `\n\n서버가 접속을 거절했습니다 (User Agent: ${uaName}).` +
+      (st === 429 ? '\n· 429: 짧은 시간에 너무 자주 접속했다는 뜻입니다. 잠시 후 다시 시도하고, 크롤러는 주기를 늘려 보세요.' :
+       '\n· 브라우저로는 열리면 User Agent 차단일 가능성이 큽니다 → 오른쪽 위 User Agent를 바꿔 다시 분석해 보세요.' +
+       '\n· 뉴스와이어를 알 수 있는 값이 모두 막히면 서버가 봇을 통째로 막는 것이라, 임의로 우회하지 말고 담당자에게 보고하세요 (차단 대응 정책).') +
+      '\n· 통과한 User Agent를 실제 크롤러에 쓰려면 승인 후 변경하고 사유·날짜를 관리자 메모에 남기세요.';
+    else if (!st) why = '\n\n응답이 없습니다. 주소(www 유무, http/https)와 사이트 장애 여부를 확인하세요.';
+    throw new Error(`홈페이지 접속 실패 (${st || ''} ${home.err || ''})${why}`);
+  }
+  if (window.__UA) R.notes.push(`이번 분석은 User Agent "${uaName}"로 접속했습니다. 크롤러에 반영하려면 차단 대응 정책에 따라 승인 후 변경하고 관리자 메모에 남기세요.`);
   if (home.insecure) R.warns.push('SSL 인증서 오류가 있어 검증을 건너뛰고 접속했습니다.');
   const fin = new URL(home.final || url); const origin = fin.origin; const homeHost = fin.host;
   R.origin = origin; R.homeHost = homeHost;
