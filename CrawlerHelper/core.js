@@ -1,4 +1,4 @@
-/* rules-version: 24 */
+/* rules-version: 25 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -334,7 +334,7 @@ function bodyTextLen(node, skipped) {
   const c = node.cloneNode(true);
   c.querySelectorAll(BODY_SKIP).forEach(el => {
     const t = el.textContent.replace(/\s+/g, ' ').trim();
-    if (skipped && t.replace(/\s/g, '').length > 50 && !el.parentElement.closest(BODY_SKIP)) skipped.push(`<${el.tagName.toLowerCase()}> ${t.replace(/\s/g, '').length}자 "${t.slice(0, 25)}…"`);
+    if (skipped && t.replace(/\s/g, '').length > 50 && !el.parentElement.closest(BODY_SKIP) && !/^(STYLE|SCRIPT|NOSCRIPT|FIGURE|FIGCAPTION|FORM|BUTTON|IFRAME)$/.test(el.tagName)) skipped.push(`<${el.tagName.toLowerCase()}> ${t.replace(/\s/g, '').length}자 "${t.slice(0, 25)}…"`);
     el.remove();
   });
   return c.textContent.replace(/\s/g, '').length;
@@ -378,6 +378,17 @@ function pickField(field, cands, samples) {
           const got = per[i].vals.join('').replace(/\s/g, '').length;
           return full > 200 && got / full < 0.6;
         });
+        if (low.length && x === cont + '/p') {
+          const xu = `${cont}/p | ${cont}/text()`;
+          const perU = samples.map(s => xp(s.doc, xu));
+          const lowU = samples.filter((s, i) => {
+            const r = xp(s.doc, cont);
+            const full = r.nodes.length ? r.nodes.reduce((a, n) => a + bodyTextLen(n, null), 0) : 0;
+            return full > 200 && perU[i].vals.join('').replace(/\s/g, '').length / full < 0.6;
+          });
+          if (!lowU.length && perU.filter(r => r.vals.length && VALID.content(r.vals)).length >= need)
+            return { xpath: x, type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true };
+        }
         if (low.length) { tried.push(x + ' (일부 기사 본문 누락)'); continue; }
         if (pass >= need) return { xpath: x, type: field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried, skipped };
       }
@@ -447,7 +458,11 @@ function refineContent(sel, samples) {
   if (conds.length) xpath = sel.xpath + '[not(' + conds.join(' or ') + ')]';
   if (tail === 'p') {
     const tn = samples.map(s => xp(s.doc, cont + '/text()').vals.filter(v => v.length > 30).length);
-    if (tn.some(n => n > 0)) { xpath = xpath + ' | ' + cont + '/text()'; notes.push('본문 일부가 <p> 없이 텍스트로 들어 있어 /text()를 함께 잡았습니다.'); }
+    if (sel.withText || tn.some(n => n > 0)) {
+      const tc = conds.filter(c => c !== './/img');
+      xpath = xpath + ' | ' + cont + '/text()' + (tc.length ? '[not(' + tc.join(' or ') + ')]' : '');
+      notes.push('기사에 따라 본문 일부가 <p> 없이 줄바꿈(<br>) 텍스트로 들어 있어 /text()를 함께 잡았습니다 (공유 버튼·스타일 코드 같은 상자 안 다른 요소는 들어가지 않음).');
+    }
   }
   if (found.length) notes.push('지침에 따라 제외: ' + found.join(' / '));
   // 남는 잡음 재검사
