@@ -1,4 +1,4 @@
-/* rules-version: 19 */
+/* rules-version: 20 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -661,6 +661,50 @@ function whyMissing(field, samples, R) {
   return why;
 }
 
+/* ---------- 태그 짝 오류 대비 (브라우저 ≠ 크롤러 lxml) ---------- */
+// 브라우저(이 도구)는 <h1>…</h2> 같은 잘못된 닫는 태그를 알아서 고쳐 읽지만, 크롤러(lxml)는 무시해서 <h1>이 계속 열린 채
+// 뒤의 부제·기자명·스크립트까지 h1 안으로 들어간다. 원본 소스에서 선택한 요소가 제대로 닫히는지 직접 확인한다.
+const VOID_TAGS = /^(br|img|hr|input|meta|link|wbr|source|area|col|embed|param|track|base)$/;
+function badClose(raw, node) {
+  if (!raw || !node || node.nodeType !== 1) return null;
+  const tag = node.tagName.toLowerCase();
+  const n = [...node.ownerDocument.getElementsByTagName(tag)].indexOf(node); if (n < 0) return null;
+  const open = new RegExp('<' + tag + '(?=[\\s>/])', 'gi'); let m, k = 0, at = -1;
+  while ((m = open.exec(raw))) { if (k++ === n) { at = m.index; break; } }
+  if (at < 0) return null;
+  const gt = raw.indexOf('>', at); if (gt < 0) return null;
+  const seg = raw.slice(gt + 1, gt + 4000).replace(/<!--[\s\S]*?-->/g, '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, '');
+  const re = /<(\/?)([a-zA-Z][\w-]*)[^>]*?(\/?)>/g, stack = [];
+  while ((m = re.exec(seg))) {
+    const t = m[2].toLowerCase();
+    if (!m[1]) { if (!m[3] && !VOID_TAGS.test(t)) stack.push(t); continue; }
+    if (stack.length && stack[stack.length - 1] === t) { stack.pop(); continue; }
+    if (!stack.length) {                                  // 자기 짝이 와야 할 자리에 다른 닫는 태그
+      if (t === tag) return null;
+      for (let p = node.parentElement; p; p = p.parentElement) if (p.tagName.toLowerCase() === t) return null; // 바깥 상자가 닫히며 함께 닫힘(정상)
+      return t;
+    }
+    const i = stack.lastIndexOf(t); if (i >= 0) stack.length = i; // 안쪽 태그가 덜 닫힌 경우는 넘어감
+  }
+  return null;
+}
+function lxmlGuard(out, samples) {
+  const s = out.sel; if (!s || !s.nodes) return;
+  const x = s.xpath;
+  if (/\/@[\w:-]+$|text\(\)(\[\d+\])?$|^(substring|concat|normalize|string|translate)\(|\|/.test(x)) return;
+  const bad = samples.map((sm, i) => badClose(sm.raw, (s.nodes[i] || [])[0]));
+  const hit = bad.find(Boolean); if (!hit) return;
+  const tag = s.nodes[bad.indexOf(hit)][0].tagName.toLowerCase();
+  const why = `원본 소스에서 <${tag}>가 </${hit}>로 잘못 닫혀 있습니다. 브라우저는 고쳐 읽지만 크롤러(lxml)는 <${tag}>를 닫지 않은 채 읽어 뒤의 부제·기자명·스크립트까지 값에 섞입니다.`;
+  const nx = x + '/text()[1]';
+  const per = samples.map(sm => xp(sm.doc, nx).vals);
+  const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
+  if (out.field !== 'content' && per.filter(v => v.length && v[0] && VALID[out.field](v)).length >= need) {
+    out.sel = { ...s, xpath: nx, per };
+    out.notes.push(why + ' → 첫 번째 텍스트만 가져오도록 /text()[1]을 붙였습니다.');
+  } else out.notes.push(why + ' → 데이터에서 값이 길게 섞이지 않는지 꼭 확인하세요.');
+}
+
 /* ---------- 메인 분석 ---------- */
 async function analyze(input, progress) {
   LOG = progress || LOG;
@@ -771,6 +815,7 @@ async function analyze(input, progress) {
       out.notes.push(...ref.notes);
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
     }
+    lxmlGuard(out, samples);
     fieldNotes(out, samples, R);
     R.fields.push(out);
   }
@@ -976,6 +1021,10 @@ function fieldNotes(out, samples, R) {
   }
   if (out.field === 'content' && !/\/(p|text\(\))(\[.*\])?$/.test(s.xpath) && !/\|/.test(s.xpath)) out.notes.push('기사마다 본문 구조가 달라 본문 영역 전체를 잡았습니다. 사진 설명·기자명 등이 섞이는지 데이터에서 확인하세요.');
   if (out.field === 'category' && /section1/.test(s.xpath)) out.notes.push('article:section은 상위 섹션이라 세부 섹션(section1)을 썼습니다.');
+  if (out.field === 'title' && /og:title|name="title"/.test(s.xpath)) {
+    const pre = v0.map(v => (v.match(/^\s*\[[^\]]{2,20}\]/) || [''])[0].trim());
+    if (pre[0] && pre.every(p => p === pre[0])) out.notes.push(`meta 제목 앞에 "${pre[0]}"가 붙어 있습니다 → 기사 화면의 제목 요소를 쓰는 편이 좋습니다.`);
+  }
   if (out.field === 'title' && R.cms.includes('list.php 계열') && /div\[@class="article-head-title"\]/.test(s.xpath)) out.notes.push('이 스킨은 제목이 h1이 아니라 div입니다.');
 }
 
