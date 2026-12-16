@@ -1,4 +1,4 @@
-/* rules-version: 17 */
+/* rules-version: 18 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -259,6 +259,15 @@ function dynamicCandidates(samples) {
     if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
     else if (cl && !/"/.test(cl)) base = /\s/.test(cl.trim()) ? `//${tag}[contains(@class,"${cl.trim().split(/\s+/).sort((a, b) => b.length - a.length)[0]}")]` : `//${tag}[@class="${cl.trim()}"]`;
     else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
+    // 본문 상자에 id·class가 하나도 없는 경우 (예: <article><div><p>…) → 부모 기준 또는 가까운 이름 있는 조상 기준으로 경로를 만든다
+    if (!base && el.parentElement) {
+      const par = el.parentElement, ptag = par.tagName.toLowerCase(), pa = fbAttr(par);
+      const same = [...par.children].filter(c => c.tagName === el.tagName);
+      const nth = same.length > 1 ? `[${same.indexOf(el) + 1}]` : '';
+      if (pa) base = `//${ptag}${pa}/${tag}${nth}`;
+      else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
+      else base = fbPath(el);
+    }
     if (base) c.content.push(base + b.tail, base);
   }
   // 기자명 요소 추정
@@ -276,6 +285,17 @@ function dynamicCandidates(samples) {
   return c;
 }
 
+const BODY_SKIP = 'section,aside,nav,figure,figcaption,h1,h2,h3,h4,h5,h6,script,style,noscript,form,button,iframe';
+function bodyTextLen(node, skipped) {
+  if (!node || node.nodeType !== 1) return node ? String(node.nodeValue || '').replace(/\s/g, '').length : 0;
+  const c = node.cloneNode(true);
+  c.querySelectorAll(BODY_SKIP).forEach(el => {
+    const t = el.textContent.replace(/\s+/g, ' ').trim();
+    if (skipped && t.replace(/\s/g, '').length > 50 && !el.parentElement.closest(BODY_SKIP)) skipped.push(`<${el.tagName.toLowerCase()}> ${t.replace(/\s/g, '').length}자 "${t.slice(0, 25)}…"`);
+    el.remove();
+  });
+  return c.textContent.replace(/\s/g, '').length;
+}
 function pickField(field, cands, samples) {
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
   const tried = [];
@@ -292,12 +312,16 @@ function pickField(field, cands, samples) {
     if (pass >= need && field === 'content') {
       const cont = x.replace(/\/(p|text\(\))(\[.*\])?$/, '');
       if (cont !== x) {
+        // 본문 상자 안의 별도 영역(section·aside·figure·소제목 등)은 단락이 아니므로 '누락' 계산에서 뺀다
+        const skipped = [];
         const low = samples.filter((s, i) => {
-          const full = xp(s.doc, cont).vals.join('').replace(/\s/g, '').length;
+          const r = xp(s.doc, cont);
+          const full = r.nodes.length ? r.nodes.reduce((a, n) => a + bodyTextLen(n, i === 0 ? skipped : null), 0) : r.vals.join('').replace(/\s/g, '').length;
           const got = per[i].vals.join('').replace(/\s/g, '').length;
           return full > 200 && got / full < 0.6;
         });
         if (low.length) { tried.push(x + ' (일부 기사 본문 누락)'); continue; }
+        if (pass >= need) return { xpath: x, type: field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried, skipped };
       }
     }
     if (pass >= need) return { xpath: x, type: field === 'email' ? 'emails' : field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried };
@@ -572,6 +596,11 @@ function whyMissing(field, samples, R) {
     else if (inScript) why.push(`날짜가 스크립트 안(${inScript[1]})에만 있습니다 → XPath로 바로 뽑을 수 없어 AJAX 렌더링(Article)이 필요할 수 있습니다.`);
     else why.push('원본 소스 어디에도 날짜 형식 값이 없습니다 → 목록에만 날짜가 있으면 "날짜가 리스트에만 있음" 꼬리표 대상입니다.');
   }
+  if (field === 'content') {
+    const lds = [...samples[0].doc.querySelectorAll('script[type="application/ld+json"]')].map(x => x.textContent);
+    if (lds.some(t => /"articleBody"\s*:\s*"[^"]{100}/.test(t))) why.push('ld+json의 articleBody에는 본문이 있지만, 본문 안의 따옴표 때문에 XPath로 안전하게 잘라낼 수 없습니다 → AJAX 렌더링(Article) 후 화면 구조로 잡으세요.');
+    if (R.spa) why.push('자바스크립트 앱 사이트라 원본 소스와 F12 화면 구조가 다릅니다. F12에서 찾은 XPath는 AJAX 렌더링(Article)을 켜야 동작합니다.');
+  }
   if (field === 'category') why.push('제목 근처에 메뉴명과 같은 글자, 브레드크럼, 제목 꼬리표(| 카테고리)도 없습니다. 기사 화면에 카테고리가 안 나오는 사이트면 비워 두세요.');
   if (field === 'author' && !/기자|특파원|에디터/.test(body)) why.push('기사 화면에 "기자" 같은 직책 표기가 없습니다. 기자명이 없는 사이트일 수 있습니다.');
   if (field === 'email') {
@@ -665,6 +694,9 @@ async function analyze(input, progress) {
   const thin = samples.filter(s => (s.doc.body ? s.doc.body.textContent.replace(/\s+/g, '').length : 0) < 400 || /<div id="(root|__next|app)"><\/div>/.test(s.raw));
   R.ajax = thin.length === samples.length;
   if (R.ajax) R.warns.push('기사 원본 소스에 본문이 거의 없습니다. AJAX 렌더링(Article)이 필요할 수 있고, 이 도구의 추출 결과는 부정확할 수 있습니다.');
+  // 자바스크립트 앱(React·Vue·Next 등) + 원본 소스에 검색엔진용 사본이 있는 경우
+  R.spa = !R.ajax && samples.some(s => /<div id="(root|app|__next|__nuxt)"/.test(s.raw) && /<script[^>]+type="module"[^>]+src=|\/assets\/index-[\w-]+\.js|\/_next\/static\/|__NUXT__|data-reactroot|data-rh="true"|data-react-helmet/.test(s.raw));
+  if (R.spa) R.warns.push('자바스크립트 앱(React·Vue 등)으로 화면을 그리는 사이트입니다. 원본 소스에 검색엔진용 사본이 들어 있어 그 구조 기준으로 XPath를 드립니다 → AJAX 렌더링 없이 동작합니다. 브라우저 F12(검사)에서 보이는 class는 스크립트가 새로 만든 것이라 원본 소스에 없을 수 있고, 그 XPath를 쓰려면 AJAX 렌더링(Article)을 체크해야 합니다.');
 
   // 추출정보
   const dyn = dynamicCandidates(samples);
@@ -679,6 +711,7 @@ async function analyze(input, progress) {
       else out.why = whyMissing(f, samples, R);
     }
     if (sel && f === 'content') {
+      if (sel.skipped && sel.skipped.length) out.notes.push('본문 상자 안의 별도 영역은 단락(p)이 아니라 제외됩니다: ' + sel.skipped.slice(0, 3).join(' / ') + ' → 기사 내용이 맞다면 //p 대신 범위를 넓혀야 하니 데이터에서 확인하세요.');
       const ref = refineContent(sel, samples);
       out.notes.push(...ref.notes);
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
