@@ -14,7 +14,7 @@
 ## 📅 날짜별 패치노트
 
 <details open>
-<summary><b>📅 2026.12.16</b> — 도우미 v1.5 → v1.6.1 · 규칙 v17 → v28</summary>
+<summary><b>📅 2026.12.16</b> — 도우미 v1.5 → v1.6.1 · 규칙 v17 → v29</summary>
 
 <details>
 <summary><b>🎉 도우미 업데이트 v1.5 + 메모</b></summary>
@@ -357,6 +357,31 @@
 
 > 예) 한빛국제뉴스: Gate `/bbs/new.php?view=w&page={page}` + `//div[@class="tbl_head01 tbl_wrap"]//a[@class="new_tit"]/@href`<br>
 > title `//h2[@id="bo_v_title"]` · inserted `//div[@id="bo_v_info"]/span[2]` · category `//strong[@class="hb_title_board"]`
+
+</details>
+
+<details>
+<summary><b>🛠️ v29 패치 — "푸터는 본문이 아니다 + 다크모드 표시"</b></summary>
+
+#### 🐛 버그 수정
+- **📄 본문 대신 사이트 하단(회사 정보)을 알려주던 문제**
+  본문 상자의 class에 **기사마다 바뀌는 값**(예: `_comment_body_m2026…`)이 붙어 있으면, 그 값으로 XPath를 만들어 다른 기사에서는 본문을 못 찾았어요.
+  그러고 나서 모든 기사에 똑같이 있는 하단 회사 정보가 대신 뽑혔어요.
+  - 숫자·해시가 낀 class와 `margin-top-xxl` 같은 꾸밈용 class는 이제 XPath 기준으로 쓰지 않아요. 대신 위쪽의 안정된 상자를 기준으로 잡아요.
+  - 기사마다 제목은 다른데 **본문이 모든 기사에서 똑같으면** 푸터 같은 공통 영역으로 보고 빼요.
+- **🧭 아임웹 사이트에서 화면 요소를 하나도 못 찾던 문제**
+  `<body class="… fixed-menu-on …">`처럼 페이지 전체를 감싼 상자 class에 `menu`가 들어 있으면, 페이지 전체를 메뉴로 보고 모든 요소를 버렸어요.
+  이제 페이지 대부분을 감싼 큰 상자는 메뉴·푸터로 보지 않아요.
+- **🗂️ 제목 앞 카테고리 링크를 못 찾던 문제**
+  `<h1><a href="?category=…"><span>기타</span></a>제목</h1>`처럼 카테고리가 링크로 붙어 있으면 메뉴 링크로 보고 건너뛰었어요.
+  이제 주소가 카테고리 목록(`category=`, `/category/` 등)을 가리키는 **제목 안 링크**는 카테고리로 봐요.
+
+> 예) 잇지제주: content `//div[contains(@class,"board_txt_area")]/div[1]/p[…]` (이전: 하단 `footer-company-info`) · category `//h1[@class="view_tit"]//span[@class="category"]`
+
+#### 🎨 개선
+- **🌙 자동 입력 칸 표시를 초록색으로**
+  다크모드에서 노란 바탕이 흰 글자와 겹쳐 안 보였어요. 이제 **연한 초록 바탕 + 검은 글자 + 진한 초록 테두리**로 표시해요.
+  > ⚠️ 즐겨찾기(📌 도우미 붙여넣기)에 코드가 들어 있어서, 이전 즐겨찾기는 계속 노란색이에요. **기존 즐겨찾기를 지우고 📌를 다시 끌어다 놓아 주세요.**
 
 </details>
 

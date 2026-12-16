@@ -1,4 +1,4 @@
-/* rules-version: 28 */
+/* rules-version: 29 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -253,12 +253,17 @@ const VALID = {
 function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; }
 
 // 같은 class를 여러 영역이 같이 쓸 때(예: Elementor의 elementor-widget-container) 문서에서 딱 한 곳만 가리키는 경로를 만든다
+// 기사마다 바뀌는 class(숫자·해시가 낀 값, 예: _comment_body_m202603230d1f66c638879)와
+// 여백·정렬 같은 꾸밈용 class(margin-top-xxl, text-center 등)는 XPath 기준으로 쓰지 않는다
+const CLS_RANDOM = /\d{4,}|[0-9a-f]{12,}|^elementor-element-[0-9a-f]+$/i;
+const CLS_UTIL = /^(margin|padding|m[tblrxy]?-\d|p[tblrxy]?-\d|text-(left|right|center|justify)|clearfix|cf$|float|fl$|fr$|pull-|hidden|visible|d-|flex|w-\d|h-\d|col-|row$|no-margin|no-padding|ani-|animate)/i;
+const stableToks = cl => (cl || '').trim().split(/\s+/).filter(t => t && fbQ(t) && !CLS_RANDOM.test(t) && !CLS_UTIL.test(t));
 function uniquePreds(el) {
   const out = [], id = el.getAttribute('id');
   if (id && fbQ(id) && !/\d{3,}/.test(id)) out.push(`@id="${id}"`);
   const ip = el.getAttribute('itemprop'); if (ip && fbQ(ip)) out.push(`@itemprop="${ip}"`);
   for (const a of el.attributes) if (/^data-.*(type|widget|role|name|section)/i.test(a.name) && a.value && fbQ(a.value) && a.value.length <= 60) out.push(`@${a.name}="${a.value}"`);
-  (el.getAttribute('class') || '').trim().split(/\s+/).filter(t => t && fbQ(t) && !/\d{4,}|^elementor-element-[0-9a-f]+$/.test(t)).sort((a, b) => b.length - a.length).forEach(t => out.push(`contains(@class,"${t}")`));
+  stableToks(el.getAttribute('class')).sort((a, b) => b.length - a.length).forEach(t => out.push(`contains(@class,"${t}")`));
   return out;
 }
 function uniqueBase(el, doc) {
@@ -305,7 +310,7 @@ function dynamicCandidates(samples) {
     const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
     let base = null;
     if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
-    else if (cl && !/"/.test(cl)) base = /\s/.test(cl.trim()) ? `//${tag}[contains(@class,"${cl.trim().split(/\s+/).sort((a, b) => b.length - a.length)[0]}")]` : `//${tag}[@class="${cl.trim()}"]`;
+    else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
     else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
     // 본문 상자에 id·class가 하나도 없는 경우 (예: <article><div><p>…) → 부모 기준 또는 가까운 이름 있는 조상 기준으로 경로를 만든다
     if (!base && el.parentElement) {
@@ -373,6 +378,12 @@ function pickField(field, cands, samples) {
     // 지침: meta 기자명이 중복으로 추출되면 meta는 쓰지 않는다
     if (field === 'author' && /\/\/meta\[/.test(x) && per.some(r => authorDup(r.vals))) { tried.push(x + ' (기자명 중복 추출)'); continue; }
     const pass = per.filter(r => r.vals.length && VALID[field](r.vals)).length;
+    // 기사(제목)는 서로 다른데 '본문'만 모든 기사에서 똑같으면 푸터 같은 공통 영역 (같은 페이지를 여러 번 받은 경우는 판단하지 않음)
+    const heads = samples.map(s => { const h = s.doc.querySelector('h1,h2,title'); return (s.doc.title || '') + '|' + (h ? h.textContent.trim() : ''); });
+    if (field === 'content' && samples.length > 1 && new Set(heads).size > 1) {
+      const txt = per.map(r => r.vals.join('').replace(/\s/g, '')).filter(Boolean);
+      if (txt.length > 1 && new Set(txt).size === 1) { tried.push(x + ' (모든 기사에서 글이 똑같음 → 푸터 같은 사이트 공통 영역)'); continue; }
+    }
     if (pass >= need && field === 'content') {
       const cont = x.replace(/\/(p|text\(\))(\[.*\])?$/, '');
       if (cont !== x) {
@@ -561,7 +572,8 @@ function fbAttr(el) {
   const id = el.getAttribute('id');
   if (id && fbQ(id) && !/\s/.test(id) && !/\d{3,}/.test(id)) return `[@id="${id}"]`;
   const cl = (el.getAttribute('class') || '').trim();
-  if (cl && fbQ(cl) && !/\d{4,}/.test(cl)) return /\s/.test(cl) ? `[contains(@class,"${cl.split(/\s+/).sort((a, b) => b.length - a.length)[0]}")]` : `[@class="${cl}"]`;
+  const tk = stableToks(cl);
+  if (cl && fbQ(cl) && tk.length) return /\s/.test(cl) ? `[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]` : `[@class="${cl}"]`;
   return '';
 }
 function fbPath(el) {
@@ -577,8 +589,15 @@ function fbPath(el) {
   return null;
 }
 const fbOwnText = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').trim();
+const FB_CHROME_SEL = 'nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]';
 const fbInChrome = el => {
-  if (el.closest('nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]')) return true;
+  // body나 페이지 전체를 감싼 상자의 class에 menu가 들어간 사이트(예: 아임웹 body.fixed-menu-on)가 있어,
+  // 그런 큰 감싸개는 메뉴/푸터로 보지 않는다 (문서 요소의 40% 이상을 감싸면 감싸개)
+  const all = (el.ownerDocument.body || el.ownerDocument.documentElement).getElementsByTagName('*').length || 1;
+  for (let c = el.closest(FB_CHROME_SEL); c; c = c.parentElement && c.parentElement.closest(FB_CHROME_SEL)) {
+    if (/^(BODY|HTML)$/.test(c.tagName) || c.getElementsByTagName('*').length / all >= 0.4) continue;
+    return true;
+  }
   const h = el.closest('header'); // 사이트 머리말만 제외 (기사 안 header는 제목·기자·날짜 영역)
   return !!(h && !h.closest('article,main,[id^="bo_v"],[id*="article"],[class*="article"],[id*="view"],[class*="view"],[class*="news"]'));
 };
@@ -664,6 +683,17 @@ function fbDomCands(field, samples) {
       const last = items[items.length - 1]; const bp = fbPath(box);
       if (last && bp) out.push(`${bp}//${last.tagName.toLowerCase()}[last()]`);
     });
+    // ③ 제목 근처의 카테고리 링크 (예: <h1><a href="?category=…"><span class="category">기타</span></a>제목</h1>)
+    //    ①은 링크 안 글자를 메뉴로 보고 건너뛰므로, 주소가 카테고리 목록을 가리키는 링크만 따로 본다
+    const CAT_HREF = /[?&](category|cate|cat|sca|section|sc_section_code|sec)=|\/(category|categories|section)\//i;
+    [...d.querySelectorAll('a[href]')].filter(a => CAT_HREF.test(a.getAttribute('href')) && fbBeforeBody(d, a) && !fbInChrome(a) && a.closest('h1,h2,h3,[class*="title"],[class*="subject"]'))
+      .forEach(a => {
+        const t = fbNorm(a.textContent); if (t.length < 2 || t.length > 20) return;
+        const el = a.children.length === 1 && fbNorm(a.children[0].textContent) === t ? a.children[0] : a, tag = el.tagName.toLowerCase(), at = fbAttr(el);
+        const h = a.closest('h1,h2,h3');
+        if (h) out.push(`//${h.tagName.toLowerCase()}${fbAttr(h)}//${tag}${at}`);
+        else push(el);
+      });
   }
   return out;
 }
@@ -1268,7 +1298,8 @@ const FILLER_SRC = String(async function () {
   const had = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
   if (had && !confirm('이미 입력된 값이 있습니다. 도우미 결과(' + d.media + ')로 덮어쓸까요?\n저장 전이면 새로고침으로 되돌릴 수 있어요.')) return;
   const done = [], warn = [];
-  const mark = el => { el.style.background = '#fff3b0'; };
+  // 다크모드에서도 보이도록: 연한 초록 바탕 + 검은 글자 + 진한 초록 테두리 (바탕만 바꾸면 다크모드 흰 글자가 안 보임)
+  const mark = el => { el.style.setProperty('background', '#bbf7d0', 'important'); el.style.setProperty('color', '#000', 'important'); el.style.setProperty('outline', '3px solid #16a34a', 'important'); el.style.setProperty('outline-offset', '1px'); };
   const setVal = (el, v) => { if (!el) return; $(el).val(v).trigger('change'); mark(el); };
   const wait = (fn, ms) => new Promise(r => { const t0 = Date.now(); (function loop() { if (fn() || Date.now() - t0 > ms) r(fn()); else setTimeout(loop, 100); })(); });
   async function rows(row, name, n) {
@@ -1313,7 +1344,7 @@ const FILLER_SRC = String(async function () {
   ck('ajaxArticle', d.ajaxArticle); ck('allowNoTitleAuthor', d.allowNoTitleAuthor);
   const memo = document.querySelector('#spider-edit textarea[name="memo"]');
   if (memo && d.memo && !memo.value.includes(d.memo)) { memo.value = (memo.value.trim() ? memo.value.trim() + '\n' : '') + d.memo; mark(memo); done.push('관리자 메모(뒤에 추가)'); }
-  alert('도우미 결과로 채웠어요 (노란 칸).\n\n✔ ' + done.join(', ') + (warn.length ? '\n\n⚠ ' + warn.join('\n⚠ ') : '') + '\n\n값을 확인한 뒤 직접 [저장]을 눌러 주세요.');
+  alert('도우미 결과로 채웠어요 (초록 칸).\n\n✔ ' + done.join(', ') + (warn.length ? '\n\n⚠ ' + warn.join('\n⚠ ') : '') + '\n\n값을 확인한 뒤 직접 [저장]을 눌러 주세요.');
 });
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC) + ')()';
 
@@ -1330,7 +1361,7 @@ const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC) + ')(
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
       '<button class="btn" id="af-copy" type="button">📋 크롤러 설정 복사</button>' +
       '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 도우미 붙여넣기</a>' +
-      '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 → 복사 후 미디어패스 크롤러 설정 페이지에서 그 즐겨찾기 클릭 → 노란 칸 확인 후 직접 [저장]</span></div>' +
+      '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 → 복사 후 미디어패스 크롤러 설정 페이지에서 그 즐겨찾기 클릭 → 초록 칸 확인 후 직접 [저장]</span></div>' +
       '<div id="af-msg" style="font-size:13px;margin-top:8px"></div>';
     out.insertBefore(box, out.firstChild);
     box.querySelector('#af-bm').setAttribute('href', FILLER_BOOKMARKLET);
