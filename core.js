@@ -1,4 +1,4 @@
-/* rules-version: 25 */
+/* rules-version: 26 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -975,7 +975,11 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   // 그누보드: 전체기사(all.php, NETPRO 스킨) → 최신글(new.php)
   if (cms.includes('그누보드')) {
     const ua = origin + '/bbs/all.php?type=web'; const ar = await api(ua);
-    if (ar.status === 200) { const b = buildListXPath(parseHTML(ar.text), ua, homeHost); if (b) R.candidates.push(await htmlCandidate({ label: '그누보드 전체기사 /bbs/all.php', type: 'gate', typeName: 'Gate(전체기사)', startUrl: origin + '/bbs/all.php?type=web&page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 링크에 붙는 me_id·me_code·type은 비교 제외키로 둡니다.' })); }
+    if (ar.status === 200) { const b = buildListXPath(parseHTML(ar.text), ua, homeHost); if (b) {
+      const boards = [...new Set(b.links.map(l => (l.match(/[?&]bo_table=([^&#]+)/) || [])[1]).filter(Boolean))];
+      const boardNote = boards.length > 1 ? ` 여러 게시판(${boards.join(', ')})이 섞여 있습니다 → 기사 게시판만 받으려면 시작 페이지를 /bbs/all.php?bo_table=게시판명&type=web&page={page} 로 좁히세요.` : '';
+      R.candidates.push(await htmlCandidate({ label: '그누보드 전체기사 /bbs/all.php', type: 'gate', typeName: 'Gate(전체기사)', startUrl: origin + '/bbs/all.php?type=web&page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 링크에 붙는 me_id·me_code·type은 비교 제외키로 둡니다.' + boardNote }));
+    } }
   }
   if (cms.includes('그누보드')) {
     const u = origin + '/bbs/new.php'; const r = await api(u);
@@ -1028,6 +1032,11 @@ function scoreCandidates(R) {
   const now = Date.now();
   const bestNewest = Math.max(...R.candidates.filter(c => c.usable && c.newest).map(c => c.newest), 0);
   for (const c of R.candidates) {
+    if (c.dblEsc && (c.articleLinks || []).some(l => /&amp;/.test(l))) {
+      c.usable = false; c.score = -999;
+      c.notes.push('링크가 &amp;amp;로 이중 인코딩돼 있어 크롤러가 받는 주소가 "…&amp;wr_id=…"처럼 깨집니다. 이 주소로 접속하면 기사 대신 다른 페이지(목록 등)가 열려서 사용할 수 없습니다 → 전체기사 페이지 등 다른 수집 경로를 쓰세요.');
+      continue;
+    }
     if (!c.usable) { c.score = -999; c.notes.push('기사 링크 없음'); continue; }
     let s = { rss: 50, atom: 45, urlset: /뉴스/.test(c.typeName) ? 42 : 36, gate: 34, html: 30, home: 20 }[c.type] || 20;
     c.good.push(`${c.typeName} 형식`);
