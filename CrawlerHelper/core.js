@@ -1,4 +1,4 @@
-/* rules-version: 27 */
+/* rules-version: 28 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -206,7 +206,13 @@ function buildListXPath(doc, baseUrl, homeHost) {
   let best = null;
   for (const [key, v] of score) if (!best || v.set.size > best.n) best = { key, n: v.set.size };
   if (!best || best.n < 3) return null;
-  for (const tail of ['/a/@href', '//a/@href']) {
+  // 기사 링크들이 공통 class를 가지면(예: a.new_tit) 그 class로 좁힌 경로도 시도
+  const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && classifyUrl(u) === 'article'; });
+  const clsCount = {}; artA.forEach(a => { const c = (a.getAttribute('class') || '').trim(); if (c && !/"/.test(c)) clsCount[c] = (clsCount[c] || 0) + 1; });
+  const topCls = Object.entries(clsCount).sort((a, b) => b[1] - a[1])[0];
+  const tails = ['/a/@href', '//a/@href'];
+  if (topCls && topCls[1] >= Math.max(3, artA.length * 0.6)) tails.push(`//a[@class="${topCls[0]}"]/@href`);
+  for (const tail of tails) {
     const x = best.key + tail; const r = xp(doc, x);
     const links = r.vals.map(v => abs(v, baseUrl)).filter(Boolean);
     const arts = links.filter(l => classifyUrl(l) === 'article');
@@ -229,8 +235,8 @@ const FIELDS = [
   ['content', 'content (본문)'], ['category', 'category (카테고리)'], ['email', 'email (이메일)'],
 ];
 const T = {
-  title: ['//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
-  author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  title: ['//h2[@id="bo_v_title"]', '//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
+  author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]'],
@@ -241,7 +247,7 @@ const VALID = {
   author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]),
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
-  category: v => v[0] && v[0].length <= 40,
+  category: v => v[0] && v[0].length <= 40 && !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]/i.test(v[0]),
   email: v => v.some(x => /[\w.-]+@[\w-]+\.[\w.]+/.test(x)),
 };
 function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; }
@@ -274,7 +280,7 @@ function dynamicCandidates(samples) {
     if (off > 0 && m) c.inserted.push(`substring(substring-after(//script[@type="application/ld+json"],"datePublished"),${off + 1},${m[0].length})`);
   }
   // 단일 h1
-  const allH1 = [...d0.querySelectorAll('h1')], h1s = allH1.filter(h => h.textContent.trim());
+  const allH1 = [...d0.querySelectorAll('h1')].filter(h => h.id !== 'hd_h1' && !/sound_only/.test(h.getAttribute('class') || '')), h1s = allH1.filter(h => h.textContent.trim());
   if (allH1.length === 1 && h1s.length === 1) c.title.push('//h1');
   else h1s.forEach(h => {
     const cl = h.getAttribute('class');
@@ -379,7 +385,10 @@ function pickField(field, cands, samples) {
           return full > 200 && got / full < 0.6;
         });
         if (low.length && x === cont + '/p') {
-          const xu = `${cont}/p | ${cont}/text()`;
+          // 상자 바로 아래 글자(<br> 본문)와, 링크 위주가 아닌 목록(ul/ol: 요약·글머리표 본문)을 함께 본다
+          const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return all > 20 && link / all < 0.5; }));
+          const lists = ['ul', 'ol'].filter(listOk);
+          const xu = [`${cont}/p`, `${cont}/text()`, ...lists.map(t => `${cont}/${t}`)].join(' | ');
           const perU = samples.map(s => xp(s.doc, xu));
           const lowU = samples.filter((s, i) => {
             const r = xp(s.doc, cont);
@@ -387,7 +396,7 @@ function pickField(field, cands, samples) {
             return full > 200 && perU[i].vals.join('').replace(/\s/g, '').length / full < 0.6;
           });
           if (!lowU.length && perU.filter(r => r.vals.length && VALID.content(r.vals)).length >= need)
-            return { xpath: x, type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true };
+            return { xpath: x, type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true, withLists: lists };
         }
         if (low.length) { tried.push(x + ' (일부 기사 본문 누락)'); continue; }
         if (pass >= need) return { xpath: x, type: field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried, skipped };
@@ -405,7 +414,7 @@ const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
   ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, t => `contains(.,"${(t.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]}")`, 150],
   ['출처·참조 줄', /^\*\s?\S.{2,250}(참조|인용|발췌|재구성)\.?\s*$/, 'starts-with(.,"*") and string-length(.)<251', 0],
-  ['취재·편집 크레딧', /^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
+  ['취재·편집 크레딧', /^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
   ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
   ['사진·영상 출처', /^(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => `starts-with(.,"${t.match(/^(사진|영상|그래픽|이미지)/)[1]}")`, 0],
@@ -413,7 +422,7 @@ const NOISE = [
   ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
   ['기자 더보기', /다른\s?기사|기사\s?더\s?보기|기자의\s?기사/, t => `contains(.,"${t.match(/다른\s?기사|기사\s?더\s?보기|기자의\s?기사/)[0]}")`, 60],
   ['SNS 링크', /카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/, t => `contains(.,"${t.match(/카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/)[0]}")`, 60],
-  ['후원 문구', /후원\s?(하기|계좌|안내|문의)|정기\s?후원|구독\s?(하기|신청)/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
+  ['후원 문구', /후원\s?(하기|계좌|안내|문의|[:：])|정기\s?후원|구독\s?(하기|신청)|예금주/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
   ['추천 키워드', /^(추천\s?키워드|키워드|태그)\s?[:：]/, t => `starts-with(.,"${t.match(/^(추천\s?키워드|키워드|태그)/)[1]}")`, 0],
   ['광고 문구', /^(광고|AD|\[광고\])/, 'starts-with(.,"광고")', 40],
   ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
@@ -426,6 +435,7 @@ function refineContent(sel, samples) {
   const cont = m[1], tail = m[2];
   const allN = sel.nodes.flat();
   const texts = allN.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const rawOf = new Map(allN.map(n => [(n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim(), (n.nodeType === 3 ? n.nodeValue : n.textContent)]));
   const conds = [], found = [];
   const covered = new Set();
   // 지침(관련 기사·자료 출처 제외): "※ 참고자료", "참고문헌", "References" 같은 제목 줄이 나오면 그 줄부터 끝까지 본문이 아니다
@@ -445,6 +455,11 @@ function refineContent(sel, samples) {
     if (hit) hits.forEach(t => covered.add(t));
     if (!hit) continue;
     let c = typeof cond === 'function' ? cond(hit) : cond;
+    // 단락이 &nbsp; 같은 보이지 않는 글자로 시작하면 starts-with가 안 걸림 → 앞 (토큰 길이+2)글자 안에 있는지로 판정
+    c = c.replace(/starts-with\(\.,"([^"]+)"\)/g, (m, tok) => {
+      const lead = Math.max(0, ...hits.map(t => { const r = rawOf.get(t); return r === undefined ? 0 : r.indexOf(tok); }));
+      return lead > 0 && lead <= 10 ? `contains(substring(.,1,${lead + tok.length}),"${tok}")` : m;
+    });
     // 본문 단락이 통째로 빠지지 않도록 짧은 단락에만 적용 (지침: contains는 단락 전체를 제거하므로 주의)
     if (maxLen && !/string-length/.test(c)) c = `(${c} and string-length(.)<${maxLen + 1})`;
     else if (/ and /.test(c)) c = `(${c})`;
@@ -461,6 +476,8 @@ function refineContent(sel, samples) {
     if (sel.withText || tn.some(n => n > 0)) {
       const tc = conds.filter(c => c !== './/img');
       xpath = xpath + ' | ' + cont + '/text()' + (tc.length ? '[not(' + tc.join(' or ') + ')]' : '');
+      (sel.withLists || []).forEach(t => { xpath += ` | ${cont}/${t}` + (tc.length ? '[not(' + tc.join(' or ') + ')]' : ''); });
+      if ((sel.withLists || []).length) notes.push('본문 일부가 목록(' + sel.withLists.join('·') + ')으로 들어 있어 함께 잡았습니다.');
       notes.push('기사에 따라 본문 일부가 <p> 없이 줄바꿈(<br>) 텍스트로 들어 있어 /text()를 함께 잡았습니다 (공유 버튼·스타일 코드 같은 상자 안 다른 요소는 들어가지 않음).');
     }
   }
@@ -560,7 +577,11 @@ function fbPath(el) {
   return null;
 }
 const fbOwnText = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').trim();
-const fbInChrome = el => !!el.closest('nav,header,footer,select,option,form,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]');
+const fbInChrome = el => {
+  if (el.closest('nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]')) return true;
+  const h = el.closest('header'); // 사이트 머리말만 제외 (기사 안 header는 제목·기자·날짜 영역)
+  return !!(h && !h.closest('article,main,[id^="bo_v"],[id*="article"],[class*="article"],[id*="view"],[class*="view"],[class*="news"]'));
+};
 // 본문이 시작되기 전(제목·기사정보 영역)에 있는 요소인지
 function fbBeforeBody(doc, el) {
   const p = [...doc.querySelectorAll('p,div')].find(x => fbOwnText(x).length > 120);
@@ -629,15 +650,16 @@ function fbDomCands(field, samples) {
   }
   if (field === 'email') {
     leaves.filter(el => { const t = el.textContent.trim(); return t.length <= 80 && /[\w.-]+@[\w-]+\.[\w.]+/.test(t) && !fbInChrome(el); })
-      .forEach(push);
+      .forEach(el => { const L = lift(el), par = L.parentElement, pp = par && fbPath(par); if (pp) out.push(`${pp}/${L.tagName.toLowerCase()}[contains(.,"@")]`); push(el); });
   }
   if (field === 'category') {
     // ① 메뉴 이름과 똑같은 글자가 제목 근처(본문 시작 전)에 따로 표시된 요소
     const menu = new Set([...d.querySelectorAll('a')].map(a => fbNorm(a.textContent)).filter(t => t.length >= 2 && t.length <= 12));
-    leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a') && !fbInChrome(el) && fbBeforeBody(d, el); })
+    const mm = leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a') && !fbInChrome(el) && fbBeforeBody(d, el); });
+    mm.filter(el => !mm.some(o => o !== el && o.parentElement === el.parentElement && (el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)))
       .forEach(push);
     // ② 브레드크럼(현재 위치) 영역의 마지막 항목
-    d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="navi"],[class*="path"]').forEach(box => {
+    d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="navi"],[class*="path"],[id="container_title"]').forEach(box => {
       const items = [...box.querySelectorAll('a,li,span,strong,em')].filter(x => { const t = x.textContent.trim(); return t && t.length <= 20 && x.children.length === 0; });
       const last = items[items.length - 1]; const bp = fbPath(box);
       if (last && bp) out.push(`${bp}//${last.tagName.toLowerCase()}[last()]`);
@@ -987,8 +1009,12 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     } }
   }
   if (cms.includes('그누보드')) {
-    const u = origin + '/bbs/new.php'; const r = await api(u);
-    if (r.status === 200) { const d = parseHTML(r.text); const b = buildListXPath(d, u, homeHost); if (b) R.candidates.push(await htmlCandidate({ label: '그누보드 최신글 /bbs/new.php', type: 'gate', typeName: 'Gate(최신글)', startUrl: origin + '/bbs/new.php?page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 댓글(#c_) 링크는 제외하세요.' })); }
+    const u = origin + '/bbs/new.php?view=w'; const r = await api(u);
+    if (r.status === 200) { const d = parseHTML(r.text); const b = buildListXPath(d, u, homeHost); if (b) {
+      const boards = [...new Set(b.links.map(l => (l.match(/[?&]bo_table=([^&#]+)/) || [])[1]).filter(Boolean))];
+      R.candidates.push(await htmlCandidate({ label: '그누보드 최신글 /bbs/new.php', type: 'gate', typeName: 'Gate(최신글)', startUrl: origin + '/bbs/new.php?view=w&page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length,
+        extra: '게시판별 wr_id라 고유키는 비웁니다. view=w로 댓글 없이 글만 받습니다.' + (boards.length > 1 ? ` 여러 게시판(${boards.join(', ')})의 글이 섞여 있습니다 → 기사 게시판 그룹만 받으려면 주소에 gr_id=그룹ID를 넣으세요 (예: /bbs/new.php?gr_id=…&view=w&page={page}).` : '') }));
+    } }
   }
   // 전체기사/최신기사 링크
   const allLinks = [...homeDoc.querySelectorAll('a[href]')].filter(a => /전체\s?기사|최신\s?기사|최신\s?뉴스|전체\s?뉴스/.test(a.textContent)).map(a => abs(a.getAttribute('href'), origin)).filter(Boolean);
@@ -1013,9 +1039,12 @@ async function searchCandidate(R, homeDoc, origin, homeHost) {
     try { const u = new URL(act); if (u.host.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue; f.querySelectorAll('input[type="hidden"][name]').forEach(h => u.searchParams.set(h.getAttribute('name'), h.getAttribute('value') || '')); u.searchParams.set(name, '%%'); urls.push(u.href); } catch (e) { }
   }
   urls.push(origin + '/?s=%25%25'); // 워드프레스 기본 검색
+  const homeArts = new Set([...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin)).filter(u => u && classifyUrl(u) === 'article'));
   for (const u of [...new Set(urls)]) {
     const r = await api(u); if (!r.ok || r.status !== 200) continue;
     const b = buildListXPath(parseHTML(r.text), u, homeHost); if (!b || b.links.length < 5) continue;
+    const same = b.links.filter(l => homeArts.has(l)).length / b.links.length;
+    if (same >= 0.9) { R.notes.push(`검색 주소(${new URL(u).pathname + new URL(u).search})가 검색 결과 대신 홈페이지와 같은 내용을 돌려줘서 쓰지 않았습니다.`); continue; }
     R.candidates.push(await htmlCandidate({ label: '사이트 검색(%%) 결과 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(검색 %%)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '전체기사·RSS·사이트맵이 없어 사이트 검색에 %%를 넣은 결과 페이지를 전체기사 페이지로 씁니다 (지침).' }));
     return true;
   }
