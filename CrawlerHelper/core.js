@@ -1,4 +1,4 @@
-/* rules-version: 20 */
+/* rules-version: 21 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -84,12 +84,33 @@ function abs(href, base) { try { return new URL(href, base).href; } catch (e) { 
 /* ---------- URL 분류 ---------- */
 const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+)/i;
 const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|articleList|\/section\/|\/page\/\d+|\/search|\/login|\/signup|\/register|\/member|\/about|\/privacy|\/terms|\/policy|\/wp-content\/|\/sitemaps?\/|\/rss)/i;
+// 처음 보는 CMS용: 상세 페이지 파일명 + id·no·number 계열 숫자 파라미터 (예: /atl/view.asp?a_id=5680, detail.php?number=2576)
+const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
+// 사이트 안에서 배운 기사 주소 모양 (홈페이지에서 같은 주소·같은 파라미터로 숫자만 바뀌는 링크가 5개 이상)
+let LEARNED_ART = [];
+const ID_PARAM_SKIP = /^(page|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
+function learnArticlePatterns(doc, base) {
+  const host = new URL(base).host.replace(/^www\./, ''), groups = {};
+  doc.querySelectorAll('a[href]').forEach(a => {
+    let u; try { u = new URL(a.getAttribute('href'), base); } catch (e) { return; }
+    if (u.host.replace(/^www\./, '') !== host) return;
+    for (const [k, v] of u.searchParams) {
+      if (!/^\d{3,}$/.test(v) || ID_PARAM_SKIP.test(k)) continue;
+      if (!/(view|read|detail|show|article|news|content|post)/i.test(u.pathname) && !/(id|no|num|number|idx|seq|key)$/i.test(k)) continue;
+      const key = u.pathname + '\n' + k; (groups[key] = groups[key] || new Set()).add(v);
+    }
+  });
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  LEARNED_ART = Object.entries(groups).filter(([, set]) => set.size >= 5).map(([key]) => { const [path, k] = key.split('\n'); return { path, key: k, re: new RegExp('^' + esc(path) + '\\?(?:[^#]*&)?' + esc(k) + '=\\d{3,}') }; });
+  return LEARNED_ART;
+}
 function classifyUrl(u) {
   let url; try { url = new URL(u); } catch (e) { return 'bad'; }
   const p = url.pathname + url.search;
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  if (LEARNED_ART.some(l => l.re.test(p))) return 'article';
   if (LIST_RE.test(p)) return 'list';
-  if (ART_RE.test(p)) return 'article';
+  if (ART_RE.test(p) || ART_GENERIC.test(p)) return 'article';
   if (/\.(php|html?|aspx?|jsp|do)$/i.test(url.pathname)) return 'list';
   const segs = url.pathname.split('/').filter(Boolean);
   if (!segs.length) return 'list';
@@ -719,6 +740,9 @@ async function analyze(input, progress) {
   if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
   const homeDoc = parseHTML(home.text);
+  LEARNED_ART = [];
+  const learned = learnArticlePatterns(homeDoc, fin.href);
+  if (learned.length) LOG('기사 주소 모양 학습: ' + learned.map(l => `${l.path}?${l.key}=숫자`).join(', '));
 
   // robots
   LOG('robots.txt 확인');
@@ -732,6 +756,8 @@ async function analyze(input, progress) {
   const urls = [...new Set(paths.map(p => origin + p).concat(rp.sitemaps.map(s => abs(s, origin)).filter(Boolean)))];
   // 홈페이지에 노출된 RSS 링크
   homeDoc.querySelectorAll('link[type*="rss"],link[type*="atom"]').forEach(l => { const u = abs(l.getAttribute('href'), origin); if (u) urls.push(u); });
+  // 본문 링크로만 걸어 둔 RSS (예: <a href="/rss/">)
+  homeDoc.querySelectorAll('a[href]').forEach(a => { const h = a.getAttribute('href') || ''; if (!/rss|feed|atom/i.test(h) || /^javascript|^mailto|feedly|feedburner\.google/i.test(h)) return; const u = abs(h, origin); try { if (u && new URL(u).host.replace(/^www\./, '') === homeHost.replace(/^www\./, '')) urls.push(u); } catch (e) { } });
   LOG(`RSS/사이트맵 후보 ${urls.length}곳 확인 중`);
   const feeds = [];
   const fetched = await pool([...new Set(urls)], 4, async u => ({ u, r: await api(u) }));
