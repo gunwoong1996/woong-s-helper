@@ -1,4 +1,4 @@
-/* rules-version: 15 */
+/* rules-version: 16 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -90,6 +90,7 @@ function classifyUrl(u) {
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
   if (LIST_RE.test(p)) return 'list';
   if (ART_RE.test(p)) return 'article';
+  if (/\.(php|html?|aspx?|jsp|do)$/i.test(url.pathname)) return 'list';
   const segs = url.pathname.split('/').filter(Boolean);
   if (!segs.length) return 'list';
   const last = safeDec(segs[segs.length - 1]);
@@ -208,11 +209,11 @@ const FIELDS = [
 ];
 const T = {
   title: ['//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
-  author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]'],
-  email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a'],
+  email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
 };
 const VALID = {
   title: v => v.join(' ').length >= 5 && v[0].length <= 300,
@@ -309,10 +310,10 @@ function pickField(field, cands, samples) {
 // [이름, 감지 정규식(단락 텍스트), XPath 조건, 짧은 단락에만 적용할 최대 길이]
 const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
-  ['재배포 금지·저작권', /무단\s?전재|재배포|무단전재|ⓒ|©|Copyright|저작권자/i, t => `contains(.,"${(t.match(/무단|재배포|ⓒ|©|Copyright|저작권자/i) || ['무단'])[0]}")`, 200],
+  ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, t => `contains(.,"${(t.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
   ['사진·영상 출처', /^(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => `starts-with(.,"${t.match(/^(사진|영상|그래픽|이미지)/)[1]}")`, 0],
-  ['자료·출처 표기', /^(자료|출처|출처자료)\s?[:=]/, t => `starts-with(.,"${t.match(/^(자료|출처자료|출처)/)[1]}")`, 0],
+  ['자료·출처 표기', /^[<\[(〈]?\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
   ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
   ['기자 더보기', /다른\s?기사|기사\s?더\s?보기|기자의\s?기사/, t => `contains(.,"${t.match(/다른\s?기사|기사\s?더\s?보기|기자의\s?기사/)[0]}")`, 60],
   ['SNS 링크', /카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/, t => `contains(.,"${t.match(/카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/)[0]}")`, 60],
@@ -525,7 +526,11 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
       R.candidates.push(await htmlCandidate({ label: `전체기사 목록 itid=${g.id}`, type: 'gate', typeName: 'Gate(전체기사)', startUrl: `${origin}/news/list.php?mcode=more&itid=${g.id}&page={page}`, xpath: '//div[@class="basicList"]//dt[@class="title"]/a/@href', links, homeHost, perPage: links.length, extra: `itid ${good.length}개 중 최신 번호가 가장 크고 연속적인 목록 (최대 ${g.top}, 연속 ${g.con}/10)` }));
     }
   }
-  // 그누보드 최신글
+  // 그누보드: 전체기사(all.php, NETPRO 스킨) → 최신글(new.php)
+  if (cms.includes('그누보드')) {
+    const ua = origin + '/bbs/all.php?type=web'; const ar = await api(ua);
+    if (ar.status === 200) { const b = buildListXPath(parseHTML(ar.text), ua, homeHost); if (b) R.candidates.push(await htmlCandidate({ label: '그누보드 전체기사 /bbs/all.php', type: 'gate', typeName: 'Gate(전체기사)', startUrl: origin + '/bbs/all.php?type=web&page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 링크에 붙는 me_id·me_code·type은 비교 제외키로 둡니다.' })); }
+  }
   if (cms.includes('그누보드')) {
     const u = origin + '/bbs/new.php'; const r = await api(u);
     if (r.status === 200) { const d = parseHTML(r.text); const b = buildListXPath(d, u, homeHost); if (b) R.candidates.push(await htmlCandidate({ label: '그누보드 최신글 /bbs/new.php', type: 'gate', typeName: 'Gate(최신글)', startUrl: origin + '/bbs/new.php?page={page}', xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비우고, 댓글(#c_) 링크는 제외하세요.' })); }
@@ -627,7 +632,7 @@ function keysFromLinks(R, links) {
 }
 
 function fieldNotes(out, samples, R) {
-  const s = out.sel; if (!s) { out.notes.push('자동으로 찾지 못했습니다. 직접 확인이 필요합니다.'); return; }
+  const s = out.sel; if (!s) { out.notes.push(out.field === 'category' ? '기사 페이지에서 카테고리 표시를 찾지 못했습니다. 상단 게시판명·브레드크럼이 비어 있는 사이트면 비워 두세요.' : '자동으로 찾지 못했습니다. 직접 확인이 필요합니다.'); return; }
   const v0 = s.per.map(v => (v && v[0]) || '');
   if (out.field === 'inserted') {
     if (v0.some(v => /Z$|\+00:00$|GMT/.test(v))) {
