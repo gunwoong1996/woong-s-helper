@@ -1,4 +1,4 @@
-/* rules-version: 21 */
+/* rules-version: 22 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -400,7 +400,7 @@ const NOISE = [
   ['후원 문구', /후원\s?(하기|계좌|안내|문의)|정기\s?후원|구독\s?(하기|신청)/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
   ['추천 키워드', /^(추천\s?키워드|키워드|태그)\s?[:：]/, t => `starts-with(.,"${t.match(/^(추천\s?키워드|키워드|태그)/)[1]}")`, 0],
   ['광고 문구', /^(광고|AD|\[광고\])/, 'starts-with(.,"광고")', 40],
-  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?$/, 'string-length(.)<25 and contains(.,"기자")', 25],
+  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
 function refineContent(sel, samples) {
@@ -439,6 +439,18 @@ function refineContent(sel, samples) {
   const left = NOISE.filter(([n, re, , ml]) => after.some(t => re.test(t) && (!ml || t.length <= ml))).map(x => x[0]);
   if (left.length) notes.push('아직 남은 것으로 보이는 항목: ' + left.join(', ') + ' → 단락 안에 본문과 섞여 있으면 XPath로 분리할 수 없습니다.');
   const first = texts[0] || '';
+  // 지침(본문 마지막 xxx기자 제외): "…말했다. /홍길동 기자"처럼 마지막 문단 끝에 붙은 기자명은 문단째 빼지 않고 "/" 앞 본문만 살린다
+  const extras = [];
+  const tailRe = /\/\s?[가-힣]{2,4}\s?(기자|특파원|통신원)\s*$/;
+  const tailHits = samples.map(s => xp(s.doc, sel.xpath).vals.find(t => t.length > 25 && tailRe.test(t) && t.split('/').length === 2) || null);
+  if (tailHits.filter(Boolean).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
+    const role = tailHits.find(Boolean).match(tailRe)[1];
+    const pred = `string-length(substring-after(.,"/"))<12 and contains(substring-after(.,"/"),"${role}")`;
+    xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(${pred})]`);
+    const ex = `substring-before(${cont}/${tail}[${pred}],"/")`;
+    extras.push(ex);
+    notes.push(`마지막 문단 끝에 "/홍길동 ${role}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
+  }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
   const firstOf = s => (xp(s.doc, sel.xpath).vals.find(Boolean) || '');
   const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?=/); return m && m.index < 60 ? m[0] : null; };
@@ -448,10 +460,10 @@ function refineContent(sel, samples) {
   if (tok && toks.filter(t => t === tok).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
     const lead = `${cont}/${tail}[contains(.,"${tok}")]`;
     xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(contains(.,"${tok}"))]`);
-    extra = `substring-after(${lead},"${tok}")`;
+    extra = `substring-after(${lead},"${tok}")`; extras.unshift(extra);
     notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 두 줄로 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extra} (그 줄에서 "${tok}" 뒤 본문만)`);
   } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
-  return { xpath, notes, extra };
+  return { xpath, notes, extra: extras[0] || null, extras };
 }
 // 본문 영역 전체를 잡을 때: 단락 단위로 뺄 수 없으니 섞인 항목만 알려 준다
 function containerNoise(sel, samples) {
