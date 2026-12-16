@@ -13,8 +13,8 @@
 
 ## 📅 날짜별 패치노트
 
-<details open>
-<summary><b>📅 2026.12.16</b> — 도우미 v1.5 → v1.6.1 · 규칙 v17 → v30</summary>
+<details>
+<summary><b>📅 2026.12.16</b> — 도우미 v1.5 → v1.6.1 · 규칙 v17 → v29</summary>
 
 <details>
 <summary><b>🎉 도우미 업데이트 v1.5 + 메모</b></summary>
@@ -384,6 +384,11 @@
   > ⚠️ 즐겨찾기(📌 도우미 붙여넣기)에 코드가 들어 있어서, 이전 즐겨찾기는 계속 노란색이에요. **기존 즐겨찾기를 지우고 📌를 다시 끌어다 놓아 주세요.**
 
 </details>
+
+</details>
+
+<details open>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v30</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
