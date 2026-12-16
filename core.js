@@ -1,4 +1,4 @@
-/* rules-version: 23 */
+/* rules-version: 24 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -237,7 +237,7 @@ const T = {
   email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
 };
 const VALID = {
-  title: v => v.join(' ').length >= 5 && v[0].length <= 300,
+  title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
   author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]),
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
@@ -274,9 +274,13 @@ function dynamicCandidates(samples) {
     if (off > 0 && m) c.inserted.push(`substring(substring-after(//script[@type="application/ld+json"],"datePublished"),${off + 1},${m[0].length})`);
   }
   // 단일 h1
-  const h1s = [...d0.querySelectorAll('h1')].filter(h => h.textContent.trim());
-  if (h1s.length === 1) c.title.push('//h1');
-  else h1s.forEach(h => { const cl = h.getAttribute('class'); if (cl && !/sr-only|logo|hidden/.test(cl) && !/"/.test(cl)) c.title.push(`//h1[@class="${cl}"]`); });
+  const allH1 = [...d0.querySelectorAll('h1')], h1s = allH1.filter(h => h.textContent.trim());
+  if (allH1.length === 1 && h1s.length === 1) c.title.push('//h1');
+  else h1s.forEach(h => {
+    const cl = h.getAttribute('class');
+    if (cl && !/sr-only|logo|hidden|masthead/.test(cl) && !/"/.test(cl)) c.title.push(`//h1[@class="${cl}"]`);
+    else if (!cl) { const p = fbPath(h); if (p) c.title.push(p); }
+  });
   c.title.push('//meta[@property="og:title"]/@content');
   // 본문 컨테이너 추정
   // 본문 컨테이너: <p> 단락형과 <br> 텍스트형을 모두 찾는다
@@ -389,6 +393,7 @@ function pickField(field, cands, samples) {
 const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
   ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, t => `contains(.,"${(t.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]}")`, 150],
+  ['출처·참조 줄', /^\*\s?\S.{2,250}(참조|인용|발췌|재구성)\.?\s*$/, 'starts-with(.,"*") and string-length(.)<251', 0],
   ['취재·편집 크레딧', /^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
   ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
@@ -412,6 +417,17 @@ function refineContent(sel, samples) {
   const texts = allN.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()).filter(Boolean);
   const conds = [], found = [];
   const covered = new Set();
+  // 지침(관련 기사·자료 출처 제외): "※ 참고자료", "참고문헌", "References" 같은 제목 줄이 나오면 그 줄부터 끝까지 본문이 아니다
+  const REF_HEAD = /^[※*■□▶▷●○◆◇\-\[\(<〈【\s]*(참고\s?자료|참고\s?문헌|참고\s?링크|참고\s?사이트|References?|Sources?)\s*[\]\)>〉】:：]?\s*$/i;
+  const refPer = sel.nodes.map(ns => ns.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()));
+  const refHead = refPer.flat().find(t => t && t.length < 20 && REF_HEAD.test(t));
+  if (refHead) {
+    const tok = refHead.match(REF_HEAD)[1];
+    const sib = tail === 'p' ? 'p' : 'text()';
+    conds.push(`((contains(.,"${tok}") and string-length(.)<20) or preceding-sibling::${sib}[contains(.,"${tok}") and string-length(.)<20])`);
+    found.push(`${tok} 제목 줄과 그 아래 전부: "${refHead}"`);
+    refPer.forEach(ts => { const i = ts.findIndex(t => t && t.length < 20 && t.includes(tok)); if (i >= 0) ts.slice(i).forEach(t => t && covered.add(t)); });
+  }
   for (const [name, re, cond, maxLen] of NOISE) {
     const hits = texts.filter(t => re.test(t) && (!maxLen || t.length <= maxLen));
     const hit = hits.find(t => !covered.has(t));
@@ -473,6 +489,21 @@ function containerNoise(sel, samples) {
   const caps = samples.some(s => sel.xpath && xp(s.doc, sel.xpath + '//figcaption').vals.length);
   if (caps) notes.push(`사진 설명(figcaption)이 섞여 있습니다 → nocontent: ${sel.xpath}//figcaption`);
   if (left.length) notes.push('본문 영역 안에 섞인 것으로 보이는 항목: ' + left.join(', ') + ' → 데이터에서 확인 후 필요하면 nocontent로 제외하세요.');
+  // 공유·인쇄·SNS 버튼 영역, 스타일/스크립트 코드처럼 본문이 아닌 상자
+  const junk = new Map();
+  for (const s of samples) for (const box of xp(s.doc, sel.xpath).nodes) {
+    if (!box || !box.querySelectorAll) continue;
+    box.querySelectorAll('div,ul,section,aside,span,p').forEach(el => {
+      const cl = (el.getAttribute('class') || '').trim(); if (!cl || /"/.test(cl)) return;
+      if (!/share|sns|social|print|copy|clip|btn|button|util|toolbar|font-?size/i.test(cl) && !el.querySelector('button')) return;
+      if (el.textContent.replace(/\s/g, '').length > 120) return;
+      const tok = cl.split(/\s+/).find(t => /share|sns|social|print|copy|clip|btn|button|util|toolbar|font-?size/i.test(t)) || cl.split(/\s+/)[0];
+      const x = `//${el.tagName.toLowerCase()}[contains(@class,"${tok}")]`;
+      if (![...junk.keys()].some(k => xp(s.doc, k).nodes.some(n => n.contains(el)))) junk.set(x, el.textContent.replace(/\s+/g, ' ').trim().slice(0, 25));
+    });
+  }
+  if (junk.size) notes.push('본문 영역 안에 공유·인쇄 버튼 같은 영역이 있습니다 → nocontent로 제외하세요: ' + [...junk].slice(0, 3).map(([x, t]) => `${x} ("${t}")`).join(' / '));
+  if (samples.some(s => xp(s.doc, sel.xpath + '/style | ' + sel.xpath + '/script').nodes.length)) notes.push('본문 영역 안에 스타일·스크립트 코드가 들어 있습니다. 데이터에 코드 글자가 섞이면 /p로 좁히거나 nocontent로 제외하세요.');
   return notes;
 }
 
