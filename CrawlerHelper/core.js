@@ -1,4 +1,4 @@
-/* rules-version: 16 */
+/* rules-version: 17 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -370,6 +370,218 @@ function containerNoise(sel, samples) {
   return notes;
 }
 
+/* ---------- 보조 탐색: 알려진 위치에서 못 찾았을 때 (모든 매체 공통) ---------- */
+// 순서: 기사 화면 요소 → meta 태그 전체 → ld+json → 제목 꼬리표. 그래도 없으면 못 찾은 이유를 남긴다.
+const FB_META = {
+  title: /(^|[:_.-])(title|headline|subject)$/i,
+  author: /author|writer|byline|reporter|creator|journalist|기자|작성자/i,
+  inserted: /publish|regist|creat|issued|written|pubdate|(^|[^a-z])date|time/i,
+  category: /section|category|genre|분류/i,
+  email: /e-?mail/i,
+};
+const FB_SKIP = { inserted: /modif|updat|expir|edit|refresh/i, author: /url|link|image|twitter:site|date|time/i, title: /og:site|site_name/i };
+const FB_LD = { title: [['headline'], ['name']], author: [['author', 'name'], ['author'], ['creator', 'name']], inserted: [['datePublished'], ['dateCreated'], ['uploadDate']], category: [['articleSection'], ['genre']], email: [['author', 'email'], ['email']] };
+const fbNorm = t => String(t || '').replace(/[+＋]\s*\d*/g, ' ').replace(/\(\d+\)|\[\d+\]/g, ' ').replace(/\s+/g, ' ').trim();
+const fbQ = s => s && !/["\n]/.test(s);
+
+// 요소 → 단순한 XPath (id/class가 있는 가장 가까운 조상까지만 올라간다)
+function fbAttr(el) {
+  const id = el.getAttribute('id');
+  if (id && fbQ(id) && !/\s/.test(id) && !/\d{3,}/.test(id)) return `[@id="${id}"]`;
+  const cl = (el.getAttribute('class') || '').trim();
+  if (cl && fbQ(cl) && !/\d{4,}/.test(cl)) return /\s/.test(cl) ? `[contains(@class,"${cl.split(/\s+/).sort((a, b) => b.length - a.length)[0]}")]` : `[@class="${cl}"]`;
+  return '';
+}
+function fbPath(el) {
+  const steps = []; let cur = el;
+  for (let i = 0; i < 5 && cur && cur.nodeType === 1 && !/^(BODY|HTML)$/.test(cur.tagName); i++) {
+    const tag = cur.tagName.toLowerCase(), a = fbAttr(cur);
+    if (a) { steps.unshift(tag + a); return '//' + steps.join('/'); }
+    const sib = cur.parentElement ? [...cur.parentElement.children].filter(c => c.tagName === cur.tagName) : [cur];
+    steps.unshift(tag + (sib.length > 1 ? `[${sib.indexOf(cur) + 1}]` : ''));
+    cur = cur.parentElement;
+  }
+  return null;
+}
+const fbOwnText = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').trim();
+const fbInChrome = el => !!el.closest('nav,header,footer,select,option,form,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]');
+// 본문이 시작되기 전(제목·기사정보 영역)에 있는 요소인지
+function fbBeforeBody(doc, el) {
+  const p = [...doc.querySelectorAll('p,div')].find(x => fbOwnText(x).length > 120);
+  return !p || !!(el.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function fbMetaCands(field, doc) {
+  const out = [];
+  doc.querySelectorAll('meta[content]').forEach(m => {
+    for (const at of ['property', 'name', 'itemprop']) {
+      const v = m.getAttribute(at); if (!v || !fbQ(v)) continue;
+      if (!FB_META[field].test(v) || (FB_SKIP[field] && FB_SKIP[field].test(v))) continue;
+      if (field === 'inserted' && !parseDate(m.getAttribute('content'))) continue;
+      out.push(`//meta[@${at}="${v}"]/@content`);
+    }
+  });
+  return out;
+}
+
+// ld+json 값 → 작은따옴표 없이 잘라내는 XPath
+function fbLdCands(field, samples) {
+  const out = [];
+  const d0 = samples[0].doc;
+  const scripts = [...d0.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
+  for (const chain of FB_LD[field] || []) {
+    const raw = scripts.find(t => t.includes('"' + chain[0] + '"')); if (!raw) continue;
+    let rest = raw, expr = '//script[@type="application/ld+json"]', ok = true;
+    if (scripts[0] !== raw) expr += `[contains(.,"${chain[0]}")]`;
+    for (const k of chain) {
+      const i = rest.indexOf(k); if (i < 0) { ok = false; break; } // XPath substring-after와 똑같이 첫 위치 기준
+      rest = rest.slice(i + k.length); expr = `substring-after(${expr},"${k}")`;
+    }
+    if (!ok) continue;
+    // rest = '"' + ': "값",...' 형태. 값 시작 위치(1부터)와 끝 구분자를 찾는다
+    const m = rest.match(/^"\s*:\s*"/); if (!m) continue;
+    const off = m[0].length + 1;
+    const close = rest.indexOf('"', m[0].length); if (close < 0) continue;
+    const val = rest.slice(m[0].length, close); if (!val) continue;
+    if (field === 'inserted' || field === 'email') { out.push(`substring(${expr},${off},${val.length})`); continue; }
+    const delim = rest[close + 1];
+    if (delim === ',' || delim === '}' || delim === ']') {
+      const e = `substring-before(substring(${expr},${off}),"${delim}")`;
+      out.push(`substring(${e},1,string-length(${e})-1)`);
+    }
+  }
+  return out;
+}
+
+function fbDomCands(field, samples) {
+  const d = samples[0].doc, out = [];
+  // 글자를 직접 감싼 요소만 (자식 하나가 같은 글자를 통째로 갖고 있으면 그 자식 쪽을 쓴다)
+  const tx = el => el.textContent.replace(/\s+/g, ' ').trim();
+  const leaves = [...d.querySelectorAll('body *')].filter(el => !/^(SCRIPT|STYLE|NOSCRIPT|A|OPTION)$/.test(el.tagName) && el.children.length <= 1 && !(el.children.length === 1 && tx(el.children[0]) === tx(el)));
+  // 속성 없는 감싸개(nobr, span 등)는 글자가 같은 부모 중 id/class가 있는 쪽으로 올려서 더 단순한 XPath로
+  const lift = el => { let c = el; while (!fbAttr(c) && c.parentElement && c.parentElement.children.length === 1 && tx(c.parentElement) === tx(c) && !/^(BODY|HTML)$/.test(c.parentElement.tagName)) c = c.parentElement; return c; };
+  const push = el => { const p = fbPath(lift(el)); if (p) out.push(p); };
+  if (field === 'inserted') {
+    const DT = /(20\d\d)[-.\/년]\s?\d{1,2}[-.\/월]\s?\d{1,2}/;
+    const hits = leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 60 && DT.test(t) && parseDate(t) && !fbInChrome(el); });
+    hits.sort((a, b) => (/(등록|입력|작성|게재|승인|발행|기사입력)/.test(b.textContent) - /(등록|입력|작성|게재|승인|발행|기사입력)/.test(a.textContent)));
+    hits.forEach(push);
+  }
+  if (field === 'author') {
+    leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 30 && /(^|[\s\[(=|/·])[가-힣]{2,4}\s?(기자|특파원|객원기자|논설위원|에디터|통신원)(?![가-힣])/.test(t) && !/다른\s?기사|더\s?보기|구독|제보/.test(t) && !fbInChrome(el); })
+      .forEach(push);
+  }
+  if (field === 'email') {
+    leaves.filter(el => { const t = el.textContent.trim(); return t.length <= 80 && /[\w.-]+@[\w-]+\.[\w.]+/.test(t) && !fbInChrome(el); })
+      .forEach(push);
+  }
+  if (field === 'category') {
+    // ① 메뉴 이름과 똑같은 글자가 제목 근처(본문 시작 전)에 따로 표시된 요소
+    const menu = new Set([...d.querySelectorAll('a')].map(a => fbNorm(a.textContent)).filter(t => t.length >= 2 && t.length <= 12));
+    leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a') && !fbInChrome(el) && fbBeforeBody(d, el); })
+      .forEach(push);
+    // ② 브레드크럼(현재 위치) 영역의 마지막 항목
+    d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="navi"],[class*="path"]').forEach(box => {
+      const items = [...box.querySelectorAll('a,li,span,strong,em')].filter(x => { const t = x.textContent.trim(); return t && t.length <= 20 && x.children.length === 0; });
+      const last = items[items.length - 1]; const bp = fbPath(box);
+      if (last && bp) out.push(`${bp}//${last.tagName.toLowerCase()}[last()]`);
+    });
+  }
+  return out;
+}
+
+// 제목 꼬리표: "기사제목 | 정치" → substring-after
+function fbTitleTailCands(samples) {
+  const out = [];
+  for (const src of ['//meta[@property="og:title"]/@content', '//meta[@name="title"]/@content', '//title']) {
+    for (const sep of [' | ', ' - ', ' :: ', ' > ', ' < ']) {
+      const tails = samples.map(s => { const v = xp(s.doc, src).vals[0] || ''; const i = v.indexOf(sep); return i > 0 && v.indexOf(sep, i + 1) < 0 ? v.slice(i + sep.length).trim() : ''; });
+      if (tails.every(Boolean) && tails.every(t => t.length <= 20) && !(samples.length > 2 && new Set(tails).size === 1)) out.push(`substring-after(${src},"${sep}")`);
+    }
+  }
+  return out;
+}
+
+function fbExtraOk(field, sel) {
+  if (!sel) return false;
+  const v0 = sel.per.map(v => (v && v[0]) || '');
+  if (field === 'inserted') return v0.filter(v => parseDate(v)).length >= Math.ceil(v0.length * 2 / 3);
+  if (field === 'category') return v0.every(v => !v || (v.length <= 20 && !/\d{4}[-.]\d\d/.test(v)));
+  if (field === 'author') return v0.every(v => !v || v.length <= 40);
+  return true;
+}
+
+// 실제 기사에 돌려 처음 통과하는 후보를 고른다
+function fbPick(field, cands, samples) {
+  for (const x of [...new Set(cands)]) {
+    const s = pickField(field, [x], samples);
+    if (s && fbExtraOk(field, s)) return s;
+  }
+  return null;
+}
+
+function fallbackField(field, samples, R) {
+  if (field === 'content') return null;
+  const S = { dom: ['기사 화면 요소', () => fbDomCands(field, samples)], meta: ['meta 태그', () => fbMetaCands(field, samples[0].doc)], ld: ['ld+json', () => fbLdCands(field, samples)], tail: ['제목 꼬리표(| 카테고리)', () => fbTitleTailCands(samples)] };
+  const order = { inserted: 'meta ld dom', category: 'dom meta ld tail', author: 'dom meta ld', title: 'meta ld', email: 'dom ld meta' }[field] || 'dom meta ld';
+  const steps = order.split(' ').map(k => S[k]);
+  for (const [src, fn] of steps) {
+    let cands = []; try { cands = fn(); } catch (e) { cands = []; }
+    const sel = fbPick(field, cands, samples);
+    if (sel) return { sel, src };
+  }
+  return null;
+}
+
+// 못 찾은 이유 (사람이 읽을 수 있게)
+function whyMissing(field, samples, R) {
+  const why = [], need = Math.max(1, Math.ceil(samples.length * 2 / 3)), n = samples.length;
+  if (R.ajax && (field === 'content' || field === 'title')) why.push('원본 소스에 기사 내용이 거의 없습니다 → 자바스크립트로 그려지는 페이지라 AJAX 렌더링(Article) 체크가 필요합니다.');
+  // 1) 알려진 위치
+  let present = 0, partial = 0, badVal = '';
+  for (const x of T[field] || []) {
+    const per = samples.map(s => xp(s.doc, x));
+    const has = per.filter(r => r.vals.some(Boolean)).length;
+    if (!has) continue; present++;
+    const ok = per.filter(r => r.vals.length && VALID[field](r.vals)).length;
+    if (ok && ok < need) partial++;
+    else if (!ok && !badVal) badVal = `${x} → "${(per.find(r => r.vals[0]) || { vals: [''] }).vals[0].slice(0, 40)}"`;
+  }
+  if (!present) why.push(`알려진 CMS 위치 ${(T[field] || []).length}곳이 이 사이트에 하나도 없습니다 (사이트 고유 구조).`);
+  else {
+    if (partial) why.push(`알려진 위치에 값이 있지만 기사 ${n}건 중 일부에만 있습니다.`);
+    if (badVal) why.push(`알려진 위치에 요소는 있지만 값 형식이 맞지 않습니다: ${badVal}`);
+  }
+  // 2) meta
+  const metas = [...samples[0].doc.querySelectorAll('meta[content]')].map(m => m.getAttribute('property') || m.getAttribute('name') || m.getAttribute('itemprop') || '').filter(v => v && FB_META[field] && FB_META[field].test(v));
+  if (FB_META[field]) why.push(metas.length ? `관련 meta(${[...new Set(metas)].slice(0, 4).join(', ')})는 있지만 값이 기사마다 맞지 않습니다.` : '관련 meta 태그가 없습니다.');
+  // 3) ld+json
+  const lds = [...samples[0].doc.querySelectorAll('script[type="application/ld+json"]')].map(s => s.textContent);
+  if (FB_LD[field]) {
+    const keys = FB_LD[field].map(c => c[0]);
+    if (!lds.length) why.push('ld+json이 없습니다.');
+    else if (!lds.some(t => keys.some(k => t.includes('"' + k + '"')))) why.push(`ld+json은 있지만 ${keys.join('/')} 값이 없습니다.`);
+    else why.push(`ld+json에 ${keys.join('/')} 값은 있지만 기사마다 같은 방식으로(작은따옴표 없이) 잘라낼 수 없었습니다.`);
+  }
+  // 4) 원본 소스 힌트
+  const raw = samples[0].raw || '', body = samples[0].doc.body ? samples[0].doc.body.textContent : '';
+  if (field === 'inserted') {
+    const inText = body.match(/(20\d\d)[-.\/]\d{1,2}[-.\/]\d{1,2}(\s+\d{1,2}:\d{2})?/);
+    const inScript = raw.replace(/<script[^>]*type="application\/ld\+json"[\s\S]*?<\/script>/gi, '').match(/<script[\s\S]*?(20\d\d-\d\d-\d\d[ T]\d\d:\d\d)[\s\S]*?<\/script>/i);
+    if (inText) why.push(`화면 글자 중 날짜로 보이는 값 "${inText[0]}"은 있지만 기사마다 같은 위치로 잡히지 않았습니다 → 기사 몇 건의 소스보기로 위치를 비교해 보세요.`);
+    else if (inScript) why.push(`날짜가 스크립트 안(${inScript[1]})에만 있습니다 → XPath로 바로 뽑을 수 없어 AJAX 렌더링(Article)이 필요할 수 있습니다.`);
+    else why.push('원본 소스 어디에도 날짜 형식 값이 없습니다 → 목록에만 날짜가 있으면 "날짜가 리스트에만 있음" 꼬리표 대상입니다.');
+  }
+  if (field === 'category') why.push('제목 근처에 메뉴명과 같은 글자, 브레드크럼, 제목 꼬리표(| 카테고리)도 없습니다. 기사 화면에 카테고리가 안 나오는 사이트면 비워 두세요.');
+  if (field === 'author' && !/기자|특파원|에디터/.test(body)) why.push('기사 화면에 "기자" 같은 직책 표기가 없습니다. 기자명이 없는 사이트일 수 있습니다.');
+  if (field === 'email') {
+    const ems = [...samples[0].doc.querySelectorAll('body *')].filter(el => el.children.length <= 1 && /[\w.-]+@[\w-]+\.[\w.]+/.test(el.textContent));
+    if (!ems.length && !/__cf_email__/.test(raw)) why.push('원본 소스에 이메일 주소가 없습니다.');
+    else if (ems.length && ems.every(fbInChrome)) why.push(`이메일은 사이트 하단·메뉴(대표 메일 ${ems[0].textContent.match(/[\w.-]+@[\w-]+\.[\w.]+/)[0]})에만 있어 기자 이메일로 쓰지 않았습니다.`);
+  }
+  return why;
+}
+
 /* ---------- 메인 분석 ---------- */
 async function analyze(input, progress) {
   LOG = progress || LOG;
@@ -459,8 +671,13 @@ async function analyze(input, progress) {
   R.fields = [];
   for (const [f, label] of FIELDS) {
     const cands = [...(f === 'email' && dyn.email[0] === 'CF' ? ['CF'] : []), ...T[f], ...dyn[f].filter(x => x !== 'CF')];
-    const sel = pickField(f, [...new Set(cands)], samples);
+    let sel = pickField(f, [...new Set(cands)], samples);
     const out = { field: f, label, sel, notes: [] };
+    if (!sel) {
+      const fb = fallbackField(f, samples, R);
+      if (fb) { sel = out.sel = fb.sel; out.notes.push(`알려진 위치(CMS 규칙)에는 없어서 ${fb.src}에서 찾았습니다.`); }
+      else out.why = whyMissing(f, samples, R);
+    }
     if (sel && f === 'content') {
       const ref = refineContent(sel, samples);
       out.notes.push(...ref.notes);
@@ -632,7 +849,8 @@ function keysFromLinks(R, links) {
 }
 
 function fieldNotes(out, samples, R) {
-  const s = out.sel; if (!s) { out.notes.push(out.field === 'category' ? '기사 페이지에서 카테고리 표시를 찾지 못했습니다. 상단 게시판명·브레드크럼이 비어 있는 사이트면 비워 두세요.' : '자동으로 찾지 못했습니다. 직접 확인이 필요합니다.'); return; }
+  const s = out.sel; if (!s && out.why && out.why.length) { out.notes.push('못 찾은 이유: ' + out.why.shift(), ...out.why); return; }
+  if (!s) { out.notes.push(out.field === 'category' ? '기사 페이지에서 카테고리 표시를 찾지 못했습니다. 상단 게시판명·브레드크럼이 비어 있는 사이트면 비워 두세요.' : '자동으로 찾지 못했습니다. 직접 확인이 필요합니다.'); return; }
   const v0 = s.per.map(v => (v && v[0]) || '');
   if (out.field === 'inserted') {
     if (v0.some(v => /Z$|\+00:00$|GMT/.test(v))) {
