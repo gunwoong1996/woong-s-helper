@@ -1,4 +1,4 @@
-/* rules-version: 30 */
+/* rules-version: 31 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -132,7 +132,27 @@ const CMS_RULES = [
   ['JSP 자체', /news_view\.jsp/],
   ['Next.js', /\/_next\/static/],
   ['아임웹', /cdn\.imweb\.me|class="[^"]*doz_sys|_imweb_|imweb\.me\/js/],
+  ['크리에이터링크', /ig-cl-gen|content="Creatorlink"|creatorlink\.net/i],
 ];
+// 본문을 자바스크립트로 그리는 빌더: 원본 소스로는 확인할 수 없어, 렌더링된 화면 기준 공통 위치를 드린다 (AJAX 렌더링 Article 필요)
+// 확인: 예산미디어뉴스 /forum/view/ 기사 3건 (2026.12.17)
+const RENDERED_RULES = {
+  '크리에이터링크': {
+    url: /\/forum\/view\//,
+    fields: {
+      title: '//div[@class="tpl-forum-title"]',
+      inserted: '//div[contains(@class,"tpl-forum-date")]',
+      content: '//div[@class="fr-element fr-view"]/div[not(contains(.,"@"))]',
+      author: '//div[@class="fr-element fr-view"]/div[contains(.,"@")]',
+      email: '//div[@class="fr-element fr-view"]/div[contains(.,"@")]',
+    },
+    notes: {
+      content: '마지막 줄 "○○뉴스 ○○○ 기자 (메일)"은 메일 주소(@)로 걸러 냅니다. 본문 중에 메일 주소가 든 문단이 있으면 그 문단도 빠지니 데이터에서 확인하세요. (예: 매체명으로 거르기 //div[@class="fr-element fr-view"]/div[not(contains(.,"매체명"))])',
+      author: '기자명이 본문 마지막 줄 "○○뉴스 ○○○ 기자 (메일)"에 있습니다. 이름 글자 사이에 띄어쓰기가 있는 경우(손 상 혁)가 있어 맵핑 결과를 확인하세요.',
+      inserted: '날짜만 있고 시간은 없습니다 (예: 2026. 12. 17).',
+    },
+  },
+};
 const detectCMS = html => CMS_RULES.filter(r => r[1].test(html)).map(r => r[0]);
 
 /* ---------- robots.txt ---------- */
@@ -245,10 +265,10 @@ const T = {
 };
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
-  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]),
+  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()), // 사이트 빌더 이름은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
-  category: v => v[0] && v[0].length <= 40 && !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
+  category: v => v[0] && v[0].length <= 40 && !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]|\Sㅣ\S|\sㅣ\s/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
   email: v => v.some(x => /[\w.-]+@[\w-]+\.[\w.]+/.test(x)),
 };
 function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; }
@@ -341,6 +361,8 @@ function dynamicCandidates(samples) {
 }
 
 const BODY_SKIP = 'section,aside,nav,figure,figcaption,h1,h2,h3,h4,h5,h6,script,style,noscript,form,button,iframe';
+// 항목 절반 이상이 링크인 목록 = "(바로가기)" 모음·관련 링크 → 본문 아님 (지침: 관련 기사·링크 제외)
+const isLinkList = n => { const li = [...n.querySelectorAll('li')]; return li.length > 0 && li.filter(x => x.querySelector('a[href]')).length / li.length >= 0.5; };
 function bodyTextLen(node, skipped) {
   if (!node || node.nodeType !== 1) return node ? String(node.nodeValue || '').replace(/\s/g, '').length : 0;
   const c = node.cloneNode(true);
@@ -349,6 +371,7 @@ function bodyTextLen(node, skipped) {
     if (skipped && t.replace(/\s/g, '').length > 50 && !el.parentElement.closest(BODY_SKIP) && !/^(STYLE|SCRIPT|NOSCRIPT|FIGURE|FIGCAPTION|FORM|BUTTON|IFRAME)$/.test(el.tagName)) skipped.push(`<${el.tagName.toLowerCase()}> ${t.replace(/\s/g, '').length}자 "${t.slice(0, 25)}…"`);
     el.remove();
   });
+  c.querySelectorAll('ul,ol').forEach(l => { if (isLinkList(l)) l.remove(); });
   return c.textContent.replace(/\s/g, '').length;
 }
 // 지침: tbody는 브라우저(DOMParser)가 끼워 넣는 태그라 원본 소스에 없으면 XPath에 넣지 않는다 → '//'로 건너뛴다
@@ -398,7 +421,7 @@ function pickField(field, cands, samples) {
         });
         if (low.length && x === cont + '/p') {
           // 상자 바로 아래 글자(<br> 본문)와, 링크 위주가 아닌 목록(ul/ol: 요약·글머리표 본문)을 함께 본다
-          const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return all > 20 && link / all < 0.5; }));
+          const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return all > 20 && link / all < 0.5 && !isLinkList(n); }));
           const lists = ['ul', 'ol'].filter(listOk);
           const xu = [`${cont}/p`, `${cont}/text()`, ...lists.map(t => `${cont}/${t}`)].join(' | ');
           const perU = samples.map(s => xp(s.doc, xu));
@@ -933,6 +956,7 @@ async function analyze(input, progress) {
 
   // 점수 및 추천
   scoreCandidates(R);
+  preferNewsBoard(R, homeDoc, origin);
   let best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
   // 지침: 전체기사·RSS·사이트맵이 없으면 사이트 검색에 %%를 넣은 결과 페이지를 전체기사 페이지로 활용
   if (!best || !R.candidates.some(c => c.usable && c.type !== 'home')) {
@@ -958,6 +982,15 @@ async function analyze(input, progress) {
 
   // AJAX 의심
   const thin = samples.filter(s => (s.doc.body ? s.doc.body.textContent.replace(/\s+/g, '').length : 0) < 400 || /<div id="(root|__next|app)"><\/div>/.test(s.raw));
+  // 메타 설명(기사 첫머리)이 원본 소스의 화면 글자에는 없고 메타·스크립트에만 있으면 → 본문을 자바스크립트로 그리는 페이지
+  const descHidden = samples.filter(s => {
+    const m = s.doc.querySelector('meta[property="og:description"],meta[name="description"]'); const desc = ((m && m.getAttribute('content')) || '').replace(/\s/g, '');
+    if (desc.length < 30 || !s.doc.body) return false;
+    const b = s.doc.body.cloneNode(true); b.querySelectorAll('script,style,noscript,template').forEach(e => e.remove());
+    const txt = b.textContent.replace(/\s/g, ''); return !txt.includes(desc.slice(0, 15)) && !txt.includes(desc.slice(10, 25));
+  });
+  // 설명이 기사마다 달라야 함 (사이트 소개 문구가 고정으로 들어간 경우 제외). 요약문을 따로 쓰는 매체도 있어 본문을 못 찾았을 때만 판정에 쓴다.
+  R.descHidden = samples.length > 1 && descHidden.length === samples.length && new Set(descHidden.map(s => (s.doc.querySelector('meta[property="og:description"],meta[name="description"]') || {}).content)).size === samples.length;
   R.ajax = thin.length === samples.length;
   if (R.ajax) R.warns.push('기사 원본 소스에 본문이 거의 없습니다. AJAX 렌더링(Article)이 필요할 수 있고, 이 도구의 추출 결과는 부정확할 수 있습니다.');
   // 자바스크립트 앱(React·Vue·Next 등) + 원본 소스에 검색엔진용 사본이 있는 경우
@@ -987,10 +1020,37 @@ async function analyze(input, progress) {
     fieldNotes(out, samples, R);
     R.fields.push(out);
   }
+  const cf = R.fields.find(f => f.field === 'content');
+  if (!R.ajax && R.descHidden && cf && !cf.sel) {
+    R.ajax = true;
+    R.warns.push('기사 첫머리(메타 설명)가 원본 소스의 화면 글자에는 없고 메타·스크립트에만 있습니다 → 본문을 자바스크립트로 그리는 페이지라 AJAX 렌더링(Article) 체크가 필요합니다. 브라우저 F12(검사)에서 본문 위치를 찾아 넣으세요.');
+    cf.notes.unshift('원본 소스에 본문이 없습니다 (자바스크립트로 그림) → AJAX 렌더링(Article) 체크 후 F12 기준 XPath를 쓰세요.');
+  }
+  applyRenderedRules(R, samples);
   // 주기·메모
   cycleAndMemo(R);
   if (typeof window !== 'undefined') window.__lastR = R;
   return R;
+}
+
+function applyRenderedRules(R, samples) {
+  for (const cms of R.cms) {
+    const rule = RENDERED_RULES[cms]; if (!rule || !samples.every(s => rule.url.test(s.url))) continue;
+    R.ajax = true;
+    if (!R.warns.some(w => /AJAX/.test(w))) R.warns.push(`${cms} 사이트는 기사 본문을 자바스크립트로 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다.`);
+    for (const out of R.fields) {
+      const x = rule.fields[out.field]; if (!x) continue;
+      // 원본 소스에서 이미 확인된 값(예: og:title)은 그대로 두고, 못 찾은 항목만 채운다 (content·email·author는 원본에 없으므로 항상 규칙 사용)
+      if (out.sel && !['content', 'email', 'author', 'inserted'].includes(out.field)) continue;
+      const ph = samples.map(() => ['(원본 소스에 없음 · AJAX 렌더링 후 값)']);
+      out.sel = { xpath: x, type: out.field === 'email' ? 'emails' : out.field, per: ph, rendered: true };
+      delete out.why;
+      out.notes = [`${cms} 공통 위치입니다 (자바스크립트로 그린 화면 기준). 원본 소스로는 값을 확인할 수 없어, AJAX 렌더링(Article)을 체크하고 저장한 뒤 '뉴스 > 데이터'에서 확인하세요.`];
+      if (rule.notes[out.field]) out.notes.push(rule.notes[out.field]);
+      if (out.field === 'author') out.notes.push('직책이 붙어 있지만, 기자명이 없는 기사(매체명만)도 있으니 "직책 없는 언론인 맵핑 허용"도 확인하세요.');
+    }
+    R.notes.push(`${cms}: title은 원본 소스의 og:title로 확인됐고, 나머지는 렌더링 화면 기준 공통 위치입니다. 같은 빌더의 다른 매체도 같은 위치를 씁니다.`);
+  }
 }
 
 function feedCandidate(f, homeHost) {
@@ -1072,6 +1132,19 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     if (b && R.candidates.some(c => c.articleLinks && c.articleLinks.slice(0, 5).join() === b.links.slice(0, 5).join())) continue;
     if (b) R.candidates.push(await htmlCandidate({ label: '목록 페이지 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(목록)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length }));
   }
+  // 기사 게시판 메뉴 (예: 아임웹 /magazine "매거진") — RSS에 채용·행사 같은 다른 게시판이 섞일 때 기사 게시판만 받기 위한 후보
+  const sameHost = u => { try { return new URL(u).host.replace(/^www\./, '') === homeHost.replace(/^www\./, ''); } catch (e) { return false; } };
+  const boardMenu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent), u: abs(a.getAttribute('href'), origin) }))
+    .filter(x => { if (!x.u || !sameHost(x.u)) return false; const p = new URL(x.u); if (p.search || !/^\/[^\/]+\/?$/.test(p.pathname)) return false;
+      const seg = p.pathname.replace(/\//g, ''); return /^(news|article|articles|magazine)$/i.test(seg) || (x.t.length <= 8 && /^(뉴스|기사|매거진|전체\s?기사|전체\s?뉴스)$/.test(x.t)); }); // 칼럼·사설 같은 일부 분야는 제외
+  const seenBoard = new Set();
+  for (const m of boardMenu) {
+    const seg = new URL(m.u).pathname.replace(/\//g, ''); if (seenBoard.has(seg) || seenBoard.size >= 2) continue; seenBoard.add(seg);
+    const r = await api(m.u); if (r.status !== 200) continue;
+    const b = buildListXPath(parseHTML(r.text), m.u, homeHost); if (!b || b.links.length < 3) continue;
+    const c = await htmlCandidate({ label: `기사 게시판 /${seg} (${m.t || seg})`, type: 'html', typeName: '일반(기사 게시판)', startUrl: m.u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length });
+    c.board = seg; c.boardLabel = m.t || seg; R.candidates.push(c);
+  }
   // 홈페이지 자체 (최후 수단)
   const hb = buildListXPath(homeDoc, origin + '/', homeHost);
   if (hb) R.candidates.push(await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: origin + '/', xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }));
@@ -1106,6 +1179,28 @@ async function htmlCandidate(o) {
   c.dates = ds; stats(c);
   if (c.dates.filter(Boolean).length >= 2 && c.spanDays > 0) c.rate = c.articleLinks.length / Math.max(c.spanDays, 0.1);
   return c;
+}
+
+// RSS·사이트맵 등에 기사 외 게시판(채용·행사·교육 등)이 섞여 있고, 기사 게시판 목록이 따로 있으면 그 목록을 추천
+const boardOf = u => { try { const x = new URL(u); return x.searchParams.get('bo_table') || x.pathname.split('/')[1] || ''; } catch (e) { return ''; } };
+const NON_NEWS_BOARD = /채용|알바|아르바이트|구인|구직|모집|공고|행사|축제|이벤트|교육|강좌|쇼핑|상품|공지|parttime|part_time|job|recruit|permanent|event|edu|shop|notice|support|activity|program/i;
+function preferNewsBoard(R, homeDoc, origin) {
+  const nb = R.candidates.filter(c => c.usable && c.board);
+  const top = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
+  if (!nb.length || !top || top.board) return;
+  const boards = [...new Set((top.articleLinks || []).map(boardOf).filter(Boolean))];
+  if (boards.length < 2) return;
+  const label = {};
+  homeDoc.querySelectorAll('a[href]').forEach(a => { const u = abs(a.getAttribute('href'), origin); if (!u) return; const b = boardOf(u), t = fbNorm(a.textContent); if (b && t && t.length <= 12 && !label[b]) label[b] = t; });
+  const non = boards.filter(b => NON_NEWS_BOARD.test(b) || NON_NEWS_BOARD.test(label[b] || ''));
+  // 기사 외 게시판 글이 30% 이상일 때만 (뉴스 분야 이름이 '교육'처럼 걸리는 경우 방지)
+  const nonShare = (top.articleLinks || []).filter(u => non.includes(boardOf(u))).length / Math.max((top.articleLinks || []).length, 1);
+  if (!non.length || nonShare < 0.3) return;
+  const n = nb.find(c => boards.includes(c.board)) || nb[0];
+  n.score = top.score + 1;
+  n.good.push(`기사 게시판만 수집 (${top.typeName}에는 채용·행사 등 다른 게시판이 섞여 있음)`);
+  top.notes.push(`기사 외 게시판이 섞여 있음: ${non.map(b => label[b] ? `${label[b]}(${b})` : b).join(', ')}`);
+  R.notes.push(`${top.label}에는 기사 외 게시판(${non.map(b => label[b] ? `${label[b]}(${b})` : b).join(', ')})이 섞여 있어, 기사 게시판 "${n.boardLabel}"(/${n.board}) 목록을 추천합니다. 모든 게시판 글을 받으려면 ${top.label}을 쓰세요.`);
 }
 
 function scoreCandidates(R) {
@@ -1266,7 +1361,7 @@ function cycleAndMemo(R) {
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.');
   const src = c.type === 'gate' ? `${c.startUrl.replace(R.origin, '')} Gate 1~${c.pages}페이지` : `${c.startUrl.replace(R.origin, '')} ${c.N}건${c.coverDays ? `(약 ${Math.max(1, Math.round(c.coverDays))}일치)` : ''}`;
   const extra = R.fields.flatMap(f => f.notes.filter(n => /직책 없는|cfemails|UTC|GMT|대표 메일|div입니다/.test(n)).map(n => n.split(/[.(→]/)[0].trim())).filter((v, i, a) => a.indexOf(v) === i);
-  R.memo = `${today} 신규 등록. ${R.cms[0] || '자체 CMS'}, ${src}${R.uniqueKey ? ', 고유키 ' + R.uniqueKey : (R.keyNote ? ', ' + R.keyNote : '')}${R.excludeKeys.length ? ', 비교 제외키 ' + R.excludeKeys.join('·') : ''}.${extra.length ? ' ' + extra.join(', ') + '.' : ''} ${rate ? (rate < 1 ? '하루 1건 미만.' : `하루 약 ${Math.round(rate)}건.`) : ''}`.trim();
+  R.memo = `${today} 신규 등록. ${R.cms[0] || '자체 CMS'}, ${src}${R.uniqueKey ? ', 고유키 ' + R.uniqueKey : (R.keyNote ? ', ' + R.keyNote : '')}${R.excludeKeys.length ? ', 비교 제외키 ' + R.excludeKeys.join('·') : ''}${R.ajax ? ', AJAX(Article) 필요' : ''}.${extra.length ? ' ' + extra.join(', ') + '.' : ''} ${rate ? (rate < 1 ? '하루 1건 미만.' : `하루 약 ${Math.round(rate)}건.`) : ''}`.trim();
 }
 
 /* ---------- 오류 로그 분석 (규칙) ---------- */
@@ -1396,7 +1491,9 @@ const FILLER_SRC = String(async function () {
   if (memo && d.memo && !memo.value.includes(d.memo)) { memo.value = (memo.value.trim() ? memo.value.trim() + '\n' : '') + d.memo; mark(memo); done.push('관리자 메모(뒤에 추가)'); }
   alert('도우미 결과로 채웠어요 (초록 테두리 칸).\n\n✔ ' + done.join(', ') + (warn.length ? '\n\n⚠ ' + warn.join('\n⚠ ') : '') + '\n\n값을 확인한 뒤 직접 [저장]을 눌러 주세요.');
 });
-const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC) + ')()';
+// 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 알림창에 표시 (규칙 버전과 같이 올릴 것)
+const FILLER_VER = 'v31';
+const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('도우미 결과로 채웠어요', `도우미 결과로 채웠어요 [붙여넣기 ${FILLER_VER}]`)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
 (function attachAutofillPanel() {
@@ -1410,7 +1507,7 @@ const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC) + ')(
     box.innerHTML = '<h2>⚡ 크롤러 설정에 자동 입력</h2>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
       '<button class="btn" id="af-copy" type="button">📋 크롤러 설정 복사</button>' +
-      '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 도우미 붙여넣기</a>' +
+      '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 도우미 붙여넣기 ' + FILLER_VER + '</a>' +
       '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 → 복사 후 미디어패스 크롤러 설정 페이지에서 그 즐겨찾기 클릭 → 초록 테두리 칸 확인 후 직접 [저장]</span></div>' +
       '<div id="af-msg" style="font-size:13px;margin-top:8px"></div>';
     out.insertBefore(box, out.firstChild);
