@@ -1,4 +1,4 @@
-/* rules-version: 34 */
+/* rules-version: 35 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -476,6 +476,12 @@ const NOISE = [
   ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
+// 매체 이름 (og:site_name → 없으면 <title>의 "기사 제목 - 매체명" 끝부분)
+function siteNameOf(samples) {
+  for (const s of samples) { const m = s.doc.querySelector('meta[property="og:site_name"]'); const v = m && (m.getAttribute('content') || '').trim(); if (v && v.length <= 20 && !/"/.test(v)) return v; }
+  const t = ((samples[0] && samples[0].doc.title) || '').split(/\s[-|:·–]\s|[|]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 12 && !/"/.test(x));
+  return t.length > 1 ? t[t.length - 1] : (t[0] && t[0].length <= 8 ? t[0] : '');
+}
 function refineContent(sel, samples) {
   const notes = [];
   const m = sel.xpath.match(/^(.*)\/(p|text\(\))$/);
@@ -513,6 +519,13 @@ function refineContent(sel, samples) {
     else if (/ and /.test(c)) c = `(${c})`;
     if (!conds.includes(c)) { conds.push(c); found.push(`${name}: "${hit.slice(0, 30)}${hit.length > 30 ? '…' : ''}"`); }
   }
+  // 지침(본문 마지막 xxx미디어·xxx일보 제외): 매체명이 들어간 짧은 단락(매체 소개 문구·서명 줄)
+  //   예) "더 좋은 미래를 위한 콘텐츠 플랫폼 – <굿퓨처데일리>", "[○○일보]", "○○뉴스 편집국"
+  const siteNm = siteNameOf(samples);
+  if (siteNm) {
+    const hit = texts.find(t => t.length <= 60 && t.includes(siteNm) && !covered.has(t));
+    if (hit) { const c = `(contains(.,"${siteNm}") and string-length(.)<61)`; if (!conds.includes(c)) { conds.push(c); found.push(`매체명 줄: "${hit.slice(0, 30)}${hit.length > 30 ? '…' : ''}"`); } }
+  }
   if (tail === 'p') {
     const imgP = allN.filter(n => n.querySelector && n.querySelector('img'));
     if (imgP.length && imgP.every(n => n.textContent.trim().length < 120)) { conds.push('.//img'); found.push('사진·사진설명 단락'); }
@@ -538,7 +551,7 @@ function refineContent(sel, samples) {
   // 지침(본문 마지막 xxx기자 제외): "…말했다. /홍길동 기자"처럼 마지막 문단 끝에 붙은 기자명은 문단째 빼지 않고 "/" 앞 본문만 살린다
   const extras = [];
   // "/ 커리어뉴스 문화종합", "/ ○○일보 편집국"처럼 기자명 대신 매체명·부서가 붙는 경우도 같은 방식으로 (지침: 본문 마지막 xxx기자, xxx미디어, xxx일보 제외)
-  const siteName = (() => { for (const s of samples) { const m = s.doc.querySelector('meta[property="og:site_name"]'); const v = m && (m.getAttribute('content') || '').trim(); if (v && v.length <= 20) return v; } const t = (samples[0].doc.title || '').split(/\s[-|:·]\s|[|]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 12); return t.length > 1 ? t[t.length - 1] : (t[0] && t[0].length <= 8 ? t[0] : ''); })();
+  const siteName = siteNameOf(samples);
   const TAIL_ROLE = /(기자|특파원|통신원|뉴스|신문|일보|방송|종합|데스크|편집국|편집부|취재팀|취재부)$/;
   const tailRe = /\/\s?([^\/]{2,20})\s*$/;
   const tailKey = t => { const m = t.match(tailRe); if (!m) return null; const x = m[1].trim(); if (siteName && x.includes(siteName)) return siteName; const r = x.match(TAIL_ROLE); return r && /[가-힣]/.test(x) ? r[1] : null; };
@@ -1646,7 +1659,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v34';
+const FILLER_VER = 'v35';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)

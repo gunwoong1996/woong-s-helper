@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v34</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v35</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -518,6 +518,17 @@
   - 상단 날씨 위젯(예: "서울")을 카테고리로 잡지 않아요.
   - 경로 상자 class가 `now_locate`처럼 "locate"인 것도 찾아요. (예: `//div[@class="now_locate"]//a[last()]`)
   - 기사 3건 모두 같은 값이면 "맞는지 확인" 안내를 붙여요.
+
+</details>
+
+<details>
+<summary><b>🩹 v35 패치 — "매체 소개 줄 빼기"</b></summary>
+
+#### 🐛 버그 수정
+- **✂️ 본문 끝 매체 소개·서명 줄 제외**
+  "더 좋은 미래를 위한 콘텐츠 플랫폼 – &lt;굿퓨처데일리&gt;"처럼 <b>매체명이 들어간 짧은 단락(60자 이하)</b>은 본문에서 빼요.
+  매체명은 사이트 이름(og:site_name, 없으면 페이지 제목 끝부분)에서 자동으로 읽어요.
+  > 예) 굿퓨처데일리: `//div[@class="cm-entry-summary"]/p[not((contains(.,"굿퓨처데일리") and string-length(.)<61))]`
 
 </details>
 
