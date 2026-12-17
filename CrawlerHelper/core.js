@@ -1,4 +1,4 @@
-/* rules-version: 42 */
+/* rules-version: 43 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -478,6 +478,17 @@ const NOISE = [
   ['후원 문구', /후원\s?(하기|계좌|안내|문의|[:：])|정기\s?후원|구독\s?(하기|신청)|예금주/, t => `contains(.,"${t.match(/후원|구독/)[0]}")`, 100],
   ['추천 키워드', /^(추천\s?키워드|키워드|태그)\s?[:：]/, t => `starts-with(.,"${t.match(/^(추천\s?키워드|키워드|태그)/)[1]}")`, 0],
   ['광고 문구', /^(광고|AD|\[광고\])/, 'starts-with(.,"광고")', 40],
+  // 본문 끝 "-홍길동기자", "-○○일보"처럼 줄표로 시작하는 서명·출처 줄 (여러 줄이면 나온 끝말을 모두 조건에 넣는다)
+  //   기사마다 매체가 달라(-○○일보, -△△신문) 끝말을 다 적으면 길어지므로, 같은 조건(줄표로 시작 + 짧음)에 걸리는 본문 줄이 없으면 짧은 조건만 쓴다
+  ['끝 기자명·매체명 (줄표)', /^[-–—―]\s?[가-힣A-Za-z0-9·\s]{1,15}?(기자|특파원|통신원|일보|신문|뉴스|방송|타운|저널|미디어|투데이|타임즈|경제)$/, (t, hits, all) => {
+    const dash = t.trim()[0], MAX = 21;
+    const sig = /^[-–—―]\s?[가-힣A-Za-z0-9·\s]{1,15}?(기자|특파원|통신원|일보|신문|뉴스|방송|타운|저널|미디어|투데이|타임즈|경제)$/;
+    // 줄표 + 띄어쓰기 없는 한 낱말(-KBS, -울산매일UTV)도 서명·출처로 본다. 이 밖의 짧은 줄표 줄(- 일정 안내 등)이 있으면 끝말 조건을 붙인다
+    const other = (all || []).filter(x => x.startsWith(dash) && x.length < MAX && !sig.test(x) && !/^[-–—―]\S{1,15}$/.test(x));
+    if (!other.length) return `starts-with(.,"${dash}") and string-length(.)<${MAX}`;
+    const roles = [...new Set((hits || [t]).map(h => (h.match(/(기자|특파원|통신원|일보|신문|뉴스|방송|타운|저널|미디어|투데이|타임즈|경제)$/) || [])[1]).filter(Boolean))];
+    return `starts-with(.,"${dash}") and string-length(.)<${MAX} and ${roles.length > 1 ? '(' + roles.map(r => `contains(.,"${r}")`).join(' or ') + ')' : `contains(.,"${roles[0]}")`}`;
+  }, 0],
   ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
@@ -513,7 +524,7 @@ function refineContent(sel, samples, more) {
     const hit = hits.find(t => !covered.has(t));
     if (hit) hits.forEach(t => covered.add(t));
     if (!hit) continue;
-    let c = typeof cond === 'function' ? cond(hit) : cond;
+    let c = typeof cond === 'function' ? cond(hit, hits, texts.concat((more || []).flatMap(s => xp(s.doc, sel.xpath).vals))) : cond;
     // 단락이 &nbsp; 같은 보이지 않는 글자로 시작하면 starts-with가 안 걸림 → 앞 (토큰 길이+2)글자 안에 있는지로 판정
     c = c.replace(/starts-with\(\.,"([^"]+)"\)/g, (m, tok) => {
       const lead = Math.max(0, ...hits.map(t => { const r = rawOf.get(t); return r === undefined ? 0 : r.indexOf(tok); }));
@@ -1869,11 +1880,11 @@ async function checkCrawler(job, progress) {
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
 
   // 3) 추출정보
-  const badFields = [], partial = [];
+  const badFields = [], partial = [], optMissing = [];
   for (const code of [1, 2, 3, 5, 7, 6, 14]) {
     const rows = (C.fields || []).filter(f => String(f.type) === String(code) && f.via === 'xpath');
     const name = FIELD_NAME[code], label = FIELD_LABEL[code];
-    if (!rows.length) { if ([1, 3, 5].includes(code)) { badFields.push({ code, name, label, rows, missing: true }); add(label, 'bad', '', '필수 항목이 비어 있습니다', 'f' + code); } continue; }
+    if (!rows.length) { if ([1, 3, 5].includes(code)) { badFields.push({ code, name, label, rows, missing: true }); add(label, 'bad', '', '필수 항목이 비어 있습니다', 'f' + code); } else if ([2, 6, 7].includes(code) && !(code === 6 && (C.fields || []).some(f => String(f.type) === '14' && f.via === 'xpath'))) optMissing.push({ code, name, label }); continue; }
     if (!samples.length) { add(label, 'unknown', rows.map(r => r.val).join(' | '), '확인할 기사가 없습니다', 'f' + code); continue; }
     if (code === 14) { // cfemails: data-cfemail이 있는지만 확인
       const has = samples.filter(s => rows.some(r => xp(s.doc, r.val + '/@data-cfemail').vals.length || /__cf_email__/.test(s.raw))).length;
@@ -1918,7 +1929,7 @@ async function checkCrawler(job, progress) {
   const cleanCand = samples.length && contentRows.length && !C.ajaxArticle && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
   const titleRows = (C.fields || []).filter(f => String(f.type) === '1' && f.via === 'xpath');
   const titleCand = samples.length && titleRows.length && (rep.find(x => x.key === undefined && x.item === 'title') || {}).status === 'ok';
-  const partialCand = samples.length && partial.length;
+  const partialCand = samples.length && (partial.length || optMissing.length);
   if (startBad || badFields.length || uniqBad || cleanCand || titleCand || partialCand) {
     try { await runAnalyze(); } catch (e) { add('새 분석', 'bad', '', '새로 분석하지 못했습니다: ' + (e.message || e)); }
   }
@@ -1980,6 +1991,21 @@ async function checkCrawler(job, progress) {
       recovered.add(pt.name);
       if (pt.name === 'content') addNocontent(nf);
       if (pt.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
+    }
+    // 비어 있던 추출정보(author·category·email)를 새 분석이 찾았으면 추가한다 (기사에서 실제로 나오는지 확인한 값만)
+    for (const om of optMissing) {
+      const nf = R.fields.find(f => f.field === om.name && f.sel); if (!nf) continue;
+      const newCode = nf.sel.type === 'cfemails' ? 14 : om.code;
+      const ok = newCode === 14
+        ? samples.filter(s => xp(s.doc, nf.sel.xpath + '/@data-cfemail').vals.length || /__cf_email__/.test(s.raw || '')).length
+        : samples.filter(s => { const v = xp(s.doc, nf.sel.xpath).vals.filter(Boolean); return v.length && VALID[om.name] && VALID[om.name](v); }).length;
+      if (ok < need) continue;
+      const v0 = newCode === 14 ? '' : ((samples.map(s => xp(s.doc, nf.sel.xpath).vals.find(Boolean)).find(Boolean)) || '');
+      (ch.fields = ch.fields || []).push({ code: newCode, name: FIELD_LABEL[newCode], vals: [nf.sel.xpath] });
+      add(FIELD_LABEL[newCode], 'fixed', '', `비어 있던 항목 → 새로 찾음 (기사 ${samples.length}건 중 ${ok}건${v0 ? ', 예: ' + String(v0).slice(0, 40) : ''}) → ${nf.sel.xpath}`, 'f' + newCode);
+      memoLines.push(`- ${FIELD_LABEL[newCode]}: (비어 있음) → ${shortX(nf.sel.xpath)} (추출정보 추가, 기사 ${samples.length}건 중 ${ok}건에서 확인)`);
+      fixedNames.push(FIELD_LABEL[newCode] + '(추가)');
+      if (om.name === 'author' && nf.notes.some(n => /직책 없는/.test(n)) && !C.allowNoTitleAuthor) ch.allowNoTitleAuthor = true;
     }
     // 새 값으로도 모든 기사에서 나오지 않으면 바꾸지 않고 '확인' 표시 (사이트에 그 값이 없는 기사일 수 있음)
     for (const pt of partial) {
