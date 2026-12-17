@@ -1,4 +1,4 @@
-/* rules-version: 37 */
+/* rules-version: 38 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1113,18 +1113,18 @@ function titleWithoutSuffix(R, samples) {
   if (!out || !out.sel || !/\/\/(meta|title)\b/.test(out.sel.xpath) || samples.length < 1) return;
   const vals = out.sel.per.map(v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim());
   if (vals.some(v => !v)) return;
-  // 기사마다 같은 꼬리 (구분자 " > ", " | ", " - ", " :: " 뒤)
+  // 기사마다 같은 꼬리 (구분자 " > ", " | ", " - ", " :: " 뒤, 또는 붙여 쓴 ":매체명" "|매체명")
   let suf = '';
-  if (vals.length > 1) { let k = 0; const a = vals[0]; while (k < a.length && vals.every(v => v.length > k && v[v.length - 1 - k] === a[a.length - 1 - k])) k++; suf = a.slice(a.length - k); const m = suf.match(/\s(>|\||-|::|·|–)\s.*$/); suf = m && m[0].length >= 4 ? m[0] : ''; }
+  if (vals.length > 1) { let k = 0; const a = vals[0]; while (k < a.length && vals.every(v => v.length > k && v[v.length - 1 - k] === a[a.length - 1 - k])) k++; suf = a.slice(a.length - k); const m = suf.match(/(\s(>|\||-|::|·|–)\s|\s?(::|:|\|)\s?)\S.*$/); suf = m && m[0].length >= 4 ? m[0] : ''; }
   const site = siteNameOf(samples);
-  const cut = v => { if (suf && v.endsWith(suf)) return v.slice(0, -suf.length).trim(); if (site) { const i = v.search(new RegExp('\\s(>|\\||-|::|·|–)\\s[^>|]*' + site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); if (i > 10) return v.slice(0, i).trim(); } return null; };
+  const cut = v => { if (suf && v.endsWith(suf)) return v.slice(0, -suf.length).trim(); if (site) { const i = v.search(new RegExp('(\\s(>|\\||-|::|·|–)\\s|\\s?(::|:|\\|)\\s?)[^>|]*' + site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); if (i > 10) return v.slice(0, i).trim(); } return null; };
   const heads = vals.map(cut);
   if (heads.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
   const norm = t => String(t || '').replace(/\s+/g, ' ').trim();
   const cands = [];
   samples.forEach((s, i) => {
     const h = heads[i]; if (!h) return;
-    s.doc.querySelectorAll('h1,h2,h3,h4,strong,div,p,span').forEach(el => { if (el.children.length > 2 || fbInChrome(el)) return; if (norm(el.textContent) === h) { const x = fbPath(el); if (x) cands.push(x); } });
+    s.doc.querySelectorAll('h1,h2,h3,h4,strong,div,p,span,td,b').forEach(el => { if (el.children.length > 2 || fbInChrome(el)) return; if (norm(el.textContent) === h) { const x = fbPath(el); if (x) cands.push(x); } });
   });
   const tried = [...new Set(cands)].sort((a, b) => cands.filter(x => x === b).length - cands.filter(x => x === a).length);
   for (const x of tried) {
@@ -1621,7 +1621,7 @@ const FILLER_SRC = String(async function () {
     if (d.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
     addMemo(d.memo);
   }
-  // ---- 채우기: 깨진 항목만 (점검) ----
+  // ---- 채우기: 점검에서 고칠 항목만 ----
   async function replaceField(code, vals, name) {
     const ofCode = () => Q('[name="fieldType[]"]').filter(s => !s.disabled && s.value === String(code)).map(s => s.closest('div.row'));
     let rs = ofCode();
@@ -1672,7 +1672,7 @@ const FILLER_SRC = String(async function () {
     if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>✅ 점검 결과: 바꿀 것이 없습니다</b>' + last + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
     try { if (d.kind === 'patch') await fillPatch(d); else await fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
-    say('<b>' + (d.kind === 'patch' ? '🔧 깨진 항목만 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last +
+    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last +
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
@@ -1705,11 +1705,11 @@ const FILLER_SRC = String(async function () {
   try { const j = JSON.parse(await navigator.clipboard.readText()); if (j && j.src === 'woong-helper' && (!j.media || !mediaHost || hostOf('http://' + j.media) === mediaHost)) clip = j; } catch (e) { }
   say('<div>매체: <b>' + esc(mediaHost || '(주소 없음)') + '</b></div>' + (hasValues ? '<div style="opacity:.8">이미 설정이 들어 있는 크롤러입니다.</div>' : ''));
   if (clip) btn('📋 복사한 결과 적용' + (clip.kind === 'patch' ? ' (점검)' : ''), () => apply(clip), true);
-  if (hasValues) { btn('🔍 지금 설정 점검 (깨진 것만 고침)', () => start('check'), !clip); btn('🆕 새로 분석해서 전체 채우기', () => start('new')); }
+  if (hasValues) { btn('🔍 지금 설정 점검 (깨진 것 + 본문 정리)', () => start('check'), !clip); btn('🆕 새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v37';
+const FILLER_VER = 'v38';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -1754,7 +1754,7 @@ function docOf(r) {
   return parseHTML(t);
 }
 
-// 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목만 새 값으로 바꾸는 패치를 만든다
+// 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목 + 본문에 섞인 불필요한 문구를 새 값으로 바꾸는 패치를 만든다
 async function checkCrawler(job, progress) {
   const C = job.current || {}, url = job.url;
   const P = m => { try { progress && progress(m); } catch (e) { } };
@@ -1858,7 +1858,11 @@ async function checkCrawler(job, progress) {
 
   // 5) 깨진 항목만 새 값으로
   const ch = out.changes, memoLines = [], fixedNames = [];
-  if (startBad || badFields.length || uniqBad) {
+  const contentRows = (C.fields || []).filter(f => String(f.type) === '5' && f.via === 'xpath');
+  const cleanCand = samples.length && contentRows.length && !C.ajaxArticle && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
+  const titleRows = (C.fields || []).filter(f => String(f.type) === '1' && f.via === 'xpath');
+  const titleCand = samples.length && titleRows.length && (rep.find(x => x.key === undefined && x.item === 'title') || {}).status === 'ok';
+  if (startBad || badFields.length || uniqBad || cleanCand || titleCand) {
     try { await runAnalyze(); } catch (e) { add('새 분석', 'bad', '', '새로 분석하지 못했습니다: ' + (e.message || e)); }
   }
   if (R && R.best) {
@@ -1886,6 +1890,30 @@ async function checkCrawler(job, progress) {
       if (b.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
       if (b.name === 'author' && nf.notes.some(n => /직책 없는/.test(n)) && !C.allowNoTitleAuthor) ch.allowNoTitleAuthor = true;
     }
+    // 본문은 정상이어도, 지금 값에 기자명·후원 문구·저작권 문구 같은 본문 외 문구가 섞여 있으면 정리된 값으로 바꾼다
+    if (cleanCand) {
+      const nf = R.fields.find(f => f.field === 'content' && f.sel);
+      const cl = nf && contentCleanup(samples, contentRows.map(r => r.val), [nf.sel.xpath, ...(nf.extras || [])], nf.notes);
+      if (cl) {
+        (ch.fields = ch.fields || []).push({ code: 5, name: 'content', vals: cl.vals });
+        const r = rep.find(x => x.item === 'content' && x.status === 'ok');
+        if (r) { r.status = 'fixed'; r.detail += ` → ${cl.reason} → ${cl.vals[0]}`; }
+        memoLines.push(`- content: ${shortX(contentRows.map(x => x.val).join(' | '))} → ${shortX(cl.vals.join(' | '))} (${cl.reason})`);
+        fixedNames.push('content(본문 정리)');
+      }
+    }
+    // 제목도 정상이지만 뒤에 매체명 꼬리(":이그린뉴스", " | ○○뉴스")가 붙어 있으면 기사 화면 제목으로
+    if (titleCand) {
+      const nf = R.fields.find(f => f.field === 'title' && f.sel);
+      const tl = nf && titleCleanup(samples, titleRows.map(r => r.val), nf.sel.xpath);
+      if (tl) {
+        (ch.fields = ch.fields || []).push({ code: 1, name: 'title', vals: [nf.sel.xpath] });
+        const r = rep.find(x => x.item === 'title' && x.status === 'ok');
+        if (r) { r.status = 'fixed'; r.detail += ` → ${tl.reason} → ${nf.sel.xpath}`; }
+        memoLines.push(`- title: ${shortX(titleRows.map(x => x.val).join(' | '))} → ${shortX(nf.sel.xpath)} (${tl.reason})`);
+        fixedNames.push('title(꼬리 정리)');
+      }
+    }
     if (uniqBad) {
       ch.uniq = R.uniqueKey || '';
       const r = rep.find(x => x.key === 'uniq'); if (r) { r.status = 'fixed'; r.detail += ` → ${ch.uniq || '(비움)'}`; }
@@ -1901,6 +1929,47 @@ async function checkCrawler(job, progress) {
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   out.R = R;
   return out;
+}
+
+// 점검: 지금 본문 값과 새 본문 값을 같은 기사에 돌려 비교.
+//   새 값이 지금 값의 '부분집합'이고(새로 끼어드는 내용 없음), 빠지는 건 짧은 본문 외 문구일 때만 바꾸자고 제안한다.
+function contentCleanup(samples, oldX, newX, notes) {
+  const sq = s => String(s || '').replace(/\s+/g, '');
+  if (sq(oldX.join('|')) === sq(newX.join('|'))) return null;
+  const removed = [], seen = new Set(); let changed = 0, okN = 0;
+  for (const s of samples) {
+    const ov = oldX.flatMap(x => xp(s.doc, x).vals).filter(Boolean), nv = newX.flatMap(x => xp(s.doc, x).vals).filter(Boolean);
+    if (!ov.length) continue;
+    if (!nv.length || !VALID.content(nv)) return null; // 새 값이 이 기사에서 본문이 안 나오면 바꾸지 않음
+    let A = sq(ov.join('\u0001'));
+    const B = nv.map(sq).filter(Boolean).sort((a, b) => b.length - a.length);
+    let added = 0;
+    for (const b of B) { const i = A.indexOf(b); if (i < 0) { added += b.length; continue; } A = A.slice(0, i) + '\u0001' + A.slice(i + b.length); }
+    const blen = B.reduce((n, b) => n + b.length, 0), alen = sq(ov.join('')).length;
+    if (added > Math.max(20, blen * 0.05)) return null;        // 새 값에 지금 값에 없던 내용이 끼어듦 → 다른 영역
+    const left = A.split('\u0001').filter(t => t.replace(/[^가-힣A-Za-z0-9]/g, '').length >= 4);
+    const lostLen = left.reduce((n, t) => n + t.length, 0);
+    if (lostLen > alen * 0.3) return null;                      // 많이 빠지면 본문이 잘리는 것일 수 있음 → 바꾸지 않음
+    okN++;
+    if (left.length) { changed++; left.forEach(t => { const o = ov.find(v => sq(v).includes(t) && sq(v).length < t.length + 40) || t; if (!seen.has(t)) { seen.add(t); removed.push(o); } }); }
+  }
+  if (!changed || okN < Math.max(1, Math.ceil(samples.length * 2 / 3))) return null;
+  const why = ((notes || []).find(n => n.startsWith('지침에 따라 제외: ')) || '').replace('지침에 따라 제외: ', '').split(' / ').map(t => t.split(':')[0].trim()).filter(Boolean);
+  const ex = removed[0].length > 30 ? removed[0].slice(0, 30) + '…' : removed[0];
+  return { vals: newX, reason: `본문 정리: ${why.length ? [...new Set(why)].join('·') + ' ' : '본문 외 문구 '}제외 (예: "${ex}")`, removed };
+}
+
+// 점검: 지금 제목 = 새 제목 + 꼬리(매체명 등)인 경우만 바꾸자고 제안
+function titleCleanup(samples, oldX, newX) {
+  if (oldX.length === 1 && oldX[0] === newX) return null;
+  let ok = 0, tail = '';
+  for (const s of samples) {
+    const o = (oldX.flatMap(x => xp(s.doc, x).vals).find(Boolean) || ''), n = (xp(s.doc, newX).vals.find(Boolean) || '');
+    if (!o || !n) continue;
+    if (o !== n && n.length >= 5 && o.startsWith(n) && o.length - n.length <= 40) { ok++; tail = tail || o.slice(n.length).trim(); }
+  }
+  if (ok < Math.max(1, Math.ceil(samples.length * 2 / 3))) return null;
+  return { reason: `제목 정리: 뒤에 붙은 "${tail}" 제외` };
 }
 
 // 점검 결과를 도우미 화면 맨 위에 표로
