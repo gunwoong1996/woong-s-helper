@@ -1,4 +1,4 @@
-/* rules-version: 39 */
+/* rules-version: 40 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -221,7 +221,7 @@ function buildListXPath(doc, baseUrl, homeHost) {
       if (!id && !cls) continue;
       if (id && /^\d|[\s"]/.test(id)) continue;
       const key = id ? `//${p.tagName.toLowerCase()}[@id="${id}"]` : `//${p.tagName.toLowerCase()}[@class="${cls}"]`;
-      if (cls && /"/.test(cls)) continue;
+      if (cls && /["=<>]/.test(cls)) continue; // class="class="title"처럼 깨진 값은 XPath로 못 씀 → 위 상자로
       if (!score.has(key)) score.set(key, { set: new Set(), lv });
       score.get(key).set.add(u);
       break;
@@ -232,7 +232,7 @@ function buildListXPath(doc, baseUrl, homeHost) {
   if (!best || best.n < 3) return null;
   // 기사 링크들이 공통 class를 가지면(예: a.new_tit) 그 class로 좁힌 경로도 시도
   const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && classifyUrl(u) === 'article'; });
-  const clsCount = {}; artA.forEach(a => { const c = (a.getAttribute('class') || '').trim(); if (c && !/"/.test(c)) clsCount[c] = (clsCount[c] || 0) + 1; });
+  const clsCount = {}; artA.forEach(a => { const c = (a.getAttribute('class') || '').trim(); if (c && !/["=<>]/.test(c)) clsCount[c] = (clsCount[c] || 0) + 1; });
   const topCls = Object.entries(clsCount).sort((a, b) => b[1] - a[1])[0];
   const tails = ['/a/@href', '//a/@href'];
   if (topCls && topCls[1] >= Math.max(3, artA.length * 0.6)) tails.push(`//a[@class="${topCls[0]}"]/@href`);
@@ -427,18 +427,20 @@ function pickField(field, cands, samples) {
           const r = xp(s.doc, cont);
           const full = r.nodes.length ? r.nodes.reduce((a, n) => a + bodyTextLen(n, i === 0 ? skipped : null), 0) : r.vals.join('').replace(/\s/g, '').length;
           const got = per[i].vals.join('').replace(/\s/g, '').length;
-          return full > 200 && got / full < 0.6;
+          return (full > 200 && got / full < 0.6) || (got === 0 && full > 80); // 짧은 기사라도 본문이 하나도 안 나오면 누락
         });
         if (low.length && (x === cont + '/p' || x === cont + '/text()')) {
           // 상자 바로 아래 글자(<br> 본문)와, 링크 위주가 아닌 목록(ul/ol: 요약·글머리표 본문)을 함께 본다
-          const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return all > 20 && link / all < 0.5 && !isLinkList(n); }));
-          const lists = ['ul', 'ol'].filter(listOk);
+          // div: 기사에 따라 본문이 <p> 없이 하위 상자(<div><span>…<br>)에 통째로 들어 있는 경우 (예: 다른 곳에서 복사해 붙인 기사)
+          const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return tag === 'div' ? all > 100 && link / all < 0.2 && !fbInChrome(n) : all > 20 && link / all < 0.5 && !isLinkList(n); }));
+          const lists = ['ul', 'ol', 'div'].filter(listOk);
           const xu = [`${cont}/p`, `${cont}/text()`, ...lists.map(t => `${cont}/${t}`)].join(' | ');
           const perU = samples.map(s => xp(s.doc, xu));
           const lowU = samples.filter((s, i) => {
             const r = xp(s.doc, cont);
             const full = r.nodes.length ? r.nodes.reduce((a, n) => a + bodyTextLen(n, null), 0) : 0;
-            return full > 200 && perU[i].vals.join('').replace(/\s/g, '').length / full < 0.6;
+            const g = perU[i].vals.join('').replace(/\s/g, '').length;
+            return (full > 200 && g / full < 0.6) || (g === 0 && full > 80);
           });
           if (!lowU.length && perU.filter(r => r.vals.length && VALID.content(r.vals)).length >= need)
             return { xpath: cont + '/p', type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true, withLists: lists };
@@ -485,7 +487,7 @@ function siteNameOf(samples) {
   const t = ((samples[0] && samples[0].doc.title) || '').split(/\s[-|:·–]\s|[|]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 12 && !/"/.test(x));
   return t.length > 1 ? t[t.length - 1] : (t[0] && t[0].length <= 8 ? t[0] : '');
 }
-function refineContent(sel, samples) {
+function refineContent(sel, samples, more) {
   const notes = [];
   const m = sel.xpath.match(/^(.*)\/(p|text\(\))$/);
   if (!m || /\|/.test(sel.xpath)) { notes.push(...containerNoise(sel, samples)); return { xpath: sel.xpath, notes }; }
@@ -557,7 +559,9 @@ function refineContent(sel, samples) {
       const tc = conds.filter(c => c !== './/img');
       xpath = xpath + ' | ' + cont + '/text()' + (tc.length ? '[not(' + tc.join(' or ') + ')]' : '');
       (sel.withLists || []).forEach(t => { xpath += ` | ${cont}/${t}` + (tc.length ? '[not(' + tc.join(' or ') + ')]' : ''); });
-      if ((sel.withLists || []).length) notes.push('본문 일부가 목록(' + sel.withLists.join('·') + ')으로 들어 있어 함께 잡았습니다.');
+      const ls = (sel.withLists || []).filter(t => t !== 'div');
+      if (ls.length) notes.push('본문 일부가 목록(' + ls.join('·') + ')으로 들어 있어 함께 잡았습니다.');
+      if ((sel.withLists || []).includes('div')) notes.push('기사에 따라 본문이 <p> 없이 하위 상자(<div>)에 통째로 들어 있어 함께 잡았습니다.');
       notes.push('기사에 따라 본문 일부가 <p> 없이 줄바꿈(<br>) 텍스트로 들어 있어 /text()를 함께 잡았습니다 (공유 버튼·스타일 코드 같은 상자 안 다른 요소는 들어가지 않음).');
     }
   }
@@ -593,11 +597,12 @@ function refineContent(sel, samples) {
   ];
   if (tail === 'p') {
     for (const [re, labOf, what] of TAIL_SRC) {
-      const hit = samples.map(s => xp(s.doc, cont + '/p').vals.find(t => { const m = t.match(re); return m && m.index > 30 && t.length > 40; }) || null).find(Boolean);
+      const hit = samples.concat(more || []).map(s => xp(s.doc, cont + '/p').vals.find(t => { const m = t.match(re); return m && m.index > 30 && t.length > 40; }) || null).find(Boolean);
       if (!hit) continue;
       const lab = labOf(hit.match(re));
       if (/"/.test(lab)) continue;
-      xpath = xpath.replace(new RegExp('^' + (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/p[not(contains(.,"${lab}"))]`);
+      const esc0 = (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      xpath = xpath.startsWith(cont + '/p[not(') ? xpath.replace(new RegExp('^' + esc0 + '\\[not\\('), `${cont}/p[not(contains(.,"${lab}") or `) : xpath.replace(new RegExp('^' + esc0), `${cont}/p[not(contains(.,"${lab}"))]`);
       const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
       extras.push(ex);
       notes.push(`본문 단락 끝에 ${what}("${hit.match(re)[0].trim()}")가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
@@ -1084,7 +1089,13 @@ async function analyze(input, progress) {
     }
     if (sel && f === 'content') {
       if (sel.skipped && sel.skipped.length) out.notes.push('본문 상자 안의 별도 영역은 단락(p)이 아니라 제외됩니다: ' + sel.skipped.slice(0, 3).join(' / ') + ' → 기사 내용이 맞다면 //p 대신 범위를 넓혀야 하니 데이터에서 확인하세요.');
-      const ref = refineContent(sel, samples);
+      // 본문 끝에 가끔만 붙는 표기(사진제공·뉴스출처)는 샘플 3건에 없을 수 있어, 목록의 기사 몇 건을 더 받아 그 확인에만 쓴다
+      let more = [];
+      if (/\/p(\[|$)/.test(sel.xpath)) {
+        const rest = arts.filter(u => !samples.some(s => s.url === u)).slice(0, 5);
+        more = (await pool(rest, 3, async u => { const r = await api(u); return { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }; })).filter(s => s && s.doc && s.status === 200);
+      }
+      const ref = refineContent(sel, samples, more);
       out.notes.push(...ref.notes);
       out.extras = ref.extras || [];
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
@@ -1208,7 +1219,7 @@ function feedCandidate(f, homeHost) {
   c.articleLinks = c.articleIdx.map(i => f.entries[i].link);
   c.dates = c.articleIdx.map(i => f.entries[i].date);
   c.hosts = [...new Set(c.articleLinks.map(l => { try { return new URL(l).host; } catch (e) { return ''; } }))];
-  c.hostMatch = c.hosts.length > 0 && c.hosts.every(h => h === homeHost);
+  c.hostMatch = c.hosts.length > 0 && c.hosts.every(h => noWww(h) === noWww(homeHost)); // www 유무는 허용 도메인에 둘 다 넣으므로 같은 도메인
   const nonArt = cls.map((k, i) => k !== 'article' ? i : -1).filter(i => i >= 0);
   c.prefix = nonArt.length && nonArt.every((v, i) => v === i) ? nonArt.length : 0;
   c.mixed = nonArt.length > 0 && !c.prefix;
@@ -1228,6 +1239,7 @@ function stats(c) {
   c.usable = c.articleLinks.length > 0;
 }
 
+const noWww = h => String(h || '').replace(/^www\./, '');
 async function listCandidates(R, home, homeDoc, origin, homeHost) {
   const cms = R.cms;
   // list.php 전체기사 itid 스캔
@@ -1291,6 +1303,21 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     const c = await htmlCandidate({ label: `기사 게시판 /${seg} (${m.t || seg})`, type: 'html', typeName: '일반(기사 게시판)', startUrl: m.u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length });
     c.board = seg; c.boardLabel = m.t || seg; R.candidates.push(c);
   }
+  // 그누보드 기사 게시판 메뉴 (예: "뉴스" → /bbs/board.php?bo_table=sub03_01) — 최신글(new.php)에 지난방송·공지 같은 다른 게시판이 섞일 때 쓰는 후보
+  if (cms.includes('그누보드')) {
+    const gb = new Map();
+    homeDoc.querySelectorAll('a[href*="bo_table="]').forEach(a => {
+      const u = abs(a.getAttribute('href'), origin); if (!u || !sameHost(u)) return;
+      const q = new URL(u).searchParams; const bt = q.get('bo_table'); if (!bt || q.get('wr_id') || gb.has(bt)) return;
+      const t = fbNorm(a.textContent); if (t && t.length <= 12 && /뉴스|기사|보도/.test(t) && !/제보|구독|공지/.test(t)) gb.set(bt, t);
+    });
+    for (const [bt, t] of [...gb].slice(0, 2)) {
+      const su = `${origin}/bbs/board.php?bo_table=${bt}`; const r = await api(su); if (r.status !== 200) continue;
+      const b = buildListXPath(parseHTML(r.text), su, homeHost); if (!b || b.links.length < 3) continue;
+      const c = await htmlCandidate({ label: `기사 게시판 ${bt} (${t})`, type: 'gate', typeName: 'Gate(기사 게시판)', startUrl: `${su}&page={page}`, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '게시판별 wr_id라 고유키는 비웁니다.' });
+      c.board = bt; c.boardLabel = t; R.candidates.push(c);
+    }
+  }
   // 홈페이지 자체 (최후 수단)
   const hb = buildListXPath(homeDoc, origin + '/', homeHost);
   if (hb) R.candidates.push(await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: origin + '/', xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }));
@@ -1318,7 +1345,7 @@ async function searchCandidate(R, homeDoc, origin, homeHost) {
 async function htmlCandidate(o) {
   const c = { label: o.label, type: o.type, typeName: o.typeName, startUrl: o.startUrl, xpath: o.xpath, notes: [], good: [], perPage: o.perPage, extra: o.extra };
   c.articleLinks = [...new Set(o.links)]; c.total = c.articleLinks.length; c.prefix = 0; c.mixed = false; c.isXmlCt = true; c.xmlOk = true;
-  c.hosts = [...new Set(c.articleLinks.map(l => new URL(l).host))]; c.hostMatch = c.hosts.every(h => h === o.homeHost);
+  c.hosts = [...new Set(c.articleLinks.map(l => new URL(l).host))]; c.hostMatch = c.hosts.every(h => noWww(h) === noWww(o.homeHost));
   // 첫/중간/마지막 기사 날짜 추정
   const pick = [...new Set([0, Math.floor(c.articleLinks.length / 2), c.articleLinks.length - 1])];
   const ds = await pool(pick.map(i => c.articleLinks[i]), 3, async u => sniffDate((await api(u)).text));
@@ -1329,7 +1356,9 @@ async function htmlCandidate(o) {
 
 // RSS·사이트맵 등에 기사 외 게시판(채용·행사·교육 등)이 섞여 있고, 기사 게시판 목록이 따로 있으면 그 목록을 추천
 const boardOf = u => { try { const x = new URL(u); return x.searchParams.get('bo_table') || x.pathname.split('/')[1] || ''; } catch (e) { return ''; } };
-const NON_NEWS_BOARD = /채용|알바|아르바이트|구인|구직|모집|공고|행사|축제|이벤트|교육|강좌|쇼핑|상품|공지|parttime|part_time|job|recruit|permanent|event|edu|shop|notice|support|activity|program/i;
+const NON_NEWS_BOARD = /채용|알바|아르바이트|구인|구직|모집|공고|행사|축제|이벤트|교육|강좌|쇼핑|상품|공지|지난\s?방송|방송\s?듣기|다시\s?(듣기|보기)|선곡|자유\s?게시판|갤러리|Q&A|열린\s?마당|아카데미|제보하기|parttime|part_time|job|recruit|permanent|event|edu|shop|notice|support|activity|program/i;
+// 기사가 아닌 게 확실한 게시판 (한 건만 섞여도 기사 게시판을 추천)
+const NON_NEWS_STRONG = /지난\s?방송|방송\s?듣기|다시\s?(듣기|보기)|선곡|자유\s?게시판|갤러리|Q&A|제보하기|공지\s?사항/i;
 function preferNewsBoard(R, homeDoc, origin) {
   const nb = R.candidates.filter(c => c.usable && c.board);
   const top = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
@@ -1341,7 +1370,8 @@ function preferNewsBoard(R, homeDoc, origin) {
   const non = boards.filter(b => NON_NEWS_BOARD.test(b) || NON_NEWS_BOARD.test(label[b] || ''));
   // 기사 외 게시판 글이 30% 이상일 때만 (뉴스 분야 이름이 '교육'처럼 걸리는 경우 방지)
   const nonShare = (top.articleLinks || []).filter(u => non.includes(boardOf(u))).length / Math.max((top.articleLinks || []).length, 1);
-  if (!non.length || nonShare < 0.3) return;
+  const strong = non.some(b => NON_NEWS_STRONG.test(label[b] || ''));
+  if (!non.length || (nonShare < 0.3 && !strong)) return;
   const n = nb.find(c => boards.includes(c.board)) || nb[0];
   n.score = top.score + 1;
   n.good.push(`기사 게시판만 수집 (${top.typeName}에는 채용·행사 등 다른 게시판이 섞여 있음)`);
