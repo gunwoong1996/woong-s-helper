@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v43</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v44</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -665,6 +665,27 @@
 - **✂️ 본문 끝 줄표 서명·출처 줄 제외**
   "-이정직기자", "-연합뉴스", "-KBS"처럼 줄표(-)로 시작하는 짧은 서명·출처 줄을 빼요. 같은 사이트 기사에 "- 대상: …" 같은 짧은 줄표 본문이 있으면, 서명 끝말(기자·일보·신문·뉴스 등)이 있는 줄만 빼도록 조건을 좁혀요.
   > 예) 재난포커스: `//div[@id="article-view-content-div"]/p[not((starts-with(.,"-") and string-length(.)<21))]`
+
+#### 📌 참고
+- 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+<details>
+<summary><b>🩹 v44 패치 — "frame·표 레이아웃 구형 사이트"</b></summary>
+
+#### 🐛 버그 수정
+- **🖼️ 첫 화면이 frame인 사이트**
+  남도타임즈·파인뉴스 계열처럼 홈페이지가 `<frameset>`이라 링크가 없으면, frame 안쪽 페이지(main.html 등)로 들어가 메뉴의 "전체뉴스" 목록을 찾아요.
+- **📋 id·class 없는 표(table) 목록**
+  기사 링크 앞 글머리 이미지로 묶어 파싱 링크를 만들어요.
+  > 예) 파인뉴스: `//td[img[@src="/homeimg/jung_dot.gif"]]/a/@href`
+- **📝 알려진 위치에 없는 제목·본문·기자명도 기사 화면에서 찾기**
+  - 제목: class/id에 title이 들어간 요소 (`//font[@class="read_title"]`)
+  - 본문: 글자를 직접 가장 많이 가진 요소 (`//font[@id="content"]`)
+  - 기자명: 태그 없이 글자로 적힌 "○○ 기자" (`//font[@id="content"]/following-sibling::text()[1]`)
+- **📧 &lt;span&gt;으로 가려진 Cloudflare 이메일**
+  `<a>`뿐 아니라 `<span class="__cf_email__">`도 cfemails로 잡아요 (`//span[@class="__cf_email__"]`).
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).

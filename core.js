@@ -1,4 +1,4 @@
-/* rules-version: 43 */
+/* rules-version: 44 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -229,6 +229,21 @@ function buildListXPath(doc, baseUrl, homeHost) {
   }
   let best = null;
   for (const [key, v] of score) if (!best || v.set.size > best.n) best = { key, n: v.set.size };
+  // id·class가 없는 표(table) 레이아웃 구형 사이트: 기사 링크 앞에 붙은 글머리 이미지로 묶는다 (예: <td><img src="/homeimg/jung_dot.gif"> … <a href="read.php3?no=…">)
+  const bullet = new Map();
+  for (const a of anchors) {
+    const u = abs(a.getAttribute('href'), baseUrl); if (!u || classifyUrl(u) !== 'article') continue;
+    let h; try { h = new URL(u).host; } catch (e) { continue; }
+    if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue;
+    const p = a.parentElement; if (!p) continue;
+    const img = [...p.children].find(c => c.tagName === 'IMG' && c.compareDocumentPosition(a) & 4);
+    const src = img && img.getAttribute('src');
+    if (!src || /["\s]/.test(src)) continue;
+    const key = `//${p.tagName.toLowerCase()}[img[@src="${src}"]]`;
+    if (!bullet.has(key)) bullet.set(key, new Set());
+    bullet.get(key).add(u);
+  }
+  for (const [key, set] of bullet) if (set.size >= 5 && (!best || set.size > best.n)) best = { key, n: set.size };
   if (!best || best.n < 3) return null;
   // 기사 링크들이 공통 class를 가지면(예: a.new_tit) 그 class로 좁힌 경로도 시도
   const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && classifyUrl(u) === 'article'; });
@@ -402,9 +417,12 @@ function pickField(field, cands, samples) {
   const tried = [];
   for (const x of cands) {
     if (x === 'CF') {
-      const per = samples.map(s => { const r = xp(s.doc, '//a[@class="__cf_email__"]/@data-cfemail'); return r.vals.map(cfDecode); });
+      // Cloudflare가 가린 이메일은 <a> 또는 <span class="__cf_email__"> 로 나온다 → 실제 태그로 지정
+      const cfEl = samples.map(s => s.doc.querySelector('[class="__cf_email__"][data-cfemail]')).find(Boolean);
+      const cfx = `//${cfEl ? cfEl.tagName.toLowerCase() : 'a'}[@class="__cf_email__"]`;
+      const per = samples.map(s => { const r = xp(s.doc, cfx + '/@data-cfemail'); return r.vals.map(cfDecode); });
       const pass = per.filter(v => VALID.email(v)).length;
-      if (pass >= need) return { xpath: '//a[@class="__cf_email__"]', type: 'cfemails', per, pass, tried };
+      if (pass >= need) return { xpath: cfx, type: 'cfemails', per, pass, tried };
       continue;
     }
     const per = samples.map(s => xp(s.doc, x));
@@ -788,9 +806,36 @@ function fbDomCands(field, samples) {
     hits.sort((a, b) => (/(등록|입력|작성|게재|승인|발행|기사입력)/.test(b.textContent) - /(등록|입력|작성|게재|승인|발행|기사입력)/.test(a.textContent)));
     hits.forEach(push);
   }
+  if (field === 'title') {
+    // 제목 상자: class/id에 title·subject·headline이 들어간 요소 (구형 솔루션의 <font class="read_title"> 등)
+    leaves.filter(el => { const a = (el.getAttribute('class') || '') + ' ' + (el.id || ''); const t = tx(el); return /title|subject|headline|heading|tit\b/i.test(a) && t.length >= 5 && t.length <= 200 && !fbInChrome(el) && !el.closest('a'); })
+      .forEach(push);
+  }
+  if (field === 'content') {
+    // 본문 상자: 글자를 직접 가장 많이 갖고 있는 요소 (태그 없이 <br>로 줄을 나눈 구형 사이트의 <font id="content"> 등)
+    const own = el => [...el.childNodes].reduce((n, c) => n + (c.nodeType === 3 ? c.nodeValue.replace(/\s/g, '').length : (/^(B|STRONG|SPAN|FONT|I|EM|U|A|BR)$/.test(c.nodeName) ? 0 : 0)), 0);
+    [...d.querySelectorAll('body *')].filter(el => !/^(SCRIPT|STYLE|NOSCRIPT|A|TEXTAREA)$/.test(el.tagName) && own(el) > 150 && !fbInChrome(el))
+      .sort((a, b) => own(b) - own(a)).slice(0, 5).forEach(el => { const p = fbPath(el); if (p) out.push(p); });
+  }
   if (field === 'author') {
     leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 30 && /(^|[\s\[(=|/·])[가-힣]{2,4}\s?(기자|특파원|객원기자|논설위원|에디터|통신원)(?![가-힣])/.test(t) && !/다른\s?기사|더\s?보기|구독|제보/.test(t) && !fbInChrome(el); })
       .forEach(push);
+  }
+  if (field === 'author') {
+    // 태그 없이 글자로만 적힌 기자명 (요소로 감싼 기자명 후보 다음 순서) (예: 본문 <font id="content"> 바로 뒤 "파인뉴스 기자")
+    [...d.querySelectorAll('body *')].forEach(el => {
+      if (/^(SCRIPT|STYLE|NOSCRIPT|A)$/.test(el.tagName) || fbInChrome(el)) return;
+      for (const n of el.childNodes) {
+        if (n.nodeType !== 3) continue; const t = n.nodeValue.replace(/\s+/g, ' ').trim();
+        if (!t || t.length > 30 || !/[가-힣]{2,8}\s?(기자|특파원|객원기자|통신원)(?![가-힣])/.test(t)) continue;
+        let prev = n.previousSibling; while (prev && prev.nodeType === 3 && !prev.nodeValue.trim()) prev = prev.previousSibling;
+        while (prev && prev.nodeName === 'BR') { prev = prev.previousSibling; while (prev && prev.nodeType === 3 && !prev.nodeValue.trim()) prev = prev.previousSibling; }
+        const pp = prev && prev.nodeType === 1 && fbAttr(prev) ? fbPath(prev) : null;
+        if (pp) out.push(`${pp}/following-sibling::text()[1]`);
+        const ep = fbAttr(el) ? fbPath(el) : null;
+        if (ep) out.push(`${ep}/text()[contains(.,"기자")]`);
+      }
+    });
   }
   if (field === 'email') {
     leaves.filter(el => { const t = el.textContent.trim(); return t.length <= 80 && /[\w.-]+@[\w-]+\.[\w.]+/.test(t) && !fbInChrome(el); })
@@ -872,9 +917,8 @@ function fbPick(field, cands, samples) {
 }
 
 function fallbackField(field, samples, R) {
-  if (field === 'content') return null;
   const S = { dom: ['기사 화면 요소', () => fbDomCands(field, samples)], meta: ['meta 태그', () => fbMetaCands(field, samples[0].doc)], ld: ['ld+json', () => fbLdCands(field, samples)], tail: ['제목 꼬리표(| 카테고리)', () => fbTitleTailCands(samples)] };
-  const order = { inserted: 'meta ld dom', category: 'dom meta ld tail', author: 'dom meta ld', title: 'meta ld', email: 'dom ld meta' }[field] || 'dom meta ld';
+  const order = { inserted: 'meta ld dom', category: 'dom meta ld tail', author: 'dom meta ld', title: 'meta ld dom', email: 'dom ld meta', content: 'dom' }[field] || 'dom meta ld';
   const steps = order.split(' ').map(k => S[k]);
   for (const [src, fn] of steps) {
     let cands = []; try { cands = fn(); } catch (e) { cands = []; }
@@ -1006,8 +1050,19 @@ async function analyze(input, progress) {
   const fin = new URL(home.final || url); const origin = fin.origin; const homeHost = fin.host;
   R.origin = origin; R.homeHost = homeHost;
   if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
+  let homeDoc = parseHTML(home.text);
+  // frame 구조 홈페이지(예: 남도타임즈·파인뉴스 계열 구형 솔루션): 첫 화면에 링크가 없고 frame 안 페이지에 메뉴·기사가 있다 → frame 안 페이지를 홈으로 본다
+  for (let depth = 0; depth < 2; depth++) {
+    const frames = [...homeDoc.querySelectorAll('frame[src],iframe[src]')].map(f => abs(f.getAttribute('src'), fin.href)).filter(u => { try { return noWww(new URL(u).host) === noWww(homeHost); } catch (e) { return false; } });
+    const linkN = homeDoc.querySelectorAll('a[href]').length;
+    if (!frames.length || (linkN >= 10 && !homeDoc.querySelector('frameset'))) break;
+    const got = (await pool([...new Set(frames)].slice(0, 4), 2, async u => { const r = await api(u); return r.ok && r.status === 200 ? { u, r, n: parseHTML(r.text).querySelectorAll('a[href]').length } : null; })).filter(Boolean).sort((a, b) => b.n - a.n)[0];
+    if (!got || got.n <= linkN) break;
+    LOG('frame 구조 → 안쪽 페이지로 분석: ' + got.u);
+    R.notes.push(`홈페이지가 frame 구조라 안쪽 페이지(${got.u})의 메뉴·기사 링크로 분석했습니다.`);
+    home.text = got.r.text; homeDoc = parseHTML(got.r.text);
+  }
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
-  const homeDoc = parseHTML(home.text);
   LEARNED_ART = [];
   const learned = learnArticlePatterns(homeDoc, fin.href);
   if (learned.length) LOG('기사 주소 모양 학습: ' + learned.map(l => `${l.path}?${l.key}=숫자`).join(', '));
