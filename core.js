@@ -1,4 +1,4 @@
-/* rules-version: 41 */
+/* rules-version: 42 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -572,7 +572,12 @@ function refineContent(sel, samples, more) {
       (sel.withLists || []).forEach(t => { xpath += ` | ${cont}/${t}` + (tc.length ? '[not(' + tc.join(' or ') + ')]' : ''); });
       const ls = (sel.withLists || []).filter(t => t !== 'div');
       if (ls.length) notes.push('본문 일부가 목록(' + ls.join('·') + ')으로 들어 있어 함께 잡았습니다.');
-      if ((sel.withLists || []).includes('div')) notes.push('기사에 따라 본문이 <p> 없이 하위 상자(<div>)에 통째로 들어 있어 함께 잡았습니다.');
+      if ((sel.withLists || []).includes('div')) {
+        notes.push('기사에 따라 본문이 <p> 없이 하위 상자(<div>)에 통째로 들어 있어 함께 잡았습니다.');
+        // 하위 상자 안에 들어 있는 사진 표(사진 + "▲ 설명")·figcaption은 /div로 함께 들어오므로 nocontent로 뺀다 (지침: 사진 설명문 제외)
+        const nc = [`${cont}//table[.//img]`, `${cont}//figcaption`].filter(x => samples.concat(more || []).some(s => xp(s.doc, x).vals.some(Boolean))); // 사진 설명이 있는 사이트면, /div형 기사에서도 같은 사진 표가 들어올 수 있음
+        if (nc.length) { sel.nocontent = [...new Set([...(sel.nocontent || []), ...nc])]; notes.push(`하위 상자 안의 사진 설명을 빼기 위해 nocontent를 넣으세요 → ${nc.join(' , ')}`); }
+      }
       notes.push('기사에 따라 본문 일부가 <p> 없이 줄바꿈(<br>) 텍스트로 들어 있어 /text()를 함께 잡았습니다 (공유 버튼·스타일 코드 같은 상자 안 다른 요소는 들어가지 않음).');
     }
   }
@@ -1864,7 +1869,7 @@ async function checkCrawler(job, progress) {
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
 
   // 3) 추출정보
-  const badFields = [];
+  const badFields = [], partial = [];
   for (const code of [1, 2, 3, 5, 7, 6, 14]) {
     const rows = (C.fields || []).filter(f => String(f.type) === String(code) && f.via === 'xpath');
     const name = FIELD_NAME[code], label = FIELD_LABEL[code];
@@ -1879,6 +1884,7 @@ async function checkCrawler(job, progress) {
     const pass = per.filter(v => v.length && VALID[name] && VALID[name](v)).length;
     const v0 = (per.find(v => v.length && v.some(Boolean)) || [''])[0];
     const nowTxt = rows.map(r => r.val).join(' | ');
+    if (pass >= need && code !== 14) partial.push({ code, name, label, rows, per: per.map(v => v.filter(Boolean)), pass });
     if (pass >= need) { add(label, 'ok', nowTxt, `기사 ${samples.length}건 중 ${pass}건 정상` + (name !== 'content' && v0 ? ` (예: ${String(v0).slice(0, 40)})` : '')); continue; }
     if (C.ajaxArticle && code !== 1) { add(label, 'unknown', nowTxt, `AJAX(Article) 사용 중이라 원본 소스로는 확인할 수 없습니다 (원본 기준 ${pass}/${samples.length}건)`, 'f' + code); continue; }
     const why = pass === 0 ? (per.every(v => !v.length) ? '기사에서 값이 하나도 안 나옵니다' : '값 형식이 맞지 않습니다 (예: ' + String(v0 || '').slice(0, 30) + ')') : `기사 ${samples.length}건 중 ${pass}건만 정상`;
@@ -1912,7 +1918,8 @@ async function checkCrawler(job, progress) {
   const cleanCand = samples.length && contentRows.length && !C.ajaxArticle && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
   const titleRows = (C.fields || []).filter(f => String(f.type) === '1' && f.via === 'xpath');
   const titleCand = samples.length && titleRows.length && (rep.find(x => x.key === undefined && x.item === 'title') || {}).status === 'ok';
-  if (startBad || badFields.length || uniqBad || cleanCand || titleCand) {
+  const partialCand = samples.length && partial.length;
+  if (startBad || badFields.length || uniqBad || cleanCand || titleCand || partialCand) {
     try { await runAnalyze(); } catch (e) { add('새 분석', 'bad', '', '새로 분석하지 못했습니다: ' + (e.message || e)); }
   }
   if (R && R.best) {
@@ -1940,8 +1947,48 @@ async function checkCrawler(job, progress) {
       if (b.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
       if (b.name === 'author' && nf.notes.some(n => /직책 없는/.test(n)) && !C.allowNoTitleAuthor) ch.allowNoTitleAuthor = true;
     }
+    // '정상'이어도 일부 기사에서 값이 안 나오거나(예: 3건 중 2건), 본문이 일부만 나오면 → 새 값이 모든 기사에서 나올 때 바꾼다
+    const recovered = new Set();
+    // 새 본문 값에 딸린 nocontent(사진 설명 등)도 같이 넣는다
+    const addNocontent = nf => {
+      const want = (nf.sel.nocontent || []), have = (C.fields || []).filter(f => String(f.type) === '10').map(f => f.val);
+      const add = want.filter(x => !have.includes(x)); if (!add.length) return;
+      (ch.fields = ch.fields || []).push({ code: 10, name: 'nocontent', vals: [...have, ...add] });
+      memoLines.push(`- nocontent 추가: ${add.join(' , ')} (사진 설명 제외)`);
+    };
+    const tlen = v => v.join('').replace(/\s/g, '').length;
+    for (const pt of partial) {
+      const nf = R.fields.find(f => f.field === pt.name && f.sel); if (!nf || nf.sel.type === 'cfemails') continue;
+      const newX = [nf.sel.xpath, ...(pt.name === 'content' ? (nf.extras || []) : [])];
+      const oldX = pt.rows.map(r => r.val);
+      if (newX.join(' | ') === oldX.join(' | ')) continue;
+      const newPer = samples.map(s => newX.flatMap(x => xp(s.doc, x).vals).filter(Boolean));
+      const okv = v => v.length && VALID[pt.name] && VALID[pt.name](v);
+      // 본문은 새 값의 60%도 안 나오면 '일부만 나옴'으로 본다
+      const oldBad = pt.per.map((v, i) => !okv(v) || (pt.name === 'content' && okv(newPer[i]) && tlen(v) < tlen(newPer[i]) * 0.6));
+      const newOk = newPer.filter(okv).length;
+      if (!oldBad.some(Boolean) || newOk < samples.length) continue;
+      const short = oldBad.filter(Boolean).length;
+      const why = pt.name === 'content'
+        ? `기사 ${samples.length}건 중 ${short}건에서 본문이 안 나오거나 일부만 나옴 (` + pt.per.map((v, i) => oldBad[i] ? `${tlen(v)}자→${tlen(newPer[i])}자` : '').filter(Boolean).join(', ') + ')'
+        : `기사 ${samples.length}건 중 ${short}건에서 값이 안 나옴 → 새 값은 ${newOk}건 모두 정상`;
+      (ch.fields = ch.fields || []).push({ code: pt.code, name: pt.label, vals: newX });
+      const r = rep.find(x => x.item === pt.label && x.status === 'ok');
+      if (r) { r.status = 'fixed'; r.detail = `${why} → ${newX[0]}`; }
+      memoLines.push(`- ${pt.label}: ${shortX(oldX.join(' | '))} → ${shortX(newX.join(' | '))} (${why})`);
+      fixedNames.push(pt.label + (pt.name === 'content' ? '(본문 누락 보완)' : ''));
+      recovered.add(pt.name);
+      if (pt.name === 'content') addNocontent(nf);
+      if (pt.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
+    }
+    // 새 값으로도 모든 기사에서 나오지 않으면 바꾸지 않고 '확인' 표시 (사이트에 그 값이 없는 기사일 수 있음)
+    for (const pt of partial) {
+      if (recovered.has(pt.name) || pt.pass >= samples.length) continue;
+      const r = rep.find(x => x.item === pt.label && x.status === 'ok');
+      if (r) { r.status = 'warn'; r.detail += ` → ${samples.length - pt.pass}건은 값이 안 나옴 (새 분석으로도 모든 기사에서 나오는 값을 못 찾음, 그 기사에 값이 없는지 확인)`; }
+    }
     // 본문은 정상이어도, 지금 값에 기자명·후원 문구·저작권 문구 같은 본문 외 문구가 섞여 있으면 정리된 값으로 바꾼다
-    if (cleanCand) {
+    if (cleanCand && !recovered.has('content')) {
       const nf = R.fields.find(f => f.field === 'content' && f.sel);
       const cl = nf && contentCleanup(samples, contentRows.map(r => r.val), [nf.sel.xpath, ...(nf.extras || [])], nf.notes);
       if (cl) {
@@ -1950,10 +1997,11 @@ async function checkCrawler(job, progress) {
         if (r) { r.status = 'fixed'; r.detail += ` → ${cl.reason} → ${cl.vals[0]}`; }
         memoLines.push(`- content: ${shortX(contentRows.map(x => x.val).join(' | '))} → ${shortX(cl.vals.join(' | '))} (${cl.reason})`);
         fixedNames.push('content(본문 정리)');
+        addNocontent(nf);
       }
     }
     // 제목도 정상이지만 뒤에 매체명 꼬리(":이그린뉴스", " | ○○뉴스")가 붙어 있으면 기사 화면 제목으로
-    if (titleCand) {
+    if (titleCand && !recovered.has('title')) {
       const nf = R.fields.find(f => f.field === 'title' && f.sel);
       const tl = nf && titleCleanup(samples, titleRows.map(r => r.val), nf.sel.xpath);
       if (tl) {
