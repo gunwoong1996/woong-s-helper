@@ -1,4 +1,4 @@
-/* rules-version: 36 */
+/* rules-version: 37 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1084,6 +1084,7 @@ async function analyze(input, progress) {
     fieldNotes(out, samples, R);
     R.fields.push(out);
   }
+  titleWithoutSuffix(R, samples);
   const cf = R.fields.find(f => f.field === 'content');
   if (cf && !cf.sel) hiddenSourceBody(R, cf, samples);
   if (!R.ajax && R.descHidden && cf && !cf.sel) {
@@ -1105,6 +1106,39 @@ async function analyze(input, progress) {
 // 본문이 숨은 입력칸(<textarea style="display:none">)이나 템플릿에 들어 있고, 페이지가 열린 뒤 스크립트가 화면 상자로 옮겨 그리는 사이트
 // (예: 여약사신문 netfu: textarea#news_textarea → jQuery('#news_detail').html(...))
 // 크롤러(lxml)는 textarea 안을 글자로만 읽으므로 AJAX(Article)가 필요하다. 숨은 칸의 내용을 화면 상자에 넣어 XPath를 미리 확인한다.
+// 메타 제목(og:title·<title>) 뒤에 " > 뉴스 | 매체명-슬로건"처럼 게시판·사이트 이름이 붙어 있으면, 기사 화면의 제목 요소를 쓴다
+//   예) 파이브틸뉴스: og:title "집행유예 제도는 … > 뉴스 | 파이브틸뉴스-세상을 향한 따뜻한 잔소리" → //div[@class="rb_bbs_wrap"]/h2
+function titleWithoutSuffix(R, samples) {
+  const out = R.fields.find(f => f.field === 'title');
+  if (!out || !out.sel || !/\/\/(meta|title)\b/.test(out.sel.xpath) || samples.length < 1) return;
+  const vals = out.sel.per.map(v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim());
+  if (vals.some(v => !v)) return;
+  // 기사마다 같은 꼬리 (구분자 " > ", " | ", " - ", " :: " 뒤)
+  let suf = '';
+  if (vals.length > 1) { let k = 0; const a = vals[0]; while (k < a.length && vals.every(v => v.length > k && v[v.length - 1 - k] === a[a.length - 1 - k])) k++; suf = a.slice(a.length - k); const m = suf.match(/\s(>|\||-|::|·|–)\s.*$/); suf = m && m[0].length >= 4 ? m[0] : ''; }
+  const site = siteNameOf(samples);
+  const cut = v => { if (suf && v.endsWith(suf)) return v.slice(0, -suf.length).trim(); if (site) { const i = v.search(new RegExp('\\s(>|\\||-|::|·|–)\\s[^>|]*' + site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); if (i > 10) return v.slice(0, i).trim(); } return null; };
+  const heads = vals.map(cut);
+  if (heads.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
+  const norm = t => String(t || '').replace(/\s+/g, ' ').trim();
+  const cands = [];
+  samples.forEach((s, i) => {
+    const h = heads[i]; if (!h) return;
+    s.doc.querySelectorAll('h1,h2,h3,h4,strong,div,p,span').forEach(el => { if (el.children.length > 2 || fbInChrome(el)) return; if (norm(el.textContent) === h) { const x = fbPath(el); if (x) cands.push(x); } });
+  });
+  const tried = [...new Set(cands)].sort((a, b) => cands.filter(x => x === b).length - cands.filter(x => x === a).length);
+  for (const x of tried) {
+    const sel = pickField('title', [x], samples);
+    if (!sel) continue;
+    const okN = sel.per.filter((v, i) => heads[i] && norm((v || [])[0]) === heads[i]).length;
+    if (okN < Math.max(1, Math.ceil(samples.length * 2 / 3))) continue;
+    const tail = suf || vals[0].slice(heads[0] ? heads[0].length : 0);
+    out.sel = sel; out.notes = [`메타 제목 뒤에 "${tail.trim()}"가 붙어 있어 기사 화면의 제목(${x})을 씁니다.`];
+    lxmlGuard(out, samples);
+    return;
+  }
+}
+
 function hiddenSourceBody(R, out, samples) {
   const pick = s => {
     const srcs = [...s.doc.querySelectorAll('textarea,script[type="text/template"],script[type="text/html"]')].filter(e => (e.value || e.textContent || '').length > 200 && /<(p|br|div)\b/i.test(e.value || e.textContent || ''));
@@ -1675,7 +1709,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v36';
+const FILLER_VER = 'v37';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)

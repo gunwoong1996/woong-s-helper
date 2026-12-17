@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v36</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v37</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -543,6 +543,17 @@
 
 #### 📌 참고
 - 브라우저에서 기사를 복사할 때 붙는 "출처 : ○○뉴스(주소)" 줄은 원본 소스에 없어서 크롤러에는 들어오지 않아요.
+
+</details>
+
+<details>
+<summary><b>🩹 v37 패치 — "제목 꼬리 떼기"</b></summary>
+
+#### 🐛 버그 수정
+- **📰 메타 제목 뒤에 게시판·사이트 이름이 붙던 문제**
+  og:title이나 &lt;title&gt;이 "기사 제목 <b>&gt; 뉴스 | 매체명-슬로건</b>"처럼 끝나면, 기사 화면에서 꼬리를 뺀 제목과 글자가 같은 요소를 찾아 그걸 써요.
+  (기사마다 똑같이 붙는 꼬리, 또는 사이트 이름이 들어간 꼬리를 알아봐요.)
+  > 예) 파이브틸뉴스: `//meta[@property="og:title"]/@content` → `//div[@class="rb_bbs_wrap"]/h2`
 
 </details>
 
