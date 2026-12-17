@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v40</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v41</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -616,6 +616,19 @@
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+<details>
+<summary><b>🩹 v41 패치 — "&amp;nbsp; 들어간 문구도 확실히 빼기"</b></summary>
+
+#### 🐛 버그 수정
+- **✂️ 빼라고 넣은 조건이 실제로는 안 맞던 문제**
+  원본 소스에 `incheon&amp;nbsp;guerilla&amp;nbsp;news`처럼 줄바꿈 없는 공백(&amp;nbsp;)이 들어 있으면, 화면 글자는 같아도 `contains(.,"incheon guerilla news")`가 크롤러에서 안 맞아 그대로 수집됐어요. 이제 만든 조건을 기사에 직접 돌려 보고, 안 맞으면 공백 없는 낱말로 바꿔요.
+  > 예) 인천게릴라뉴스: `contains(.,"incheon guerilla new")` → `contains(.,"guerilla")`
+
+#### 📌 참고
+- 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로). 점검 모드로 기존 크롤러도 고쳐져요.
 
 </details>
 

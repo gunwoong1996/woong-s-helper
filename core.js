@@ -1,4 +1,4 @@
-/* rules-version: 40 */
+/* rules-version: 41 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -550,6 +550,17 @@ function refineContent(sel, samples, more) {
   if (tail === 'p') {
     const imgP = allN.filter(n => n.querySelector && n.querySelector('img'));
     if (imgP.length && imgP.every(n => n.textContent.trim().length < 120)) { conds.push('.//img'); found.push('사진·사진설명 단락'); }
+  }
+  // 원본에 &nbsp;(줄바꿈 없는 공백)이 들어 있으면 화면 글자는 같아도 XPath contains("a b")가 안 맞는다
+  //   예) <p>incheon&nbsp;guerilla&nbsp;news</p> → "incheon guerilla news"로는 안 잡힘 → 공백 없는 가장 긴 낱말("guerilla")로 바꾼다
+  for (let i = 0; i < conds.length; i++) {
+    conds[i] = conds[i].replace(/(contains|starts-with)\(\.,"([^"]*\s[^"]*)"\)/g, (m, fn, lit) => {
+      const hitJs = samples.some(s => xp(s.doc, `${cont}/${tail}`).vals.some(v => fn === 'contains' ? v.includes(lit) : v.startsWith(lit)));
+      const hitX = samples.some(s => xp(s.doc, `count(${cont}/${tail}[${fn}(.,"${lit}")])`).vals[0] !== '0');
+      if (!hitJs || hitX) return m;
+      const tok = lit.split(/\s+/).filter(w => w.length >= 3).sort((a, b) => b.length - a.length)[0];
+      return tok ? `contains(.,"${tok}")` : m;
+    });
   }
   let xpath = sel.xpath;
   if (conds.length) xpath = sel.xpath + '[not(' + conds.join(' or ') + ')]';
