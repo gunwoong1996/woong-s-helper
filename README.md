@@ -387,8 +387,8 @@
 
 </details>
 
-<details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v47</summary>
+<details>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v46</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -720,6 +720,11 @@
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
 
 </details>
+
+</details>
+
+<details open>
+<summary><b>📅 2026.12.18</b> — 규칙 v46 → v47</summary>
 
 <details>
 <summary><b>🩹 v47 패치 — "필자·연락처·링크 줄 빼기 + Tailwind class 정리"</b></summary>
