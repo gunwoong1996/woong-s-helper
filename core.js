@@ -1,4 +1,4 @@
-/* rules-version: 38 */
+/* rules-version: 39 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -463,6 +463,9 @@ const NOISE = [
   ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
   ['사진·영상 출처', /^(대표\s?)?(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => { const k = t.match(/^(대표\s?)?(사진|영상|그래픽|이미지)/)[2]; return `starts-with(.,"${k}") or starts-with(.,"대표 ${k}")`; }, 0],
+  ['사진·영상 출처', /^[(\[〈<]\s?(사진|영상|그래픽|이미지|자료\s?사진)\s?(제공|출처)?\s?([=:：]|[)\]〉>])/, t => `starts-with(.,"${t.match(/^[(\[〈<]\s?(사진|영상|그래픽|이미지|자료\s?사진)/)[0]}")`, 60],
+  // 본문 끝 매체 제보·대표 전화 줄 ("제보 ☎ 062-000-0000", "BBS광주 대표전화 062-…")
+  ['매체 전화번호', /(제보|대표\s?전화|대표\s?번호|☎|Tel\.?|TEL)\s?[:：]?\s?.{0,20}\d{2,4}[-.)\s]\d{3,4}[-.\s]\d{4}/, t => `contains(.,"${t.match(/제보|대표\s?전화|대표\s?번호|☎|Tel|TEL/)[0]}")`, 80],
   // "출처: ○○ 보도자료(뉴스와이어) …, https://…"처럼 주소가 붙어 길어지는 줄도 있어, 줄 맨 앞이 "출처:"면 길이와 상관없이 뺀다
   ['자료·출처 표기', /^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
   ['자료·출처 표기', /^[<\[(〈]\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
@@ -582,16 +585,22 @@ function refineContent(sel, samples) {
     const tailTxt = tailHits.find(Boolean).match(tailRe)[1].trim();
     notes.push(`마지막 문단 끝에 "/ ${tailTxt}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
   }
-  // 지침(자료·출처 표기 제외): "…밝혔다.<br>뉴스출처 :[경기도 수원시]"처럼 본문 단락 끝에 붙은 출처 표기는 단락째 빼지 않고 그 앞 본문만 살린다
-  const srcTailRe = /(뉴스\s?출처|기사\s?출처|보도\s?출처)\s?[:：]\s?\[?[^\]]{1,40}\]?\s*$/;
+  // 지침(자료·출처 표기, 사진 설명 제외): 본문 단락 끝에 붙은 출처·사진 제공 표기는 단락째 빼지 않고 그 앞 본문만 살린다
+  //   예) "…밝혔다.<br>뉴스출처 :[경기도 수원시]", "…예상했습니다.(사진제공=연합뉴스)", "…말했다. [사진=○○시]"
+  const TAIL_SRC = [
+    [/(뉴스\s?출처|기사\s?출처|보도\s?출처)\s?[:：]\s?\[?[^\]]{1,40}\]?\s*$/, m => m[1], '출처 표기'],
+    [/([(\[〈<]\s?(사진\s?제공|사진\s?출처|사진|자료\s?사진|자료\s?제공|그래픽|이미지\s?출처|영상\s?제공)\s?([=:：]|(?=[)\]〉>])))[^)\]〉>]{0,30}[)\]〉>]\s*$/, m => m[1], '사진 제공 표기'],
+  ];
   if (tail === 'p') {
-    const srcHit = samples.map(s => xp(s.doc, cont + '/p').vals.find(t => t.length > 60 && srcTailRe.test(t) && !/^(뉴스\s?출처|기사\s?출처|보도\s?출처)/.test(t.trim())) || null).find(Boolean);
-    if (srcHit) {
-      const lab = srcHit.match(srcTailRe)[1];
+    for (const [re, labOf, what] of TAIL_SRC) {
+      const hit = samples.map(s => xp(s.doc, cont + '/p').vals.find(t => { const m = t.match(re); return m && m.index > 30 && t.length > 40; }) || null).find(Boolean);
+      if (!hit) continue;
+      const lab = labOf(hit.match(re));
+      if (/"/.test(lab)) continue;
       xpath = xpath.replace(new RegExp('^' + (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/p[not(contains(.,"${lab}"))]`);
       const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
       extras.push(ex);
-      notes.push(`본문 단락 끝에 "${lab} :[…]"가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
+      notes.push(`본문 단락 끝에 ${what}("${hit.match(re)[0].trim()}")가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
     }
   }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
