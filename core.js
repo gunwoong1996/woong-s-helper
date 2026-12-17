@@ -1,4 +1,4 @@
-/* rules-version: 33 */
+/* rules-version: 34 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -320,6 +320,7 @@ function dynamicCandidates(samples) {
   // 본문 컨테이너 추정
   // 본문 컨테이너: <p> 단락형과 <br> 텍스트형을 모두 찾는다
   // 본문 상자 후보는 기사마다 모은다 (첫 기사가 영상·사진 기사라 글이 거의 없어도 다른 기사에서 찾도록)
+  const bare = [];
   for (const smp of samples.slice(0, 3)) {
   const d0 = smp.doc;
   const bodies = [];
@@ -348,10 +349,12 @@ function dynamicCandidates(samples) {
         else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
         else base = fbPath(el);
       }
-      if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) c.content.push(u + b.tail, u); }
-      if (base) c.content.push(base + b.tail, base);
+      if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) { c.content.push(u + b.tail); bare.push(u); } }
+      if (base) { c.content.push(base + b.tail); bare.push(base); }
     }
   }
+  // 상자 전체(사진 설명·출처 줄까지 들어감)는 단락 단위 후보를 모두 시험한 뒤에
+  c.content.push(...bare);
   // 기자명 요소 추정
   for (const el of d0.querySelectorAll('span,div,p,a,em,strong,li')) {
     const t = el.textContent.trim();
@@ -426,7 +429,7 @@ function pickField(field, cands, samples) {
           const got = per[i].vals.join('').replace(/\s/g, '').length;
           return full > 200 && got / full < 0.6;
         });
-        if (low.length && x === cont + '/p') {
+        if (low.length && (x === cont + '/p' || x === cont + '/text()')) {
           // 상자 바로 아래 글자(<br> 본문)와, 링크 위주가 아닌 목록(ul/ol: 요약·글머리표 본문)을 함께 본다
           const listOk = tag => samples.some(s => xp(s.doc, `${cont}/${tag}`).nodes.some(n => { const all = n.textContent.replace(/\s/g, '').length, link = [...n.querySelectorAll('a')].reduce((a, e) => a + e.textContent.replace(/\s/g, '').length, 0); return all > 20 && link / all < 0.5 && !isLinkList(n); }));
           const lists = ['ul', 'ol'].filter(listOk);
@@ -438,7 +441,7 @@ function pickField(field, cands, samples) {
             return full > 200 && perU[i].vals.join('').replace(/\s/g, '').length / full < 0.6;
           });
           if (!lowU.length && perU.filter(r => r.vals.length && VALID.content(r.vals)).length >= need)
-            return { xpath: x, type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true, withLists: lists };
+            return { xpath: cont + '/p', type: field, per: perU.map(r => r.vals), nodes: perU.map(r => r.nodes), pass, tried, skipped, withText: true, withLists: lists };
         }
         if (low.length) { tried.push(x + ' (일부 기사 본문 누락)'); continue; }
         if (pass >= need) return { xpath: x, type: field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried, skipped };
@@ -461,7 +464,7 @@ const NOISE = [
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
   ['사진·영상 출처', /^(대표\s?)?(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => { const k = t.match(/^(대표\s?)?(사진|영상|그래픽|이미지)/)[2]; return `starts-with(.,"${k}") or starts-with(.,"대표 ${k}")`; }, 0],
   // "출처: ○○ 보도자료(뉴스와이어) …, https://…"처럼 주소가 붙어 길어지는 줄도 있어, 줄 맨 앞이 "출처:"면 길이와 상관없이 뺀다
-  ['자료·출처 표기', /^(자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
+  ['자료·출처 표기', /^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
   ['자료·출처 표기', /^[<\[(〈]\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
   ['다른 기사 읽기 안내', /다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/, t => `contains(.,"${t.match(/다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/)[0]}")`, 250],
   ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
@@ -534,15 +537,33 @@ function refineContent(sel, samples) {
   const first = texts[0] || '';
   // 지침(본문 마지막 xxx기자 제외): "…말했다. /홍길동 기자"처럼 마지막 문단 끝에 붙은 기자명은 문단째 빼지 않고 "/" 앞 본문만 살린다
   const extras = [];
-  const tailRe = /\/\s?[가-힣]{2,4}\s?(기자|특파원|통신원)\s*$/;
-  const tailHits = samples.map(s => xp(s.doc, sel.xpath).vals.find(t => t.length > 25 && tailRe.test(t) && t.split('/').length === 2) || null);
-  if (tailHits.filter(Boolean).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
-    const role = tailHits.find(Boolean).match(tailRe)[1];
-    const pred = `string-length(substring-after(.,"/"))<12 and contains(substring-after(.,"/"),"${role}")`;
+  // "/ 커리어뉴스 문화종합", "/ ○○일보 편집국"처럼 기자명 대신 매체명·부서가 붙는 경우도 같은 방식으로 (지침: 본문 마지막 xxx기자, xxx미디어, xxx일보 제외)
+  const siteName = (() => { for (const s of samples) { const m = s.doc.querySelector('meta[property="og:site_name"]'); const v = m && (m.getAttribute('content') || '').trim(); if (v && v.length <= 20) return v; } const t = (samples[0].doc.title || '').split(/\s[-|:·]\s|[|]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 12); return t.length > 1 ? t[t.length - 1] : (t[0] && t[0].length <= 8 ? t[0] : ''); })();
+  const TAIL_ROLE = /(기자|특파원|통신원|뉴스|신문|일보|방송|종합|데스크|편집국|편집부|취재팀|취재부)$/;
+  const tailRe = /\/\s?([^\/]{2,20})\s*$/;
+  const tailKey = t => { const m = t.match(tailRe); if (!m) return null; const x = m[1].trim(); if (siteName && x.includes(siteName)) return siteName; const r = x.match(TAIL_ROLE); return r && /[가-힣]/.test(x) ? r[1] : null; };
+  const tailHits = samples.map(s => xp(s.doc, sel.xpath).vals.find(t => t.length > 25 && t.split('/').length === 2 && tailKey(t)) || null);
+  const tailNeed = tailHits.some(t => t && siteName && tailKey(t) === siteName) ? 1 : Math.max(1, Math.ceil(samples.length * 2 / 3));
+  if (tailHits.filter(Boolean).length >= tailNeed) {
+    const role = tailKey(tailHits.find(Boolean));
+    const pred = `string-length(substring-after(.,"/"))<22 and contains(substring-after(.,"/"),"${role}")`;
     xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(${pred})]`);
     const ex = `substring-before(${cont}/${tail}[${pred}],"/")`;
     extras.push(ex);
-    notes.push(`마지막 문단 끝에 "/홍길동 ${role}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
+    const tailTxt = tailHits.find(Boolean).match(tailRe)[1].trim();
+    notes.push(`마지막 문단 끝에 "/ ${tailTxt}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
+  }
+  // 지침(자료·출처 표기 제외): "…밝혔다.<br>뉴스출처 :[경기도 수원시]"처럼 본문 단락 끝에 붙은 출처 표기는 단락째 빼지 않고 그 앞 본문만 살린다
+  const srcTailRe = /(뉴스\s?출처|기사\s?출처|보도\s?출처)\s?[:：]\s?\[?[^\]]{1,40}\]?\s*$/;
+  if (tail === 'p') {
+    const srcHit = samples.map(s => xp(s.doc, cont + '/p').vals.find(t => t.length > 60 && srcTailRe.test(t) && !/^(뉴스\s?출처|기사\s?출처|보도\s?출처)/.test(t.trim())) || null).find(Boolean);
+    if (srcHit) {
+      const lab = srcHit.match(srcTailRe)[1];
+      xpath = xpath.replace(new RegExp('^' + (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/p[not(contains(.,"${lab}"))]`);
+      const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
+      extras.push(ex);
+      notes.push(`본문 단락 끝에 "${lab} :[…]"가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
+    }
   }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
   const firstOf = s => (xp(s.doc, sel.xpath).vals.find(Boolean) || '');
@@ -623,7 +644,7 @@ function fbPath(el) {
   return null;
 }
 const fbOwnText = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').trim();
-const FB_CHROME_SEL = 'nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"]';
+const FB_CHROME_SEL = 'nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"],[id*="weather"],[class*="weather"]'; // 날씨 위젯(예: 커리어뉴스 weather_ico의 "서울")도 사이트 공통 영역
 const fbInChrome = el => {
   // body나 페이지 전체를 감싼 상자의 class에 menu가 들어간 사이트(예: 아임웹 body.fixed-menu-on)가 있어,
   // 그런 큰 감싸개는 메뉴/푸터로 보지 않는다 (문서 요소의 40% 이상을 감싸면 감싸개)
@@ -724,7 +745,7 @@ function fbDomCands(field, samples) {
     mm.filter(el => !mm.some(o => o !== el && o.parentElement === el.parentElement && (el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)))
       .forEach(push);
     // ② 브레드크럼(현재 위치) 영역의 마지막 항목
-    d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="navi"],[class*="path"],[id="container_title"]').forEach(box => {
+    d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="locate"],[id*="locate"],[class*="navi"],[class*="path"],[id="container_title"]').forEach(box => {
       if (fbInChrome(box)) return; // 메뉴·푸터 안 상자는 브레드크럼이 아님 (예: 아임웹 #mobile_carousel_menu_0)
       const items = [...box.querySelectorAll('a,li,span,strong,em,b')].filter(x => { const t = x.textContent.trim(); return t && t.length <= 20 && x.children.length === 0; });
       if (new Set(items.map(x => x.textContent.trim())).size > 6) return; // 항목이 많으면 메뉴 목록
@@ -774,7 +795,7 @@ function fbPick(field, cands, samples) {
     const s = pickField(field, [x], samples);
     if (!s || !fbExtraOk(field, s)) continue;
     // 카테고리가 기사 3건 모두 같은 값이면 사이드바 제목(예: "화제의 포토")일 수 있어 다른 후보를 먼저 본다
-    if (field === 'category' && samples.length >= 3 && new Set(s.per.map(v => (v || [])[0] || '')).size === 1) { same = same || s; continue; }
+    if (field === 'category' && samples.length >= 3 && new Set(s.per.map(v => (v || [])[0] || '')).size === 1) { same = same || Object.assign(s, { sameAll: true }); continue; }
     return s;
   }
   return same;
@@ -1387,6 +1408,7 @@ function fieldNotes(out, samples, R) {
     if (s.type === 'cfemails') out.notes.push('Cloudflare 이메일 난독화 → XPath 타입을 cfemails로 지정 (속성 /@data-cfemail 붙이지 말 것).');
   }
   if (out.field === 'content' && !/\/(p|text\(\))(\[.*\])?$/.test(s.xpath) && !/\|/.test(s.xpath)) out.notes.push('기사마다 본문 구조가 달라 본문 영역 전체를 잡았습니다. 사진 설명·기자명 등이 섞이는지 데이터에서 확인하세요.');
+  if (out.field === 'category' && s.sameAll) out.notes.push(`기사 ${samples.length}건 모두 "${(s.per[0] || [''])[0]}"(으)로 같습니다 → 실제 카테고리가 맞는지 기사 화면에서 확인하세요. 아니면 비워 두세요.`);
   if (out.field === 'category' && /section1/.test(s.xpath)) out.notes.push('article:section은 상위 섹션이라 세부 섹션(section1)을 썼습니다.');
   if (out.field === 'title' && /og:title|name="title"/.test(s.xpath)) {
     const pre = v0.map(v => (v.match(/^\s*\[[^\]]{2,20}\]/) || [''])[0].trim());
@@ -1624,7 +1646,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v33';
+const FILLER_VER = 'v34';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
