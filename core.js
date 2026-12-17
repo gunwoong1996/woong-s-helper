@@ -1,4 +1,4 @@
-/* rules-version: 32 */
+/* rules-version: 33 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -88,7 +88,7 @@ const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|
 const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
 // 사이트 안에서 배운 기사 주소 모양 (홈페이지에서 같은 주소·같은 파라미터로 숫자만 바뀌는 링크가 5개 이상)
 let LEARNED_ART = [];
-const ID_PARAM_SKIP = /^(page|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
+const ID_PARAM_SKIP = /^(page|page_id|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
 function learnArticlePatterns(doc, base) {
   const host = new URL(base).host.replace(/^www\./, ''), groups = {};
   doc.querySelectorAll('a[href]').forEach(a => {
@@ -108,6 +108,9 @@ function classifyUrl(u) {
   let url; try { url = new URL(u); } catch (e) { return 'bad'; }
   const p = url.pathname + url.search;
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  // 고유주소를 안 쓰는 기본형 WordPress: 글은 /?p=숫자, 고정 페이지는 /?page_id=숫자 (예: 한국탄소신문)
+  if (/^\/(index\.php)?\?p=\d+(&|$)/.test(p)) return 'article';
+  if (/^\/(index\.php)?\?(page_id|cat|tag|author|m|paged|s)=/.test(p)) return 'list';
   if (LEARNED_ART.some(l => l.re.test(p))) return 'article';
   if (LIST_RE.test(p)) return 'list';
   if (ART_RE.test(p) || ART_GENERIC.test(p)) return 'article';
@@ -265,7 +268,7 @@ const T = {
 };
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
-  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()), // 사이트 빌더 이름은 기자명 아님
+  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]), // 사이트 빌더 이름은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]|\Sㅣ\S|\sㅣ\s/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
@@ -316,34 +319,38 @@ function dynamicCandidates(samples) {
   c.title.push('//meta[@property="og:title"]/@content');
   // 본문 컨테이너 추정
   // 본문 컨테이너: <p> 단락형과 <br> 텍스트형을 모두 찾는다
+  // 본문 상자 후보는 기사마다 모은다 (첫 기사가 영상·사진 기사라 글이 거의 없어도 다른 기사에서 찾도록)
+  for (const smp of samples.slice(0, 3)) {
+  const d0 = smp.doc;
   const bodies = [];
-  d0.querySelectorAll('div,article,section,td').forEach(el => {
-    let pl = 0, tl = 0;
-    for (const ch of el.childNodes) {
-      if (ch.nodeType === 1 && ch.tagName === 'P') pl += ch.textContent.trim().length;
-      else if (ch.nodeType === 3) tl += ch.nodeValue.trim().length;
+    d0.querySelectorAll('div,article,section,td').forEach(el => {
+      let pl = 0, tl = 0;
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 1 && ch.tagName === 'P') pl += ch.textContent.trim().length;
+        else if (ch.nodeType === 3) tl += ch.nodeValue.trim().length;
+      }
+      if (pl > 150) bodies.push({ el, len: pl, tail: '/p' });
+      if (tl > 150) bodies.push({ el, len: tl, tail: '/text()' });
+    });
+    bodies.sort((a, b) => b.len - a.len);
+    for (const b of bodies.slice(0, 3)) {
+      const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
+      let base = null;
+      if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
+      else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
+      else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
+      // 본문 상자에 id·class가 하나도 없는 경우 (예: <article><div><p>…) → 부모 기준 또는 가까운 이름 있는 조상 기준으로 경로를 만든다
+      if (!base && el.parentElement) {
+        const par = el.parentElement, ptag = par.tagName.toLowerCase(), pa = fbAttr(par);
+        const same = [...par.children].filter(c => c.tagName === el.tagName);
+        const nth = same.length > 1 ? `[${same.indexOf(el) + 1}]` : '';
+        if (pa) base = `//${ptag}${pa}/${tag}${nth}`;
+        else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
+        else base = fbPath(el);
+      }
+      if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) c.content.push(u + b.tail, u); }
+      if (base) c.content.push(base + b.tail, base);
     }
-    if (pl > 150) bodies.push({ el, len: pl, tail: '/p' });
-    if (tl > 150) bodies.push({ el, len: tl, tail: '/text()' });
-  });
-  bodies.sort((a, b) => b.len - a.len);
-  for (const b of bodies.slice(0, 3)) {
-    const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
-    let base = null;
-    if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
-    else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
-    else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
-    // 본문 상자에 id·class가 하나도 없는 경우 (예: <article><div><p>…) → 부모 기준 또는 가까운 이름 있는 조상 기준으로 경로를 만든다
-    if (!base && el.parentElement) {
-      const par = el.parentElement, ptag = par.tagName.toLowerCase(), pa = fbAttr(par);
-      const same = [...par.children].filter(c => c.tagName === el.tagName);
-      const nth = same.length > 1 ? `[${same.indexOf(el) + 1}]` : '';
-      if (pa) base = `//${ptag}${pa}/${tag}${nth}`;
-      else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
-      else base = fbPath(el);
-    }
-    if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) c.content.push(u + b.tail, u); }
-    if (base) c.content.push(base + b.tail, base);
   }
   // 기자명 요소 추정
   for (const el of d0.querySelectorAll('span,div,p,a,em,strong,li')) {
@@ -452,8 +459,11 @@ const NOISE = [
   ['취재·편집 크레딧', /^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
   ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
   ['기자 이메일 줄', /@[\w-]+\.[\w.]+/, t => `contains(.,"@${t.match(/@([\w-]+\.[\w.]+)/)[1]}")`, 80],
-  ['사진·영상 출처', /^(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => `starts-with(.,"${t.match(/^(사진|영상|그래픽|이미지)/)[1]}")`, 0],
-  ['자료·출처 표기', /^[<\[(〈]?\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
+  ['사진·영상 출처', /^(대표\s?)?(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => { const k = t.match(/^(대표\s?)?(사진|영상|그래픽|이미지)/)[2]; return `starts-with(.,"${k}") or starts-with(.,"대표 ${k}")`; }, 0],
+  // "출처: ○○ 보도자료(뉴스와이어) …, https://…"처럼 주소가 붙어 길어지는 줄도 있어, 줄 맨 앞이 "출처:"면 길이와 상관없이 뺀다
+  ['자료·출처 표기', /^(자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
+  ['자료·출처 표기', /^[<\[(〈]\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
+  ['다른 기사 읽기 안내', /다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/, t => `contains(.,"${t.match(/다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/)[0]}")`, 250],
   ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
   ['기자 더보기', /다른\s?기사|기사\s?더\s?보기|기자의\s?기사/, t => `contains(.,"${t.match(/다른\s?기사|기사\s?더\s?보기|기자의\s?기사/)[0]}")`, 60],
   ['SNS 링크', /카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/, t => `contains(.,"${t.match(/카카오톡|페이스북|인스타그램|유튜브|네이버\s?밴드|카카오\s?채널|텔레그램/)[0]}")`, 60],
@@ -716,7 +726,7 @@ function fbDomCands(field, samples) {
     // ② 브레드크럼(현재 위치) 영역의 마지막 항목
     d.querySelectorAll('[class*="bread"],[id*="bread"],[class*="crumb"],[class*="location"],[id*="location"],[class*="navi"],[class*="path"],[id="container_title"]').forEach(box => {
       if (fbInChrome(box)) return; // 메뉴·푸터 안 상자는 브레드크럼이 아님 (예: 아임웹 #mobile_carousel_menu_0)
-      const items = [...box.querySelectorAll('a,li,span,strong,em')].filter(x => { const t = x.textContent.trim(); return t && t.length <= 20 && x.children.length === 0; });
+      const items = [...box.querySelectorAll('a,li,span,strong,em,b')].filter(x => { const t = x.textContent.trim(); return t && t.length <= 20 && x.children.length === 0; });
       if (new Set(items.map(x => x.textContent.trim())).size > 6) return; // 항목이 많으면 메뉴 목록
       const last = items[items.length - 1]; const bp = fbPath(box);
       if (last && bp) out.push(`${bp}//${last.tagName.toLowerCase()}[last()]`);
@@ -759,11 +769,15 @@ function fbExtraOk(field, sel) {
 
 // 실제 기사에 돌려 처음 통과하는 후보를 고른다
 function fbPick(field, cands, samples) {
+  let same = null;
   for (const x of [...new Set(cands)]) {
     const s = pickField(field, [x], samples);
-    if (s && fbExtraOk(field, s)) return s;
+    if (!s || !fbExtraOk(field, s)) continue;
+    // 카테고리가 기사 3건 모두 같은 값이면 사이드바 제목(예: "화제의 포토")일 수 있어 다른 후보를 먼저 본다
+    if (field === 'category' && samples.length >= 3 && new Set(s.per.map(v => (v || [])[0] || '')).size === 1) { same = same || s; continue; }
+    return s;
   }
-  return null;
+  return same;
 }
 
 function fallbackField(field, samples, R) {
@@ -915,7 +929,7 @@ async function analyze(input, progress) {
   R.robots.parsed = rp;
 
   // 후보 탐색
-  const paths = ['/rss/allArticle.xml', '/data/rss/news.xml', '/feed/', '/rss.xml', '/rss', '/sitemap.xml', '/news-sitemap.xml', '/sitemap_news.xml', '/sitemap-news.xml', '/sitemap_googlenews.xml', '/csitemap.xml', '/sitemap_index.xml', '/bbs/rss.php'];
+  const paths = ['/rss/allArticle.xml', '/data/rss/news.xml', '/feed/', '/?feed=rss2', '/rss.xml', '/rss', '/sitemap.xml', '/news-sitemap.xml', '/sitemap_news.xml', '/sitemap-news.xml', '/sitemap_googlenews.xml', '/csitemap.xml', '/sitemap_index.xml', '/bbs/rss.php'];
   const urls = [...new Set(paths.map(p => origin + p).concat(rp.sitemaps.map(s => abs(s, origin)).filter(Boolean)))];
   // 홈페이지에 노출된 RSS 링크
   homeDoc.querySelectorAll('link[type*="rss"],link[type*="atom"]').forEach(l => { const u = abs(l.getAttribute('href'), origin); if (u) urls.push(u); });
@@ -1021,16 +1035,55 @@ async function analyze(input, progress) {
     R.fields.push(out);
   }
   const cf = R.fields.find(f => f.field === 'content');
+  if (cf && !cf.sel) hiddenSourceBody(R, cf, samples);
   if (!R.ajax && R.descHidden && cf && !cf.sel) {
     R.ajax = true;
     R.warns.push('기사 첫머리(메타 설명)가 원본 소스의 화면 글자에는 없고 메타·스크립트에만 있습니다 → 본문을 자바스크립트로 그리는 페이지라 AJAX 렌더링(Article) 체크가 필요합니다. 브라우저 F12(검사)에서 본문 위치를 찾아 넣으세요.');
     cf.notes.unshift('원본 소스에 본문이 없습니다 (자바스크립트로 그림) → AJAX 렌더링(Article) 체크 후 F12 기준 XPath를 쓰세요.');
   }
   applyRenderedRules(R, samples);
+  // 최종 기사 날짜: 수집 경로의 최신 기사 날짜와 기사 게재시간 중 가장 늦은 것
+  const insF = R.fields.find(f => f.field === 'inserted' && f.sel && !f.sel.rendered);
+  const sd = insF ? insF.sel.per.map(v => parseDate((v || [])[0] || '')).filter(d => d && d < Date.now() + DAY) : [];
+  R.lastArticle = Math.max(R.best.newest || 0, ...sd) || null;
   // 주기·메모
   cycleAndMemo(R);
   if (typeof window !== 'undefined') window.__lastR = R;
   return R;
+}
+
+// 본문이 숨은 입력칸(<textarea style="display:none">)이나 템플릿에 들어 있고, 페이지가 열린 뒤 스크립트가 화면 상자로 옮겨 그리는 사이트
+// (예: 여약사신문 netfu: textarea#news_textarea → jQuery('#news_detail').html(...))
+// 크롤러(lxml)는 textarea 안을 글자로만 읽으므로 AJAX(Article)가 필요하다. 숨은 칸의 내용을 화면 상자에 넣어 XPath를 미리 확인한다.
+function hiddenSourceBody(R, out, samples) {
+  const pick = s => {
+    const srcs = [...s.doc.querySelectorAll('textarea,script[type="text/template"],script[type="text/html"]')].filter(e => (e.value || e.textContent || '').length > 200 && /<(p|br|div)\b/i.test(e.value || e.textContent || ''));
+    for (const src of srcs) {
+      const sid = src.id; if (!sid) continue;
+      const re = /['"]#([\w-]+)['"]\s*\)\s*\.html\(|getElementById\(\s*['"]([\w-]+)['"]\s*\)\.innerHTML\s*=/g;
+      const scripts = [...s.doc.querySelectorAll('script:not([src])')].map(x => x.textContent).filter(t => t.includes(sid));
+      for (const t of scripts) for (const m of t.matchAll(re)) { const tid = m[1] || m[2]; const tgt = tid && s.doc.getElementById(tid); if (tgt && tid !== sid) return { src, sid, tid, tag: tgt.tagName.toLowerCase() }; }
+    }
+    return null;
+  };
+  const found = samples.map(pick);
+  const f0 = found.find(Boolean); if (!f0 || found.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
+  const sim = samples.map((s, i) => {
+    const d = parseHTML(s.raw), f = found[i]; if (!f) return { ...s, doc: d };
+    const tgt = d.getElementById(f.tid), src = d.getElementById(f.sid);
+    if (tgt && src) tgt.innerHTML = src.value || src.textContent || '';
+    return { ...s, doc: d };
+  });
+  const base = `//${f0.tag}[@id="${f0.tid}"]`;
+  const sel = pickField('content', [`${base}//p`, `${base}/p`, base], sim);
+  if (!sel) return;
+  const ref = refineContent(sel, sim);
+  out.sel = ref.xpath !== sel.xpath ? { ...sel, xpath: ref.xpath, per: sim.map(s => xp(s.doc, ref.xpath).vals), base: sel.xpath } : sel;
+  out.extras = ref.extras || [];
+  delete out.why;
+  out.notes = [`본문이 원본 소스의 숨은 입력칸(<${f0.src.tagName.toLowerCase()} id="${f0.sid}">)에 들어 있고, 페이지가 열린 뒤 스크립트가 #${f0.tid}로 옮겨 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다. 아래 XPath는 숨은 칸의 내용을 #${f0.tid}에 넣어 미리 확인한 값입니다.`, ...ref.notes];
+  R.ajax = true;
+  if (!R.warns.some(w => /AJAX/.test(w))) R.warns.push(`본문이 숨은 입력칸(#${f0.sid})에 있고 스크립트가 #${f0.tid}로 옮겨 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다.`);
 }
 
 function applyRenderedRules(R, samples) {
@@ -1055,7 +1108,7 @@ function applyRenderedRules(R, samples) {
 
 function feedCandidate(f, homeHost) {
   const typeName = { rss: 'RSS', atom: 'Atom', urlset: /news|google/i.test(f.url) ? '뉴스 사이트맵' : '사이트맵' }[f.kind];
-  const c = { label: `${typeName} ${new URL(f.url).pathname}`, type: f.kind, typeName, startUrl: f.url, ct: f.ct, notes: [], good: [], fromIndex: f.fromIndex, dblEsc: f.dblEsc };
+  const c = { label: `${typeName} ${new URL(f.url).pathname}${new URL(f.url).search}`, type: f.kind, typeName, startUrl: f.url, ct: f.ct, notes: [], good: [], fromIndex: f.fromIndex, dblEsc: f.dblEsc };
   c.total = f.entries.length;
   const cls = f.entries.map(e => classifyUrl(e.link));
   c.articleIdx = cls.map((k, i) => k === 'article' ? i : -1).filter(i => i >= 0);
@@ -1416,7 +1469,7 @@ function crawlerSettings(R) {
   }
   const author = (R.fields || []).find(f => f.field === 'author');
   return {
-    src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host,
+    src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host, lastArticle: R.lastArticle || null, lastArticleText: lastArticleText(R.lastArticle),
     spiderTypeID: gate ? '2' : '1',
     startUrl: gate ? '' : b.startUrl,
     urlPattern: gate ? b.startUrl : '', startNo: gate ? '1' : '', endNo: gate ? String(b.pages || 1) : '',
@@ -1529,11 +1582,12 @@ const FILLER_SRC = String(async function () {
 
   async function apply(d) {
     done = []; warn = []; clearBtns();
-    const rep = (d.report || []).map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>✅ 점검 결과: 바꿀 것이 없습니다</b>' + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
+    const last = d.lastArticleText ? '<div style="margin:2px 0 6px">📅 <b>사이트 최종 기사</b>: ' + esc(d.lastArticleText) + '</div>' : '';
+    const rep = (d.report || []).filter(r => r.key !== 'last').map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>✅ 점검 결과: 바꿀 것이 없습니다</b>' + last + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
     try { if (d.kind === 'patch') await fillPatch(d); else await fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
-    say('<b>' + (d.kind === 'patch' ? '🔧 깨진 항목만 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' +
+    say('<b>' + (d.kind === 'patch' ? '🔧 깨진 항목만 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last +
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
@@ -1570,7 +1624,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v32';
+const FILLER_VER = 'v33';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -1588,6 +1642,7 @@ const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replac
       '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 크롤러 도우미 ' + FILLER_VER + '</a>' +
       '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 (예전 📌는 지우기).<br>그다음부터는 <b>미디어패스 크롤러 설정 페이지에서 📌만 누르면</b> 이 도우미가 열려 분석·점검하고 결과를 바로 채웁니다 → 초록 테두리 칸 확인 후 직접 [저장]</span></div>' +
       '<div id="af-msg" style="font-size:13px;margin-top:8px"></div>';
+    if (R.lastArticle) box.insertAdjacentHTML('afterbegin', `<div class="alert ${Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'}" style="margin-bottom:10px">📅 <b>사이트 최종 기사</b>: ${lastArticleText(R.lastArticle).replace(/</g, '&lt;')}</div>`);
     out.insertBefore(box, out.firstChild);
     box.querySelector('#af-bm').setAttribute('href', FILLER_BOOKMARKLET);
     box.querySelector('#af-bm').addEventListener('click', e => { e.preventDefault(); box.querySelector('#af-msg').textContent = '이 버튼은 누르는 게 아니라 즐겨찾기 바로 끌어다 놓는 거예요.'; });
@@ -1696,6 +1751,12 @@ async function checkCrawler(job, progress) {
     add(label, 'bad', nowTxt, why, 'f' + code);
   }
 
+  // 최종 기사 날짜: 지금 설정의 inserted 값(없으면 원본 소스의 날짜)으로
+  const insRows = (C.fields || []).filter(f => String(f.type) === '3' && f.via === 'xpath');
+  const dates = samples.map(s => { for (const r of insRows) { const v = xp(s.doc, r.val).vals.find(Boolean); const d = v && parseDate(v); if (d) return d; } return sniffDate(s.raw || ''); }).filter(d => d && d < Date.now() + DAY);
+  if (dates.length) { const last = Math.max(...dates); out.lastArticle = last; out.lastArticleText = lastArticleText(last); add('최종 기사', Date.now() - last > 90 * DAY ? 'warn' : 'ok', '', out.lastArticleText, 'last'); }
+  else add('최종 기사', 'unknown', '', '기사 날짜를 읽지 못했습니다', 'last');
+
   // 4) 기사 고유키
   let uniqBad = false;
   if (C.uniq && samples[0]) {
@@ -1749,10 +1810,10 @@ async function checkCrawler(job, progress) {
     }
   }
   if (memoLines.length) {
-    const okNames = rep.filter(x => x.status === 'ok').map(x => x.item);
+    const okNames = rep.filter(x => x.status === 'ok' && x.key !== 'last').map(x => x.item);
     out.memo = `${today} 도우미 점검 수정: ${fixedNames.join('·')}\n${memoLines.join('\n')}` + (okNames.length ? `\n- 이상 없음: ${okNames.join('·')}` : '');
   }
-  if (R) out.media = R.homeHost || out.media;
+  if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   out.R = R;
   return out;
 }
@@ -1760,8 +1821,8 @@ async function checkCrawler(job, progress) {
 // 점검 결과를 도우미 화면 맨 위에 표로
 function renderCheck(res) {
   const out = document.getElementById('out'); if (!out) return;
-  const icon = { ok: '✅ 정상', bad: '❌ 깨짐', unknown: '❔ 확인 불가', fixed: '🔧 수정' };
-  const pill = { ok: 'ok', bad: 'bad', unknown: 'warn', fixed: 'info' };
+  const icon = { ok: '✅ 정상', bad: '❌ 깨짐', unknown: '❔ 확인 불가', fixed: '🔧 수정', warn: '⚠️ 확인' };
+  const pill = { ok: 'ok', bad: 'bad', unknown: 'warn', fixed: 'info', warn: 'warn' };
   const e = typeof esc === 'function' ? esc : (s => String(s));
   const h = `<div class="card" id="check-card"><h2>🔍 지금 크롤러 설정 점검 결과</h2><table><tr><th>항목</th><th>상태</th><th>지금 값 / 결과</th></tr>` +
     res.report.map(r => `<tr><td><b>${e(r.item)}</b></td><td><span class="pill ${pill[r.status] || 'warn'}">${icon[r.status] || r.status}</span></td><td><div class="muted" style="word-break:break-all">${e(r.now)}</div><div>${e(r.detail)}</div></td></tr>`).join('') +
@@ -1769,6 +1830,11 @@ function renderCheck(res) {
   out.insertAdjacentHTML('afterbegin', h);
 }
 
+function lastArticleText(ms) {
+  if (!ms) return '';
+  const days = Math.floor((Date.now() - ms) / DAY);
+  return `${fmt(ms)} (${days <= 0 ? '오늘' : days + '일 전'})` + (days > 90 ? ' · 3개월 넘음 → 크롤링 주기 3시간 이상 검토' : '');
+}
 function bridgeBanner(sent, d) {
   const out = document.getElementById('out'); if (!out) return;
   const old = document.getElementById('bridge-banner'); if (old) old.remove();
