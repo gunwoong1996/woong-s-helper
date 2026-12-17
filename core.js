@@ -1,4 +1,4 @@
-/* rules-version: 44 */
+/* rules-version: 45 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -507,7 +507,7 @@ const NOISE = [
     const roles = [...new Set((hits || [t]).map(h => (h.match(/(기자|특파원|통신원|일보|신문|뉴스|방송|타운|저널|미디어|투데이|타임즈|경제)$/) || [])[1]).filter(Boolean))];
     return `starts-with(.,"${dash}") and string-length(.)<${MAX} and ${roles.length > 1 ? '(' + roles.map(r => `contains(.,"${r}")`).join(' or ') + ')' : `contains(.,"${roles[0]}")`}`;
   }, 0],
-  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
+  ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?\s?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
 // 매체 이름 (og:site_name → 없으면 <title>의 "기사 제목 - 매체명" 끝부분)
@@ -642,28 +642,41 @@ function refineContent(sel, samples, more) {
   ];
   if (tail === 'p') {
     for (const [re, labOf, what] of TAIL_SRC) {
-      const hit = samples.concat(more || []).map(s => xp(s.doc, cont + '/p').vals.find(t => { const m = t.match(re); return m && m.index > 30 && t.length > 40; }) || null).find(Boolean);
+      const hitNodes = samples.concat(more || []).flatMap(s => xp(s.doc, cont + '/p').nodes.filter(n => { const t = n.textContent.replace(/\s+/g, ' ').trim(); const m = t.match(re); return m && m.index > 30 && t.length > 40; }));
+      const hit = hitNodes.length ? hitNodes[0].textContent.replace(/\s+/g, ' ').trim() : null;
       if (!hit) continue;
+      // 사진 바로 아래 단락이 통째로 "설명 …(사진=○○)"이면 본문이 아니라 사진 설명 → 단락째 뺀다 (앞 본문 살리기 줄 없음)
+      const prevEl = n => { let e = n.previousElementSibling; while (e && !e.querySelector('img') && !e.textContent.replace(/[\s\u00a0]/g, '')) e = e.previousElementSibling; return e; };
+      const capLike = hitNodes.every(n => { const e = prevEl(n); return e && e.querySelector('img') && n.textContent.trim().length < 200; });
       const lab = labOf(hit.match(re));
       if (/"/.test(lab)) continue;
       const esc0 = (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       xpath = xpath.startsWith(cont + '/p[not(') ? xpath.replace(new RegExp('^' + esc0 + '\\[not\\('), `${cont}/p[not(contains(.,"${lab}") or `) : xpath.replace(new RegExp('^' + esc0), `${cont}/p[not(contains(.,"${lab}"))]`);
+      if (capLike) { notes.push(`사진 바로 아래 "${hit.slice(0, 30)}…" 같은 사진 설명 단락(끝에 ${what})은 단락째 뺐습니다.`); continue; }
       const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
       extras.push(ex);
       notes.push(`본문 단락 끝에 ${what}("${hit.match(re)[0].trim()}")가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
     }
   }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
-  const firstOf = s => (xp(s.doc, sel.xpath).vals.find(Boolean) || '');
-  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?=/); return m && m.index < 60 ? m[0] : null; };
-  const toks = samples.map(s => tokOf(firstOf(s)));
-  const tok = toks.find(Boolean);
+  //   "루미팩트 홍길동 기자 | 본문…"처럼 "|"로 이어 쓴 경우도 같다. 첫 줄이 <p> 없이 상자 바로 아래 글자(text())인 기사도 있어 두 갈래 모두 본다
+  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜]/); return m && m.index < 60 ? m[0] : null; };
+  const branches = [tail, ...(tail === 'p' && xpath.includes(` | ${cont}/text()`) ? ['text()'] : [])];
+  const leadOf = (s, br) => tokOf(xp(s.doc, `${cont}/${br}`).vals.find(v => v && v.length > 15) || '');
+  const perS = samples.map(s => branches.map(br => leadOf(s, br)));
+  const tok = perS.flat().find(Boolean);
   let extra = null;
-  if (tok && toks.filter(t => t === tok).length >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
-    const lead = `${cont}/${tail}[contains(.,"${tok}")]`;
-    xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(contains(.,"${tok}"))]`);
-    extra = `substring-after(${lead},"${tok}")`; extras.unshift(extra);
-    notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 두 줄로 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extra} (그 줄에서 "${tok}" 뒤 본문만)`);
+  const tokN = tok ? perS.filter(arr => arr.includes(tok)).length : 0;
+  const xHit = br => samples.some(s => xp(s.doc, `count(${cont}/${br}[contains(.,"${tok}")])`).vals[0] !== '0');
+  const useBr = tok ? branches.filter(br => perS.some(arr => arr[branches.indexOf(br)] === tok) && xHit(br)) : [];
+  if (tok && useBr.length && tokN >= Math.max(1, Math.ceil(samples.length * 2 / 3))) {
+    for (const br of useBr) {
+      if (br === tail) xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(contains(.,"${tok}"))]`);
+      else xpath = xpath.replace(` | ${cont}/${br}`, ` | ${cont}/${br}[not(contains(.,"${tok}"))]`);
+      const ex = `substring-after(${cont}/${br}[contains(.,"${tok}")],"${tok}")`;
+      extras.unshift(ex); extra = extra || ex;
+    }
+    notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 ${useBr.length > 1 ? '세 줄로' : '두 줄로'} 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extras.slice(0, useBr.length).join(' , ')} (그 줄에서 "${tok}" 뒤 본문만)`);
   } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
   return { xpath, notes, extra: extras[0] || null, extras };
 }

@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v44</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v45</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -686,6 +686,21 @@
   - 기자명: 태그 없이 글자로 적힌 "○○ 기자" (`//font[@id="content"]/following-sibling::text()[1]`)
 - **📧 &lt;span&gt;으로 가려진 Cloudflare 이메일**
   `<a>`뿐 아니라 `<span class="__cf_email__">`도 cfemails로 잡아요 (`//span[@class="__cf_email__"]`).
+
+#### 📌 참고
+- 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+<details>
+<summary><b>🩹 v45 패치 — "첫 줄 '○○ 기자 |' 떼기"</b></summary>
+
+#### 🐛 버그 수정
+- **✂️ 본문 첫 줄 "매체 기자 |" 표기 제외**
+  "루미팩트 홍길동 기자 | 김포시는…"처럼 <b>"|"로 이어 쓴</b> 기자 표기도 "기자 ="와 같이 떼고, 뒤 본문만 살려요. 첫 줄이 &lt;p&gt; 없이 상자 바로 아래 글자로 들어 있어도 알아봐요.
+  > 예) 루미팩트: `//div[@id="news_body_area"]/p[not(.//img)] | //div[@id="news_body_area"]/text()[not(contains(.,"기자 |"))]` + `substring-after(//div[@id="news_body_area"]/text()[contains(.,"기자 |")],"기자 |")`
+- **📷 사진 바로 아래 "설명 …(사진=○○)" 단락**은 본문이 아니라 사진 설명이라 단락째 빼요 (본문 끝에 붙은 사진 제공 표기는 전처럼 앞 본문만 살려요).
+- **"○○ 기자 ]"** 처럼 괄호 앞에 띄어쓰기가 있는 기자명 줄도 빼요.
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
