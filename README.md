@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v46</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v47</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -715,6 +715,23 @@
   사진·이름·소개 글이 한 상자에 있는 사이트에서, 바깥 상자를 author로 잡아 다른 기자 기사에서는 "유제니 에디터정치·사회 분야 취재 보도를 담당합니다."처럼 소개 글까지 들어왔어요. 이제 이름이 들어 있는 <b>가장 안쪽 요소</b>를 잡아요.
   > 예) TIME Korea: `//div[@class="flex min-w-0 items-center gap-3"]` → `//p[@class="text-label1 text-fg-1 truncate"]`
 - **🚫 "…담당합니다."처럼 문장으로 끝나는 값은 기자명으로 쓰지 않아요.**
+
+#### 📌 참고
+- 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+<details>
+<summary><b>🩹 v47 패치 — "필자·연락처·링크 줄 빼기 + Tailwind class 정리"</b></summary>
+
+#### 🐛 버그 수정
+- **✂️ 본문 끝 필자·번역·편집 표기 제외**
+  "글 ○○○(영문 이름), 직함", "번역 ○○○", "한국어판 편집 ○○○ 기자"처럼 외신 번역 기사 끝에 붙는 줄을 빼요 (120자 이하).
+- **✂️ 연락처·링크·참고자료 줄 제외**
+  "언론 연락처:", "미디어 연락처:", "연락처:", "문의:", "링크:", "관련 링크:", "참고자료:", "웹사이트:", "원문:"처럼 <b>줄 맨 앞이 이름표+콜론</b>인 줄을 빼요. 기사마다 붙었다 안 붙었다 해서, 샘플 3건 말고 추가로 받은 기사까지 보고 찾아요.
+- **🏷️ Tailwind class로 XPath를 만들던 문제**
+  `[&_blockquote_p:not(:first-of-type)]:[…]`, `lg:grid-cols-[…]`, `hover:underline`처럼 기호가 들어간 class는 쓰지 않고 일반 class를 써요.
+  > 예) TIME Korea: `//div[contains(@class,"[&_blockquote_p:not(:first-of-type)]:[font-family:var(--tk-body-font)]")]/p[…]` → `//div[contains(@class,"tk-subhead-variants")]/p[not((contains(.,"@timekorea.co.kr") and string-length(.)<81) or ((starts-with(.,"글 ") or starts-with(.,"한국어판 편집 ")) and string-length(.)<121))]`
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).

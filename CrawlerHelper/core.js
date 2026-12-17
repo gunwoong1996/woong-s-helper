@@ -1,4 +1,4 @@
-/* rules-version: 46 */
+/* rules-version: 47 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -296,7 +296,8 @@ function cfDecode(h) { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (
 // 여백·정렬 같은 꾸밈용 class(margin-top-xxl, text-center 등)는 XPath 기준으로 쓰지 않는다
 const CLS_RANDOM = /\d{4,}|[0-9a-f]{12,}|^elementor-element-[0-9a-f]+$/i;
 const CLS_UTIL = /^(margin|padding|m[tblrxy]?-\d|p[tblrxy]?-\d|text-(left|right|center|justify)|clearfix|cf$|float|fl$|fr$|pull-|hidden|visible|d-|flex|w-\d|h-\d|col-|row$|no-margin|no-padding|ani-|animate)/i;
-const stableToks = cl => (cl || '').trim().split(/\s+/).filter(t => t && fbQ(t) && !CLS_RANDOM.test(t) && !CLS_UTIL.test(t));
+// Tailwind 변형·임의값 class(lg:grid-cols-[…], [&_p]:…, hover:underline)는 XPath로 쓰기 어렵고 바뀌기 쉬워 뺀다
+const stableToks = cl => (cl || '').trim().split(/\s+/).filter(t => t && fbQ(t) && !CLS_RANDOM.test(t) && !CLS_UTIL.test(t) && !/[\[\]:()&%=!@#]/.test(t));
 function uniquePreds(el) {
   const out = [], id = el.getAttribute('id');
   if (id && fbQ(id) && !/\d{3,}/.test(id)) out.push(`@id="${id}"`);
@@ -488,6 +489,18 @@ const NOISE = [
   // "출처: ○○ 보도자료(뉴스와이어) …, https://…"처럼 주소가 붙어 길어지는 줄도 있어, 줄 맨 앞이 "출처:"면 길이와 상관없이 뺀다
   ['자료·출처 표기', /^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
   ['자료·출처 표기', /^[<\[(〈]\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
+  // 본문 끝 연락처·링크·참고자료 줄 ("언론 연락처: …", "링크: https://…", "참고자료: …") — 여러 종류가 나오면 모두 조건에 넣는다
+  ['연락처·링크·참고자료 줄', /^(언론\s?연락처|미디어\s?연락처|보도\s?문의|언론\s?문의|연락처|문의처|문의|관련\s?링크|링크|참고\s?자료|참고|웹사이트|홈페이지|원문\s?보기|원문)\s?[:：]/, (t, hits) => {
+    const re = /^(언론\s?연락처|미디어\s?연락처|보도\s?문의|언론\s?문의|연락처|문의처|문의|관련\s?링크|링크|참고\s?자료|참고|웹사이트|홈페이지|원문\s?보기|원문)/;
+    const labs = [...new Set((hits || [t]).map(h => (h.match(re) || [])[1]).filter(Boolean))];
+    return labs.map(l => `starts-with(.,"${l}")`).join(' or ');
+  }, 0],
+  // 외신 번역 기사 끝 "글 ○○○(이름), 직함", "번역 ○○○", "한국어판 편집 ○○○ 기자" 같은 필자·번역·편집 표기
+  ['필자·번역·편집 표기', /^(글|글·사진|사진·글|번역|정리|편집|한국어판\s?편집|한국어판)\s+[가-힣A-Za-z]/, (t, hits) => {
+    const re = /^(글·사진|사진·글|글|번역|정리|한국어판\s?편집|한국어판|편집)\s/;
+    const labs = [...new Set((hits || [t]).map(h => (h.match(re) || [])[0]).filter(Boolean))];
+    return labs.length > 1 ? '(' + labs.map(l => `starts-with(.,"${l}")`).join(' or ') + ')' : `starts-with(.,"${labs[0]}")`;
+  }, 120],
   ['다른 기사 읽기 안내', /다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/, t => `contains(.,"${t.match(/다른\s?(소식|기사)[도을를]?\s?(함께\s?)?(읽어|보세요|확인)|함께\s?읽(어|으면)\s?(보세요|좋은)/)[0]}")`, 250],
   ['관련 기사', /관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/, t => `contains(.,"${t.match(/관련\s?기사|함께\s?보면|추천\s?기사|많이\s?본\s?기사/)[0]}")`, 80],
   ['기자 더보기', /다른\s?기사|기사\s?더\s?보기|기자의\s?기사/, t => `contains(.,"${t.match(/다른\s?기사|기사\s?더\s?보기|기자의\s?기사/)[0]}")`, 60],
@@ -536,12 +549,14 @@ function refineContent(sel, samples, more) {
     found.push(`${tok} 제목 줄과 그 아래 전부: "${refHead}"`);
     refPer.forEach(ts => { const i = ts.findIndex(t => t && t.length < 20 && t.includes(tok)); if (i >= 0) ts.slice(i).forEach(t => t && covered.add(t)); });
   }
+  // 본문 끝 표기는 기사마다 붙었다 안 붙었다 하므로, 샘플 3건 + 추가로 받은 기사까지 보고 찾는다
+  const moreTexts = (more || []).flatMap(s => xp(s.doc, sel.xpath).vals).filter(Boolean);
   for (const [name, re, cond, maxLen] of NOISE) {
-    const hits = texts.filter(t => re.test(t) && (!maxLen || t.length <= maxLen));
+    const hits = texts.concat(moreTexts).filter(t => re.test(t) && (!maxLen || t.length <= maxLen));
     const hit = hits.find(t => !covered.has(t));
     if (hit) hits.forEach(t => covered.add(t));
     if (!hit) continue;
-    let c = typeof cond === 'function' ? cond(hit, hits, texts.concat((more || []).flatMap(s => xp(s.doc, sel.xpath).vals))) : cond;
+    let c = typeof cond === 'function' ? cond(hit, hits, texts.concat(moreTexts)) : cond;
     // 단락이 &nbsp; 같은 보이지 않는 글자로 시작하면 starts-with가 안 걸림 → 앞 (토큰 길이+2)글자 안에 있는지로 판정
     c = c.replace(/starts-with\(\.,"([^"]+)"\)/g, (m, tok) => {
       const lead = Math.max(0, ...hits.map(t => { const r = rawOf.get(t); return r === undefined ? 0 : r.indexOf(tok); }));
