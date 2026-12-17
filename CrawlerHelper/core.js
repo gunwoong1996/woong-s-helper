@@ -1,4 +1,4 @@
-/* rules-version: 35 */
+/* rules-version: 36 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -518,6 +518,22 @@ function refineContent(sel, samples) {
     if (maxLen && !/string-length/.test(c)) c = `(${c} and string-length(.)<${maxLen + 1})`;
     else if (/ and /.test(c)) c = `(${c})`;
     if (!conds.includes(c)) { conds.push(c); found.push(`${name}: "${hit.slice(0, 30)}${hit.length > 30 ? '…' : ''}"`); }
+  }
+  // 기사마다 글자까지 똑같이 붙는 문단(매체 소개·고정 안내문 등)은 기사 내용이 아니다
+  //   예) 팩트공감뉴스 "팩트공감뉴스는 팩트에 공감하고, 공감할 팩트를 전합니다. …" (기사 3건 모두 같은 문단)
+  //   안전장치: 제목이 서로 다른 기사끼리만 비교, 본문 앞 2단락·끝 3단락에 있는 것만, 빼고 나서도 기사마다 본문이 남고 반복 분량이 절반 이하일 때만
+  const titles = samples.map(s => ((s.doc.querySelector('meta[property="og:title"]') || {}).content || s.doc.title || '').trim());
+  if (samples.length > 1 && new Set(titles).size === samples.length) {
+    const per = refPer.map(ts => ts.filter(Boolean));
+    const cnt = new Map();
+    per.forEach(ts => new Set(ts.filter((t, i) => t.length >= 15 && (i < 2 || i >= ts.length - 3))).forEach(t => cnt.set(t, (cnt.get(t) || 0) + 1)));
+    const rep = [...cnt].filter(([t, k]) => k >= 2 && !covered.has(t)).map(([t]) => t);
+    const ok = rep.length && per.every(ts => { const all = ts.join('').length || 1, r = ts.filter(t => rep.includes(t)).join('').length; return r / all <= 0.5 && ts.some(t => !rep.includes(t) && t.length >= 30); });
+    for (const t of ok ? rep : []) {
+      const tok = t.replace(/["\u201c\u201d]/g, ' ').slice(0, 20).trim(); if (tok.length < 10) continue;
+      const c = `(contains(.,"${tok}") and string-length(.)<${t.length + 10})`;
+      if (!conds.includes(c)) { conds.push(c); covered.add(t); found.push(`기사마다 똑같은 문단: "${t.slice(0, 30)}${t.length > 30 ? '…' : ''}"`); }
+    }
   }
   // 지침(본문 마지막 xxx미디어·xxx일보 제외): 매체명이 들어간 짧은 단락(매체 소개 문구·서명 줄)
   //   예) "더 좋은 미래를 위한 콘텐츠 플랫폼 – <굿퓨처데일리>", "[○○일보]", "○○뉴스 편집국"
@@ -1659,7 +1675,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v35';
+const FILLER_VER = 'v36';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
