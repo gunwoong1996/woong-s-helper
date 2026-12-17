@@ -388,7 +388,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.17</b> — 규칙 v29 → v45</summary>
+<summary><b>📅 2026.12.17</b> — 규칙 v29 → v46</summary>
 
 <details>
 <summary><b>🛠️ v30 패치 — "고유키는 열어 보고 정하기"</b></summary>
@@ -701,6 +701,20 @@
   > 예) 루미팩트: `//div[@id="news_body_area"]/p[not(.//img)] | //div[@id="news_body_area"]/text()[not(contains(.,"기자 |"))]` + `substring-after(//div[@id="news_body_area"]/text()[contains(.,"기자 |")],"기자 |")`
 - **📷 사진 바로 아래 "설명 …(사진=○○)" 단락**은 본문이 아니라 사진 설명이라 단락째 빼요 (본문 끝에 붙은 사진 제공 표기는 전처럼 앞 본문만 살려요).
 - **"○○ 기자 ]"** 처럼 괄호 앞에 띄어쓰기가 있는 기자명 줄도 빼요.
+
+#### 📌 참고
+- 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+<details>
+<summary><b>🩹 v46 패치 — "기자명에 소개 글이 딸려 오던 문제"</b></summary>
+
+#### 🐛 버그 수정
+- **👤 기자명 상자를 너무 크게 잡던 문제**
+  사진·이름·소개 글이 한 상자에 있는 사이트에서, 바깥 상자를 author로 잡아 다른 기자 기사에서는 "유제니 에디터정치·사회 분야 취재 보도를 담당합니다."처럼 소개 글까지 들어왔어요. 이제 이름이 들어 있는 <b>가장 안쪽 요소</b>를 잡아요.
+  > 예) TIME Korea: `//div[@class="flex min-w-0 items-center gap-3"]` → `//p[@class="text-label1 text-fg-1 truncate"]`
+- **🚫 "…담당합니다."처럼 문장으로 끝나는 값은 기자명으로 쓰지 않아요.**
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).

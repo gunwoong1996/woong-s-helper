@@ -1,4 +1,4 @@
-/* rules-version: 45 */
+/* rules-version: 46 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -283,7 +283,7 @@ const T = {
 };
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
-  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]), // 사이트 빌더 이름은 기자명 아님
+  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]|\Sㅣ\S|\sㅣ\s/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
@@ -371,13 +371,12 @@ function dynamicCandidates(samples) {
   // 상자 전체(사진 설명·출처 줄까지 들어감)는 단락 단위 후보를 모두 시험한 뒤에
   c.content.push(...bare);
   // 기자명 요소 추정
-  for (const el of d0.querySelectorAll('span,div,p,a,em,strong,li')) {
-    const t = el.textContent.trim();
-    if (t.length > 25 || el.children.length > 2) continue;
-    if (/^[가-힣]{2,4}\s?(기자|특파원|논설위원|객원기자|에디터|칼럼니스트)$/.test(t)) {
-      const cl = el.getAttribute('class');
-      if (cl && !/"/.test(cl)) { c.author.push(`//${el.tagName.toLowerCase()}[@class="${cl}"]`); break; }
-    }
+  //   이름 상자를 감싼 큰 상자(사진+이름+소개 글)가 먼저 걸리면, 다른 기사에서 소개 글까지 들어오므로 가장 안쪽 요소를 쓴다
+  const AUTH_RE = /^[가-힣]{2,4}\s?(기자|특파원|논설위원|객원기자|에디터|칼럼니스트)$/;
+  const authEls = [...d0.querySelectorAll('span,div,p,a,em,strong,li')].filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 25 && el.children.length <= 2 && AUTH_RE.test(t); });
+  for (const el of authEls.filter(el => !authEls.some(o => o !== el && el.contains(o)))) {
+    const cl = el.getAttribute('class');
+    if (cl && !/"/.test(cl)) { c.author.push(`//${el.tagName.toLowerCase()}[@class="${cl}"]`); break; }
   }
   // Cloudflare 이메일
   if (/__cf_email__/.test(raw0)) c.email.unshift('CF');
