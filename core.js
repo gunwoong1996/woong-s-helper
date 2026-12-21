@@ -1,4 +1,4 @@
-/* rules-version: 53 */
+/* rules-version: 54 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -89,6 +89,8 @@ const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|
 const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
 // 사이트 안에서 배운 기사 주소 모양 (홈페이지에서 같은 주소·같은 파라미터로 숫자만 바뀌는 링크가 5개 이상)
 let LEARNED_ART = [];
+// 다국어 사이트의 외국어판 경로 (예: 타타타 저널 ['/en/','/es/','/zh/','/ja/']) → 이 경로의 주소는 기사로 세지 않는다 (한국어만 수집)
+let LANG_FOREIGN = [];
 let SITE_NAME = ''; // 홈페이지 <title>·og:site_name (기자명 자리에 매체명이 들어 있는지 볼 때)
 const ID_PARAM_SKIP = /^(page|page_id|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
 function learnArticlePatterns(doc, base) {
@@ -110,6 +112,7 @@ function classifyUrl(u) {
   let url; try { url = new URL(u); } catch (e) { return 'bad'; }
   const p = url.pathname + url.search;
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  if (LANG_FOREIGN.length && LANG_FOREIGN.some(x => (url.pathname + '/').toLowerCase().startsWith(x))) return 'foreign'; // 주소 맨 앞 경로만 본다 (/news/en/123 은 해당 없음)
   // 고유주소를 안 쓰는 기본형 WordPress: 글은 /?p=숫자, 고정 페이지는 /?page_id=숫자 (예: 한국탄소신문)
   if (/^\/(index\.php)?\?p=\d+(&|$)/.test(p)) return 'article';
   if (/^\/(index\.php)?\?(page_id|cat|tag|author|m|paged|s)=/.test(p)) return 'list';
@@ -1214,6 +1217,29 @@ async function analyze(input, progress, hop) {
   SITE_NAME = [homeDoc.title || '', (homeDoc.querySelector('meta[property="og:site_name"]') || { getAttribute: () => '' }).getAttribute('content') || ''].join(' ');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
   LEARNED_ART = [];
+  // 다국어 사이트: 홈페이지의 hreflang 표시로 한국어판과 외국어판 경로를 찾는다
+  //   한국어 주소와 같은 페이지를 가리키면서 앞에 언어 경로만 붙은 것(https://tatata.kr/ ↔ /en/)만 외국어판으로 본다 → 한국어에 /ko-kr/ 경로가 붙은 사이트도 /ko-kr/는 남는다
+  LANG_FOREIGN = [];
+  {
+    const alts = [...homeDoc.querySelectorAll('link[rel="alternate"][hreflang]')].map(l => ({ lang: (l.getAttribute('hreflang') || '').toLowerCase(), u: abs(l.getAttribute('href'), fin.href) })).filter(a => a.u && a.lang && a.lang !== 'x-default');
+    const ko = alts.find(a => /^ko(\b|-|_)/.test(a.lang) || a.lang === 'ko');
+    const segOf = p => (p.match(/^\/([a-z]{2}(?:[-_][a-z0-9]{2,4})?)(\/|$)/i) || [])[1];
+    if (ko && alts.length > 1) {
+      // 외국어판 경로 = 외국어 주소에서 한국어 주소와 같은 뒷부분을 뺀 앞부분 (/en, /en-us, /editions/english)
+      const ku = new URL(ko.u), kp = ku.pathname.replace(/\/$/, ''), ks = segOf(kp + '/'), kseg = ks && /^ko/i.test(ks) ? ks : null, restK = kseg ? kp.slice(kseg.length + 1) : kp;
+      for (const a of alts) {
+        if (a === ko || /^ko/.test(a.lang)) continue;
+        let au; try { au = new URL(a.u); } catch (e) { continue; }
+        if (noWww(au.host) !== noWww(ku.host)) continue;
+        const ap = au.pathname.replace(/\/$/, ''); if (!ap.endsWith(restK)) continue;
+        const pre = ap.slice(0, ap.length - restK.length);
+        if (!/^(\/[a-z][a-z0-9_-]{1,20}){1,2}$/i.test(pre) || (kseg && pre.toLowerCase() === '/' + kseg.toLowerCase())) continue;
+        LANG_FOREIGN.push(pre.toLowerCase() + '/');
+      }
+      LANG_FOREIGN = [...new Set(LANG_FOREIGN)];
+      if (LANG_FOREIGN.length) { LOG('다국어 사이트: 외국어판 ' + LANG_FOREIGN.join(' ') + ' 제외'); R.langForeign = LANG_FOREIGN; R.notes.push(`다국어 사이트입니다 (hreflang). 외국어판(${LANG_FOREIGN.join(' ')}) 주소는 빼고 한국어 기사만 잡습니다. 같은 기사가 언어별로 따로 있어서, 섞어 받으면 외국어 기사가 들어옵니다.`); }
+    }
+  }
   const learned = learnArticlePatterns(homeDoc, fin.href);
   if (learned.length) LOG('기사 주소 모양 학습: ' + learned.map(l => `${l.path}?${l.key}=숫자`).join(', '));
   // 홈페이지(www.jkn.co.kr)의 기사 링크가 대부분 다른 하위 도메인(news.jkn.co.kr)에 있으면 그쪽이 실제 뉴스 사이트 → 그 주소로 다시 분석
@@ -1447,6 +1473,20 @@ function tidyFields(R, samples) {
       if (ok) { em.sel = { ...em.sel, xpath: ok, per: samples.map(s => xp(s.doc, ok).vals) }; em.notes = [...(em.notes || []), '페이지의 이메일 링크를 모두 잡으면 하단 대표 메일 등 여러 주소가 들어와, 기자 이메일 칸 한 곳으로 좁혔습니다.']; }
     }
   }
+  // 카테고리로 잡은 칸 바로 뒤가 "편집국 기자"·"○○ 전문기자"처럼 직함이면, 그 칸은 카테고리가 아니라 기자 이름 (예: 타타타 저널 <span>홍춘봉</span><span>편집국 기자</span>)
+  //   author가 그 직함 칸을 잡고 있었다면 이름 칸으로 바꾼다
+  const ca = F('category'), au = F('author');
+  if (ca && /^\/\//.test(ca.sel.xpath)) {
+    const pairs = samples.map(s => { const n = xp(s.doc, ca.sel.xpath).nodes[0]; const sib = n && n.nextElementSibling; return n && sib ? [n.textContent.trim(), sib.textContent.trim(), sib] : null; });
+    if (pairs.every(p => p && /^[가-힣]{2,4}$/.test(p[0]) && /(기자|특파원|에디터|논설위원|통신원)$/.test(p[1]) && p[1].length <= 20)) {
+      const roleX = au && au.sel.xpath;
+      if (!au || samples.every((s, i) => (xp(s.doc, roleX).vals[0] || '').trim() === pairs[i][1])) {
+        const fo = R.fields.find(o => o.field === 'author');
+        if (fo) { fo.sel = { ...ca.sel, per: samples.map(s => xp(s.doc, ca.sel.xpath).vals) }; delete fo.why; fo.notes = ['기자 이름 칸입니다 (바로 뒤 칸은 "' + pairs[0][1] + '" 같은 직함). 직함이 따로 있어 "직책 없는 언론인 맵핑 허용"을 체크하세요.']; }
+        ca.notes = ['기자 이름 칸이라 카테고리에서 뺐습니다.']; ca.sel = null; ca.why = ['기사 화면에서 카테고리를 찾지 못했습니다.'];
+      }
+    }
+  }
   // 게재시간 값 가운데 "KST"가 끼어 있으면(2026-12-18KST13:34:09) 공백으로 바꿔 준다 (예: 아미나 스킨 itemprop datePublished)
   const ins = F('inserted');
   if (ins && !/^(concat|substring)/.test(ins.sel.xpath) && samples.every(s => /^\d{4}-\d\d-\d\dKST\d\d:\d\d/.test(xp(s.doc, ins.sel.xpath).vals[0] || ''))) {
@@ -1536,7 +1576,9 @@ function feedCandidate(f, homeHost) {
   c.dates = c.articleIdx.map(i => f.entries[i].date);
   c.hosts = [...new Set(c.articleLinks.map(l => { try { return new URL(l).host; } catch (e) { return ''; } }))];
   c.hostMatch = c.hosts.length > 0 && c.hosts.every(h => noWww(h) === noWww(homeHost)); // www 유무는 허용 도메인에 둘 다 넣으므로 같은 도메인
-  const nonArt = cls.map((k, i) => k !== 'article' ? i : -1).filter(i => i >= 0);
+  // 외국어판 주소는 아래 XPath 조건으로 따로 빼므로, 섞여 있음·앞쪽 건너뛰기 계산에서 제외 (한국어 주소끼리의 순서로 센다)
+  const clsK = cls.filter(k => k !== 'foreign'); c.langFilter = clsK.length < cls.length;
+  const nonArt = clsK.map((k, i) => k !== 'article' ? i : -1).filter(i => i >= 0);
   c.prefix = nonArt.length && nonArt.every((v, i) => v === i) ? nonArt.length : 0;
   c.mixed = nonArt.length > 0 && !c.prefix;
   c.xmlOk = !!parseXML(f.text);
@@ -1767,6 +1809,8 @@ function scoreCandidates(R) {
     if (['urlset', 'rss', 'atom'].includes(c.type) && /(19|20)\d{2}[-_]?(0[1-9]|1[0-2])(?!\d)/.test(new URL(c.startUrl).pathname)) { s -= 30; c.weak = true; c.notes.push('월별(날짜별) 사이트맵이라 달이 바뀌면 주소가 바뀜'); }
     // 기자·고정 페이지·분류용 사이트맵(reporter-sitemap.xml, sitemap-static.xml)은 기사 목록이 아니다
     if (['urlset', 'rss', 'atom'].includes(c.type) && /(static|pages?|reporters?|authors?|writers?|categor(y|ies)|tags?|members?|compan(y|ies)|video|image)[-_.]?(sitemap|\d|\.xml)|sitemap[-_](static|pages?|reporters?|authors?|categor(y|ies)|tags?|compan(y|ies)|video|image)/i.test(new URL(c.startUrl).pathname)) { s -= 40; c.weak = true; c.notes.push('기자·고정 페이지·분류용 사이트맵이라 기사 목록이 아님'); }
+    // 여러 쪽으로 나뉜 사이트맵의 2쪽 이후(news-sitemap.xml?page=2)는 옛 기사만 담긴다
+    if (['urlset', 'rss', 'atom'].includes(c.type) && /[?&](page|p|pg|paged)=([2-9]|\d{2,})(&|$)/i.test(new URL(c.startUrl).search)) { s -= 25; c.weak = true; c.notes.push('여러 쪽으로 나뉜 목록의 2쪽 이후라 최신 기사가 아님'); }
     // 번호가 계속 바뀌는 조각 사이트맵(news-sitemap-ko-1313.xml)은 새 기사가 다음 번호 파일로 넘어가 수집이 멈춘다
     else if (['urlset', 'rss', 'atom'].includes(c.type) && /[-_]\d{3,}\.xml$/i.test(new URL(c.startUrl).pathname)) { s -= 25; c.weak = true; c.notes.push('번호가 바뀌는 조각 사이트맵(…-1313.xml)이라 새 기사가 다음 번호 파일로 넘어가면 수집이 멈춤'); }
     c.score = s;
@@ -1777,6 +1821,13 @@ function scoreCandidates(R) {
 // 기사가 훨씬 많은 후보가 있으면 적은 후보를 내린다 (예: 최근 RSS 1건 vs 목록 10건, RSS 10건 vs 전체기사 30건)
 function preferMore(R) {
   const ok = R.candidates.filter(c => c.usable && c.hostMatch !== false && c.score > -100);
+  // 사이트맵이 최신순이 아니면(고정 페이지·태그·오래된 글이 앞에 있음) 앞에서 N건을 잘라도 새 기사가 안 들어온다
+  //   RSS·목록의 최신 기사가 사이트맵에는 있는데 잘라 쓰는 N건 밖에 있으면 내린다 (예: 타타타 저널 RSS 최신 기사가 사이트맵 91번째, 잘라 쓰는 건 40건)
+  const fresh = ok.filter(c => (c.type === 'rss' || c.type === 'atom') && (c.articleLinks || []).length).map(c => c.articleLinks[0]); // RSS의 첫 기사 = 최신 (홈페이지 첫 링크는 고정 기사일 수 있어 안 씀)
+  for (const c of ok.filter(c => c.type === 'urlset' && !c.asc && c.N)) {
+    const idx = fresh.map(u => c.articleLinks.indexOf(u)).filter(i => i >= 0);
+    if (idx.length && Math.min(...idx) >= c.N) { c.score -= 30; c.notes.push(`최신 기사가 사이트맵 ${Math.min(...idx) + 1}번째에 있어, 앞에서 ${c.N}건만 받으면 새 기사가 빠짐 (사이트맵이 최신순이 아님)`); }
+  }
   // 전체 기사가 다 들어 있는 사이트맵(수천 건)과 비교하면 RSS 50건도 적어 보이므로, 한 번에 받을 만한 양(60건)까지만 비교
   // Gate(페이지 넘김) 후보는 한 번 수집에 여러 페이지를 돌므로 페이지당 기사 수 × 페이지 수로 센다 (예: 세종25시 all.php 20건 × 5페이지 vs RSS 24건)
   const eff = c => c.type === 'gate' && !c.noPage ? Math.max((c.articleLinks || []).length, (c.perPage || 0) * (c.pages || 1)) : (c.articleLinks || []).length;
@@ -1790,7 +1841,7 @@ function preferMore(R) {
     else if (max >= 10 && n * 2 <= max) { c.score -= 15; c.notes.push(`기사 링크 ${n}건 (다른 후보 ${real}건보다 적음)`); }
     // 기사가 아주 많은 매체: 담긴 기간이 하루도 안 되면, 기간이 두 배 이상 긴 후보(전체 뉴스 사이트맵 등)를 먼저 (예: 재경일보 RSS 100건 ≈ 2시간 vs news-sitemap 1000건 ≈ 6시간)
     else if (c.coverDays != null && c.coverDays < 1) {
-      const longer = ok.filter(o => o !== c && !o.weak && o.coverDays != null && o.coverDays >= Math.max(c.coverDays * 2, 0.1) && eff(o) > n);
+      const longer = ok.filter(o => o !== c && !o.weak && o.coverDays != null && o.coverDays >= Math.max(c.coverDays * 2, 0.1) && eff(o) > n && !(c.newest && o.newest && o.newest < c.newest - 2 * 3600000)); // 더 긴 후보도 최신 기사까지 담고 있어야 (사이트맵 ?page=2처럼 옛 기사만 긴 건 제외)
       if (longer.length) { c.score -= 12; c.notes.push(`담긴 기간이 짧음 (약 ${Math.max(1, Math.round(c.coverDays * 24))}시간 · 다른 후보는 약 ${Math.round(Math.max(...longer.map(o => o.coverDays)) * 24)}시간)`); }
     }
   }
@@ -1824,15 +1875,19 @@ function planRange(c) {
     c.coverDays = covDs.length ? (c.newest - Math.min(...covDs)) / DAY : null;
     const K = c.prefix;
     const pos = c.asc ? `position()>last()-${N}` : `position()<=${N}`;
-    if (c.type === 'rss') c.xpath = `//*[local-name()="item"][${pos}]/*[local-name()="link"]/text()`;
-    else if (c.type === 'atom') c.xpath = `//*[local-name()="entry"][${pos}]/*[local-name()="link"]/@href`;
-    else if (c.asc) c.xpath = `//*[local-name()="url"][${pos}]/*[local-name()="loc"]/text()`;
-    else c.xpath = K ? `//*[local-name()="url"][position()>${K} and position()<=${K + N}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"][position()<=${N}]/*[local-name()="loc"]/text()`;
+    // 다국어 사이트: 외국어판 항목을 먼저 빼고(not(…)) 그 다음에 순서(position)를 센다 → N건이 모두 한국어 기사
+    let lhost = ''; try { lhost = new URL(c.articleLinks[0]).host; } catch (e) { }
+    const LF = (c.langFilter && LANG_FOREIGN.length && lhost) ? E => `[not(${LANG_FOREIGN.map(x => `contains(${E},"${lhost}${x}")`).join(' or ')})]` : () => '';
+    if (c.type === 'rss') c.xpath = `//*[local-name()="item"]${LF('*[local-name()="link"]')}[${pos}]/*[local-name()="link"]/text()`;
+    else if (c.type === 'atom') c.xpath = `//*[local-name()="entry"]${LF('*[local-name()="link"]/@href')}[${pos}]/*[local-name()="link"]/@href`;
+    else if (c.asc) c.xpath = `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[${pos}]/*[local-name()="loc"]/text()`;
+    else c.xpath = K ? `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()>${K} and position()<=${K + N}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()<=${N}]/*[local-name()="loc"]/text()`;
+    if (LF('x')) c.notes.push('외국어판(' + LANG_FOREIGN.join(' ') + ') 항목은 파싱 링크 조건으로 뺍니다');
     const doc = parseXML(c.xmlText);
     // RSS의 <link>는 HTML 방식으로 읽으면 빈 태그(<link>는 HTML에서 내용 없는 태그)라 0건이 될 수 있다
     //   guid가 모든 항목에서 기사 주소와 같으면 guid를 쓴다 (XML·HTML 어느 쪽으로 읽어도 나옴) 예) 인슈시그널, TCG뉴스
     if (doc && c.type === 'rss') {
-      const gx = `//*[local-name()="item"][${pos}]/*[local-name()="guid"]/text()`;
+      const gx = `//*[local-name()="item"]${LF('*[local-name()="guid"]')}[${pos}]/*[local-name()="guid"]/text()`;
       const lv = xp(doc, c.xpath).vals, gv = xp(doc, gx).vals;
       if (lv.length && gv.length === lv.length && gv.every((g, i) => g.trim() === lv[i].trim())) { c.xpath = gx; c.notes.push('RSS <link> 대신 같은 주소가 들어 있는 <guid>를 씁니다 (크롤러가 HTML 방식으로 읽으면 <link>가 비어 0건이 됨)'); }
     }
