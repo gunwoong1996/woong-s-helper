@@ -1,4 +1,4 @@
-/* rules-version: 49 */
+/* rules-version: 50 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -217,13 +217,15 @@ function parseFeed(text) {
 }
 
 /* ---------- 목록 페이지 XPath 자동 생성 ---------- */
-function buildListXPath(doc, baseUrl, homeHost) {
+// keep: 이 목록 자신의 기사만 고를 때 (예: 게시판별 {categ} Gate에서 bo_table=02 목록이면 bo_table=02 기사만 → 옆 상자의 다른 게시판 최신글 목록을 고르지 않음)
+function buildListXPath(doc, baseUrl, homeHost, keep) {
+  const isArt = u => classifyUrl(u) === 'article' && (!keep || keep(u));
   const anchors = [...doc.querySelectorAll('a[href]')];
   const score = new Map();
   for (const a of anchors) {
     const u = abs(a.getAttribute('href'), baseUrl); if (!u) continue;
     let h; try { h = new URL(u).host; } catch (e) { continue; }
-    if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '') || classifyUrl(u) !== 'article') continue;
+    if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '') || !isArt(u)) continue;
     let p = a.parentElement;
     for (let lv = 0; lv < 6 && p && p.tagName !== 'BODY'; lv++, p = p.parentElement) {
       const id = p.getAttribute('id'), cls = p.getAttribute('class');
@@ -231,17 +233,18 @@ function buildListXPath(doc, baseUrl, homeHost) {
       if (id && /^\d|[\s"]/.test(id)) continue;
       const key = id ? `//${p.tagName.toLowerCase()}[@id="${id}"]` : `//${p.tagName.toLowerCase()}[@class="${cls}"]`;
       if (cls && /["=<>]/.test(cls)) continue; // class="class="title"처럼 깨진 값은 XPath로 못 씀 → 위 상자로
-      if (!score.has(key)) score.set(key, { set: new Set(), lv });
-      score.get(key).set.add(u);
+      if (!score.has(key)) score.set(key, { set: new Set(), lv, txt: 0 });
+      score.get(key).set.add(u); if (a.textContent.trim().length >= 5) score.get(key).txt++;
       break;
     }
   }
   let best = null;
-  for (const [key, v] of score) if (!best || v.set.size > best.n) best = { key, n: v.set.size };
+  // 같은 기사 수면 제목 글자가 있는 링크 쪽(h2.media-heading)을 사진 링크 쪽(div.img-item)보다 먼저 (사진 없는 기사는 사진 링크가 없음)
+  for (const [key, v] of score) if (!best || v.set.size > best.n || (v.set.size === best.n && v.txt > best.txt)) best = { key, n: v.set.size, txt: v.txt };
   // id·class가 없는 표(table) 레이아웃 구형 사이트: 기사 링크 앞에 붙은 글머리 이미지로 묶는다 (예: <td><img src="/homeimg/jung_dot.gif"> … <a href="read.php3?no=…">)
   const bullet = new Map();
   for (const a of anchors) {
-    const u = abs(a.getAttribute('href'), baseUrl); if (!u || classifyUrl(u) !== 'article') continue;
+    const u = abs(a.getAttribute('href'), baseUrl); if (!u || !isArt(u)) continue;
     let h; try { h = new URL(u).host; } catch (e) { continue; }
     if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue;
     const p = a.parentElement; if (!p) continue;
@@ -253,9 +256,9 @@ function buildListXPath(doc, baseUrl, homeHost) {
     bullet.get(key).add(u);
   }
   for (const [key, set] of bullet) if (set.size >= 5 && (!best || set.size > best.n)) best = { key, n: set.size };
-  if (!best || best.n < 3) return hrefPrefixList(doc, anchors, baseUrl, homeHost);
+  if (!best || best.n < 3) return keep ? null : hrefPrefixList(doc, anchors, baseUrl, homeHost);
   // 기사 링크들이 공통 class를 가지면(예: a.new_tit) 그 class로 좁힌 경로도 시도
-  const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && classifyUrl(u) === 'article'; });
+  const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && isArt(u); });
   const clsCount = {}; artA.forEach(a => { const c = (a.getAttribute('class') || '').trim(); if (c && !/["=<>]/.test(c)) clsCount[c] = (clsCount[c] || 0) + 1; });
   const topCls = Object.entries(clsCount).sort((a, b) => b[1] - a[1])[0];
   const tails = ['/a/@href', '//a/@href'];
@@ -263,10 +266,10 @@ function buildListXPath(doc, baseUrl, homeHost) {
   for (const tail of tails) {
     const x = best.key + tail; const r = xp(doc, x);
     const links = r.vals.map(v => abs(v, baseUrl)).filter(Boolean);
-    const arts = links.filter(l => classifyUrl(l) === 'article');
+    const arts = links.filter(l => isArt(l));
     if (links.length && arts.length / links.length >= 0.8) return { xpath: x, links: [...new Set(arts)], raw: links.length };
   }
-  return hrefPrefixList(doc, anchors, baseUrl, homeHost);
+  return keep ? null : hrefPrefixList(doc, anchors, baseUrl, homeHost);
 }
 
 // id·class가 하나도 없는 표 레이아웃(예: 그누보드4 프린팅코리아 <td><a href="../bbs/board.php?bo_table=B11&wr_id=4056">)
@@ -310,9 +313,9 @@ const FIELDS = [
 const T = {
   title: ['//h2[@id="bo_v_title"]', '//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//div[@class="kboard-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
   author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
-  inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
+  inserted: ['//span[@class="publish-date"]', '//*[@itemprop="datePublished"]/@content', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
-  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]'],
+  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]', '//li[@class="menu-li on"]/a'],
   email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
 };
 const VALID = {
@@ -543,7 +546,8 @@ const NOISE = [
   ['사진·영상 출처', /^(대표\s?)?(사진|영상|그래픽|이미지)\s?(:|=|제공|출처)/, t => { const k = t.match(/^(대표\s?)?(사진|영상|그래픽|이미지)/)[2]; return `starts-with(.,"${k}") or starts-with(.,"대표 ${k}")`; }, 0],
   ['사진·영상 출처', /^[(\[〈<]\s?(사진|영상|그래픽|이미지|자료\s?사진)\s?(제공|출처)?\s?([=:：]|[)\]〉>])/, t => `starts-with(.,"${t.match(/^[(\[〈<]\s?(사진|영상|그래픽|이미지|자료\s?사진)/)[0]}")`, 60],
   // 본문 끝 매체 제보·대표 전화 줄 ("제보 ☎ 062-000-0000", "BBS광주 대표전화 062-…")
-  ['매체 전화번호', /(제보|대표\s?전화|대표\s?번호|☎|Tel\.?|TEL)\s?[:：]?\s?.{0,20}\d{2,4}[-.)\s]\d{3,4}[-.\s]\d{4}/, t => `contains(.,"${t.match(/제보|대표\s?전화|대표\s?번호|☎|Tel|TEL/)[0]}")`, 80],
+  //   ☎·Tel만 붙은 줄은 전화번호만 있는 줄일 때만 (기사 속 "(문의) ○○복지관 (☎ 055-…)"은 본문)
+  ['매체 전화번호', /(제보|대표\s?전화|대표\s?번호)\s?(☎|Tel\.?|TEL)?\s?[:：]?\s?.{0,20}\d{2,4}[-.)\s]\d{3,4}[-.\s]\d{4}|^\s*[(\[]?\s*(☎|Tel\.?|TEL)\s?[:：.]?\s?\d{2,4}[-.)\s]\d{3,4}[-.\s]\d{4}\s*[)\]]?\s*$/, t => `contains(.,"${t.match(/제보|대표\s?전화|대표\s?번호|☎|Tel|TEL/)[0]}")`, 80],
   // "출처: ○○ 보도자료(뉴스와이어) …, https://…"처럼 주소가 붙어 길어지는 줄도 있어, 줄 맨 앞이 "출처:"면 길이와 상관없이 뺀다
   ['자료·출처 표기', /^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처|출처자료)\s?[:：]/, t => `starts-with(.,"${t.match(/^(뉴스\s?출처|기사\s?출처|보도\s?출처|자료|출처자료|출처)\s?[:：]/)[0]}")`, 0],
   ['자료·출처 표기', /^[<\[(〈]\s?(자료|출처|출처자료)\s?[:=]/, t => `contains(.,"${t.match(/(자료|출처자료|출처)\s?[:=]/)[0]}")`, 60],
@@ -952,6 +956,8 @@ function fbDomCands(field, samples) {
         if (p && xp(d, p).nodes.length === 1) out.push(p); });
   }
   if (field === 'author') {
+    // class·id가 기자 칸 이름인 요소 (예: 아미나 스킨 div.pull-right.journalist "거제뉴스와이드 (이메일)")
+    leaves.filter(el => /journalist|reporter|byline|writer/i.test((el.getAttribute('class') || '') + ' ' + (el.id || '')) && el.textContent.trim().length >= 2 && el.textContent.trim().length <= 60 && !fbInChrome(el)).forEach(push);
     leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 30 && /(^|[\s\[(=|/·])[가-힣]{2,4}\s?(기자|특파원|객원기자|논설위원|에디터|통신원)(?![가-힣])/.test(t) && !/다른\s?기사|더\s?보기|구독|제보/.test(t) && !fbInChrome(el); })
       .forEach(push);
   }
@@ -972,6 +978,8 @@ function fbDomCands(field, samples) {
     });
   }
   if (field === 'email') {
+    // class가 기자 칸 이름인 요소를 먼저 (예: 아미나 div.pull-right.journalist)
+    leaves.filter(el => /journalist|reporter|byline|writer/i.test((el.getAttribute('class') || '') + ' ' + (el.id || '')) && /[\w.-]+@[\w-]+\.[\w.]+/.test(el.textContent) && el.textContent.trim().length <= 80 && !fbInChrome(el)).forEach(push);
     leaves.filter(el => { const t = el.textContent.trim(); return t.length <= 80 && /[\w.-]+@[\w-]+\.[\w.]+/.test(t) && !fbInChrome(el); })
       .forEach(el => { const L = lift(el), par = L.parentElement, pp = par && fbPath(par); if (pp) out.push(`${pp}/${L.tagName.toLowerCase()}[contains(.,"@")]`); push(el); });
     // 태그 없이 상자 바로 아래 글자로 적힌 이메일 (예: 본문 상자 끝 "[○○ E-mail: a@b.com Tel: …]")
@@ -1168,6 +1176,11 @@ async function analyze(input, progress, hop) {
   LOG('홈페이지 접속: ' + url);
   const home = await api(url);
   const uaName = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)';
+  // 봇 차단(챌린지) 화면: 사람이 브라우저로 통과해야 하는 확인 페이지 → 크롤러도 못 들어간다
+  const CHAL = [[/Vercel Security Checkpoint|x-vercel-mitigated|vercel-challenge/i, 'Vercel 봇 차단(Security Checkpoint)'], [/Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare|cf_chl_opt/i, 'Cloudflare 봇 확인(챌린지)'], [/captcha|recaptcha|hcaptcha|turnstile/i, '캡차(CAPTCHA) 확인'], [/확인\s?중|봇이 아닙니다|자동입력 방지|WAF|Request Rejected|Access Denied|Sucuri WebSite Firewall/i, '방화벽(WAF) 차단']];
+  //   Vercel·Cloudflare 문구는 작은 페이지면 상태코드와 상관없이, 캡차·WAF 문구는 오류 응답(4xx·5xx)일 때만 (일반 페이지의 "확인 중"·로그인 캡차와 구별)
+  const chal = CHAL.find(([re], i) => re.test((home.text || '').slice(0, 20000)) && (home.status >= 400 || (i < 2 && (home.status === 202 || (home.text || '').length < 30000))));
+  if (chal) throw new Error(`봇 차단 미디어입니다 — ${chal[1]} (응답 ${home.status || '-'})\n\n사이트가 브라우저 확인(챌린지) 화면을 먼저 보여 줘서 도우미도 크롤러도 기사에 들어갈 수 없습니다.\n· 우회하지 말고 차단 대응 정책에 따라 담당자에게 보고하세요.\n· 크롤러 설정 시 크롤링 장애 꼬리표 '차단'을 체크하고 관리자 메모에 남기세요.`);
   if (!home.ok || home.status >= 400) {
     const st = home.status;
     let why = '';
@@ -1414,10 +1427,17 @@ function tidyFields(R, samples) {
     const inFoot = addr && samples.every(s => [...s.doc.querySelectorAll('footer, [class*="footer"], [id*="footer"]')].some(f => f.textContent.includes(addr) || f.innerHTML.includes('mailto:' + addr)));
     // 본문 상자 안에 있는 이메일은 기자 이메일로 본다 (예: 인슈시그널 본문 끝 "김성원 기자 [이메일]")
     const cs = F('content'), cm = cs && (cs.sel.base || cs.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
-    const inBody = cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); });
+    const inBody = (cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); }))
+      || nodes.some(ns => ns.some(n => n.closest && n.closest('[class*="journalist"],[class*="reporter"],[class*="byline"],[class*="writer"],[class*="author"],[id*="reporter"],[id*="writer"]'))); // 기자 칸 안의 이메일도 기사 이메일로 본다
     if (!inBody && new Set(vals).size === 1 && nodes.every(ns => ns.length) && (inFoot || nodes.every(ns => ns.every(n => fbInChrome(n))))) {
       e0.notes = [`하단(푸터)의 대표 메일(${(vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0]})뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
     }
+  }
+  // 게재시간 값 가운데 "KST"가 끼어 있으면(2026-12-18KST13:34:09) 공백으로 바꿔 준다 (예: 아미나 스킨 itemprop datePublished)
+  const ins = F('inserted');
+  if (ins && !/^(concat|substring)/.test(ins.sel.xpath) && samples.every(s => /^\d{4}-\d\d-\d\dKST\d\d:\d\d/.test(xp(s.doc, ins.sel.xpath).vals[0] || ''))) {
+    const X = ins.sel.xpath; const nx = `concat(substring-before(${X},"KST")," ",substring-after(${X},"KST"))`; ins.sel = { ...ins.sel, xpath: nx, per: samples.map(s => xp(s.doc, nx).vals) };
+    ins.notes = [...(ins.notes || []), '원래 값이 2026-12-18KST13:34:09처럼 날짜와 시간 사이에 KST가 끼어 있어 공백으로 바꿨습니다.'];
   }
   const e = F('email'), c = F('content');
   const m = c && (c.sel.base || c.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
@@ -1622,7 +1642,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
         menu.forEach(m => { const v = (new URL(m.u).searchParams.get(P) || '').trim(); if (v && /^[\w-]+$/.test(v) && !vals.has(v)) vals.set(v, m.t); });
         const news = [...vals].filter(([v, t]) => !NON_NEWS_STRONG.test(t) && !/채용|구인|구직|쇼핑|이벤트/.test(t) && !/연혁|회사\s?소개|인사말|오시는\s?길|광고|구독|개인정보|약관|윤리|강령/.test(t));
         if (news.length < 2) continue;
-        const got = (await pool(news.slice(0, 12), 3, async ([v, t]) => { const u = `${origin}${path}?${P}=${v}`; const r = await api(u); if (r.status !== 200) return null; const b = buildListXPath(parseHTML(r.text), u, homeHost); return b && b.links.length ? { v, t, b, doc: parseHTML(r.text), u } : null; })).filter(Boolean);
+        const got = (await pool(news.slice(0, 12), 3, async ([v, t]) => { const u = `${origin}${path}?${P}=${v}`; const r = await api(u); if (r.status !== 200) return null; const own = x => { try { return new URL(x).searchParams.get(P) === v; } catch (e) { return false; } }; const b = buildListXPath(parseHTML(r.text), u, homeHost, own) || buildListXPath(parseHTML(r.text), u, homeHost); return b && b.links.length ? { v, t, b, doc: parseHTML(r.text), u } : null; })).filter(Boolean);
         if (got.length < 2) continue;
         // 주소 모양으로 고른 파싱 링크(…bo_table=B11&wr_id=)는 게시판 값이 들어 있어 게시판마다 다르다 → 기사 번호 이름(wr_id=)으로만 고른다
         got.forEach(g => { if (/^\/\/a\[contains\(@href,/.test(g.b.xpath) && g.b.xpath.includes(`${P}=${g.v}`) && idKeys.size) g.b.xpath = `//a[contains(@href,"${[...idKeys][0]}=")]/@href`; });
@@ -2195,6 +2215,7 @@ async function checkCrawler(job, progress) {
   let links = []; const startErr = [];
   for (const su of starts) {
     const r = await api(su);
+    if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 봇 차단 미디어 (브라우저 확인 화면·응답 ${r.status || '-'}) → 우회하지 말고 차단 대응 정책대로 보고, 장애 꼬리표 '차단'`); continue; }
     if (!r.ok || r.status !== 200) { startErr.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
     let pages = [{ doc: docOf(r), base: r.final || su }];
     if (gateRows.length) {

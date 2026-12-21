@@ -746,7 +746,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.21</b> — 규칙 v47 → v49</summary>
+<summary><b>📅 2026.12.21</b> — 규칙 v47 → v50</summary>
 
 <details>
 <summary><b>🛠️ v48 패치 — "목록·사이트맵 고르기 + 못 찾던 사이트 15곳 점검"</b></summary>
@@ -811,6 +811,29 @@
 
 #### 📌 참고
 - 📌 즐겨찾기는 v48 그대로예요 (다시 끌어다 놓을 필요 없음).
+
+</details>
+
+<details>
+<summary><b>🩹 v50 패치 — "봇 차단 미디어 알림 + 게시판 Gate·아미나 스킨"</b></summary>
+
+#### ✨ 신규
+- **🛡️ 봇 차단 미디어 알림**: 홈페이지가 브라우저 확인(챌린지) 화면을 먼저 보여 주면 "봇 차단 미디어입니다"라고 종류와 응답 코드를 알려줘요. 우회하지 말고 차단 대응 정책대로 보고하고, 장애 꼬리표 '차단'을 체크하라고 안내해요. 점검 모드에서도 알려줘요.
+  - Vercel Security Checkpoint (예: TCG뉴스 429), Cloudflare "Just a moment...", 캡차·방화벽(WAF) 오류 화면
+
+#### 🐛 버그 수정
+- **🗂️ 게시판별 {categ} Gate의 파싱 링크**: 옆 상자의 "다른 게시판 최신글" 목록을 고르던 문제를 고쳤어요. 그 게시판 자신의 기사(bo_table=02 목록이면 bo_table=02 기사)만 보고 골라요.
+  > 예) 거제뉴스와이드: `//li[@class="ellipsis"]/a/@href`(사이드바) → `//h2[@class="media-heading"]/a/@href`
+- **🔗 같은 기사를 사진·제목으로 두 번 걸면 제목 쪽 링크를 골라요** (사진 없는 기사도 빠지지 않게).
+- **🕒 inserted**: `itemprop="datePublished"`의 content도 찾고, `2026-12-18KST13:34:09`처럼 가운데 KST가 끼어 있으면 공백으로 바꿔요.
+  > `concat(substring-before(//*[@itemprop="datePublished"]/@content,"KST")," ",substring-after(//*[@itemprop="datePublished"]/@content,"KST"))`
+- **👤 author·📧 email**: class가 journalist·reporter·byline인 기자 칸을 찾아요. 기자 칸 안의 이메일은 하단 대표 메일과 같아도 넣어요.
+  > 예) 거제뉴스와이드 `//div[contains(@class,"journalist")]`
+- **🏷️ category**: 아미나 스킨의 현재 메뉴 `//li[@class="menu-li on"]/a`도 찾아요.
+- **☎️ 전화번호 줄**: "(문의) ○○복지관 (☎ 055-…)"처럼 기사 속 문의처는 빼지 않아요. 제보·대표전화 줄과 전화번호만 있는 줄만 빼요.
+
+#### 📌 참고
+- 📌 즐겨찾기는 v48 그대로예요.
 
 </details>
 
