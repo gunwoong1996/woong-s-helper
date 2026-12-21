@@ -1,4 +1,4 @@
-/* rules-version: 48 */
+/* rules-version: 49 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -118,6 +118,8 @@ function classifyUrl(u) {
   if (LEARNED_ART.length && url.search && !LEARNED_ART.some(l => l.path === url.pathname)) { const nums = [...url.searchParams.values()].filter(v => /^\d+$/.test(v)); if (nums.length && nums.every(v => v.length <= 2)) return 'list'; }
   if (LIST_RE.test(p)) return 'list';
   if (ART_RE.test(p) || ART_GENERIC.test(p)) return 'article';
+  // 기사 번호가 UUID·긴 해시인 주소 (예: 인슈시그널 /article?id=9de87eea-9f22-4b8f-beaf-cc0f578e943b)
+  if ([...url.searchParams].some(([k, v]) => /^(id|uid|aid|no|idx|article_?id|news_?id|post_?id)$/i.test(k) && /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$|^[0-9a-f]{20,}$/i.test(v))) return 'article';
   if (/\.(php|html?|aspx?|jsp|do)$/i.test(url.pathname)) return 'list';
   const segs = url.pathname.split('/').filter(Boolean);
   if (!segs.length) return 'list';
@@ -310,7 +312,7 @@ const T = {
   author: ['//meta[@property="og:article:author"]/@content', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
-  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]'],
+  category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]'],
   email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
 };
 const VALID = {
@@ -599,7 +601,7 @@ function refineContent(sel, samples, more) {
   const conds = [], found = [];
   const covered = new Set();
   // 지침(관련 기사·자료 출처 제외): "※ 참고자료", "참고문헌", "References" 같은 제목 줄이 나오면 그 줄부터 끝까지 본문이 아니다
-  const REF_HEAD = /^[※*■□▶▷●○◆◇\-\[\(<〈【\s]*(참고\s?자료|참고\s?문헌|참고\s?링크|참고\s?사이트|References?|Sources?)\s*[\]\)>〉】:：]?\s*$/i;
+  const REF_HEAD = /^[※*■□▶▷●○◆◇\-\[\(<〈【\s]*(참고\s?자료|참고한\s?자료|참고\s?문헌|참고\s?링크|참고\s?사이트|References?|Sources?)\s*[\]\)>〉】:：]?\s*$/i;
   const refPer = sel.nodes.map(ns => ns.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()));
   const refHead = refPer.flat().find(t => t && t.length < 20 && REF_HEAD.test(t));
   if (refHead) {
@@ -626,6 +628,15 @@ function refineContent(sel, samples, more) {
     if (maxLen && !/string-length/.test(c)) c = `(${c} and string-length(.)<${maxLen + 1})`;
     else if (/ and /.test(c)) c = `(${c})`;
     if (!conds.includes(c)) { conds.push(c); found.push(`${name}: "${hit.slice(0, 30)}${hit.length > 30 ? '…' : ''}"`); }
+  }
+  // Cloudflare로 가린 기자 이메일이 든 짧은 줄("김성원 기자 [email protected]")은 이메일 요소가 들었는지로 뺀다 (기자 이름이 바뀌어도 맞음)
+  //   예) 인슈시그널: p[not(.//*[@class="__cf_email__"])]
+  if (tail === 'p') {
+    const cfP = samples.flatMap(s => xp(s.doc, `${cont}/p[.//*[@class="__cf_email__"]]`).nodes);
+    if (cfP.length && cfP.every(n => n.textContent.replace(/\s+/g, ' ').trim().length < 80)) {
+      conds.push('.//*[@class="__cf_email__"]'); found.push('기자 이메일 줄(Cloudflare 가림)');
+      cfP.forEach(n => covered.add(n.textContent.replace(/\s+/g, ' ').trim()));
+    }
   }
   // 기사마다 글자까지 똑같이 붙는 문단(매체 소개·고정 안내문 등)은 기사 내용이 아니다
   //   예) 팩트공감뉴스 "팩트공감뉴스는 팩트에 공감하고, 공감할 팩트를 전합니다. …" (기사 3건 모두 같은 문단)
@@ -1325,6 +1336,7 @@ async function analyze(input, progress, hop) {
     R.fields.push(out);
   }
   titleWithoutSuffix(R, samples);
+  tidyFields(R, samples);
   const cf = R.fields.find(f => f.field === 'content');
   if (cf && !cf.sel) hiddenSourceBody(R, cf, samples);
   if (!R.ajax && R.descHidden && cf && !cf.sel) {
@@ -1376,6 +1388,42 @@ function titleWithoutSuffix(R, samples) {
     out.sel = sel; out.notes = [`메타 제목 뒤에 "${tail.trim()}"가 붙어 있어 기사 화면의 제목(${x})을 씁니다.`];
     lxmlGuard(out, samples);
     return;
+  }
+}
+
+// 마무리 손질
+//  · title이 //h1처럼 태그만이면, 그 요소의 class로 좁힌다 (페이지에 h1이 더 생겨도 안전) 예) //h1 → //h1[@class="art-title"]
+//  · email이 문서 전체에서 잡은 Cloudflare 이메일이면 본문 상자 안의 것으로 좁힌다 (하단 대표 메일 대신 기자 메일)
+function tidyFields(R, samples) {
+  const F = f => R.fields.find(o => o.field === f && o.sel);
+  const t = F('title');
+  if (t && /^\/\/h[1-4]$/.test(t.sel.xpath)) {
+    const cls = samples.map(s => { const n = xp(s.doc, t.sel.xpath).nodes[0]; return n && n.getAttribute && (n.getAttribute('class') || '').trim(); });
+    if (cls[0] && cls.every(c => c === cls[0]) && !/["\[\]:()&%=!@#]/.test(cls[0])) {
+      const x = `${t.sel.xpath}[@class="${cls[0]}"]`;
+      if (samples.every(s => xp(s.doc, x).vals[0] === xp(s.doc, t.sel.xpath).vals[0])) t.sel = { ...t.sel, xpath: x };
+    }
+  }
+  // 이메일이 하단(footer) 대표 메일뿐이면 넣지 않는다 (지침: 기자 이메일이 아님) 예) TCG뉴스 news@tcgnews.kr
+  const e0 = F('email');
+  if (e0 && samples.length > 1) {
+    const nodes = samples.map(s => xp(s.doc, e0.sel.xpath).nodes.map(n => n.nodeType === 2 ? n.ownerElement : n.nodeType === 3 ? n.parentElement : n).filter(Boolean));
+    const vals = samples.map(s => xp(s.doc, e0.sel.xpath).vals.join(' '));
+    // 모든 기사에서 같은 주소이고, 그 주소가 사이트 하단(footer)에도 있으면 매체 대표 메일 (기사 아래·옆 상자에 같은 주소가 또 있어도)
+    const addr = (vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0];
+    const inFoot = addr && samples.every(s => [...s.doc.querySelectorAll('footer, [class*="footer"], [id*="footer"]')].some(f => f.textContent.includes(addr) || f.innerHTML.includes('mailto:' + addr)));
+    // 본문 상자 안에 있는 이메일은 기자 이메일로 본다 (예: 인슈시그널 본문 끝 "김성원 기자 [이메일]")
+    const cs = F('content'), cm = cs && (cs.sel.base || cs.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
+    const inBody = cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); });
+    if (!inBody && new Set(vals).size === 1 && nodes.every(ns => ns.length) && (inFoot || nodes.every(ns => ns.every(n => fbInChrome(n))))) {
+      e0.notes = [`하단(푸터)의 대표 메일(${(vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0]})뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
+    }
+  }
+  const e = F('email'), c = F('content');
+  const m = c && (c.sel.base || c.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
+  if (e && m && /^\/\/(a|span)\[@class="__cf_email__"\]$/.test(e.sel.xpath)) {
+    const x = `${m[1]}//${e.sel.xpath.slice(2)}`;
+    if (samples.every(s => xp(s.doc, x).nodes.length)) { e.sel = { ...e.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals) }; e.notes = e.notes.filter(n => !/대표 메일/.test(n)); e.notes.push('본문 상자 안의 기자 이메일로 좁혔습니다 (하단 대표 메일 제외).'); }
   }
 }
 
@@ -1747,6 +1795,13 @@ function planRange(c) {
     else if (c.asc) c.xpath = `//*[local-name()="url"][${pos}]/*[local-name()="loc"]/text()`;
     else c.xpath = K ? `//*[local-name()="url"][position()>${K} and position()<=${K + N}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"][position()<=${N}]/*[local-name()="loc"]/text()`;
     const doc = parseXML(c.xmlText);
+    // RSS의 <link>는 HTML 방식으로 읽으면 빈 태그(<link>는 HTML에서 내용 없는 태그)라 0건이 될 수 있다
+    //   guid가 모든 항목에서 기사 주소와 같으면 guid를 쓴다 (XML·HTML 어느 쪽으로 읽어도 나옴) 예) 인슈시그널, TCG뉴스
+    if (doc && c.type === 'rss') {
+      const gx = `//*[local-name()="item"][${pos}]/*[local-name()="guid"]/text()`;
+      const lv = xp(doc, c.xpath).vals, gv = xp(doc, gx).vals;
+      if (lv.length && gv.length === lv.length && gv.every((g, i) => g.trim() === lv[i].trim())) { c.xpath = gx; c.notes.push('RSS <link> 대신 같은 주소가 들어 있는 <guid>를 씁니다 (크롤러가 HTML 방식으로 읽으면 <link>가 비어 0건이 됨)'); }
+    }
     if (doc) { const r = xp(doc, c.xpath); const v = c.asc ? [...r.vals].reverse() : r.vals; c.verify = v.length; c.verifyFirst = v[0]; c.verifyLast = v[v.length - 1]; }
     delete c.xmlText;
   } else {

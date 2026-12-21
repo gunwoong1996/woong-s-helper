@@ -746,7 +746,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.21</b> — 규칙 v47 → v48</summary>
+<summary><b>📅 2026.12.21</b> — 규칙 v47 → v49</summary>
 
 <details>
 <summary><b>🛠️ v48 패치 — "목록·사이트맵 고르기 + 못 찾던 사이트 15곳 점검"</b></summary>
@@ -791,6 +791,26 @@
 #### 📌 참고
 - 📌 <b>즐겨찾기를 다시 끌어다 놓아 주세요</b> ({categ} 칸 채우기가 추가돼 붙여넣기 v38 → v48).
 - 프린팅코리아는 기사에 게재 날짜가 없어(연도만 표시) "날짜가 기사에 없음" 대상이에요. 뉴스에이드는 봇 확인(403) 화면이 먼저 나오고 최신 기사가 2026.04.05라 차단 대응 정책·주기 기준을 확인하세요.
+
+</details>
+
+<details>
+<summary><b>🩹 v49 패치 — "RSS guid · UUID 기사 주소 · Cloudflare 이메일"</b></summary>
+
+#### 🐛 버그 수정
+- **🔗 RSS 파싱 링크를 &lt;guid&gt;로**: 모든 항목에서 &lt;guid&gt;가 &lt;link&gt;와 같은 주소면 guid를 써요. 크롤러가 RSS를 HTML 방식으로 읽으면 &lt;link&gt;가 빈 태그라 0건이 되기 때문이에요.
+  > 예) 인슈시그널·TCG뉴스: `//*[local-name()="item"][position()<=N]/*[local-name()="guid"]/text()`
+- **🆔 UUID·긴 해시 기사 번호**(`/article?id=9de87eea-…`)를 기사로 알아봐요. 전엔 RSS 50건이 "기사 링크 없음"이 됐어요.
+- **📧 Cloudflare로 가린 기자 이메일**
+  - 본문에서 이메일이 든 줄은 이름이 바뀌어도 빠지게 `p[not(.//*[@class="__cf_email__"])]`로 빼요.
+  - email은 본문 상자 안의 것으로 좁혀요: `//article[@class="art-body"]//a[@class="__cf_email__"]`
+- **📭 하단 대표 메일만 있으면 email을 비워요** (본문 상자 안에 있는 이메일은 그대로 넣어요).
+  > 예) TCG뉴스 news@tcgnews.kr → 비움
+- **📰 title이 `//h1`처럼 태그만이면 class로 좁혀요**: `//h1` → `//h1[@class="art-title"]`
+- **✂️ 본문 끝 "참고한 자료" 목록**부터는 빼요. **🏷️ category**는 `//nav[contains(@class,"breadcrumb")]/a[last()]`도 찾아요.
+
+#### 📌 참고
+- 📌 즐겨찾기는 v48 그대로예요 (다시 끌어다 놓을 필요 없음).
 
 </details>
 
