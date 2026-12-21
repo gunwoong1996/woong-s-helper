@@ -1,4 +1,4 @@
-/* rules-version: 51 */
+/* rules-version: 52 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2102,7 +2102,7 @@ const FILLER_SRC = String(async function () {
   let P = document.getElementById('woong-panel'); if (P) P.remove();
   P = document.createElement('div'); P.id = 'woong-panel';
   P.style.cssText = 'position:fixed;top:12px;right:12px;z-index:2147483647;width:360px;max-height:80vh;overflow:auto;background:#1f2937;color:#f9fafb;border:2px solid #22c55e;border-radius:10px;padding:12px 14px;font:13px/1.55 sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:left';
-  P.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🛠️ 크롤러 도우미 ' + VER + '</b><span class="x" style="cursor:pointer;padding:0 4px">✕</span></div><div class="msg"></div><div class="btns" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div>';
+  P.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🛠️ 크롤러 도우미 ' + VER + '</b><span class="x" style="cursor:pointer;padding:0 4px">✕</span></div><div class="msg"></div><div class="btns" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div class="logbar" style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px;font-size:12px"></div>';
   document.body.appendChild(P);
   P.querySelector('.x').onclick = () => P.remove();
   const say = h => { P.querySelector('.msg').innerHTML = h; };
@@ -2112,6 +2112,54 @@ const FILLER_SRC = String(async function () {
   const ck = n => { const e = F(n); return !!(e && e.checked); };
   const current = () => ({ spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '' });
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
+
+  // ---- 수정 기록 (도우미가 채운 값 → 사용자가 저장한 값) ----
+  //   📌로 채운 직후의 값을 크롤러 번호별로 이 브라우저에 보관하고, [저장]을 누르는 순간 화면 값과 비교해 달라진 항목만 쌓는다
+  //   (저장은 막거나 늦추지 않음 · 매체 사이트·서버로 보내는 것 없음 · 최근 1000건만 보관 · [기록 내보내기]로 파일 저장)
+  const LOGK = 'woong_edit_log', BASEK = 'woong_edit_base', CID = (location.pathname.match(/\/edit\/(\d+)/) || [])[1] || location.pathname;
+  const ls = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } } };
+  const CODE = { 1: 'title', 2: 'author', 3: 'inserted', 5: 'content', 6: 'email', 7: 'category', 10: 'nocontent', 14: 'email(cf)' };
+  const flat = c => {
+    const o = { '필드 입력방식': c.spiderTypeID, '시작 페이지': c.startUrls.join(' | '), 'Gate URL': c.urlPattern, 'Gate 페이지': c.startNo + '~' + c.endNo, '{categ}': Q('[name="categ[]"]').map(i => i.value.trim()).filter(Boolean).join(','),
+      '파싱 링크': c.parsed.map(r => r.val).join(' | '), '허용 도메인': c.domains.join(','), '기사 고유키': c.uniq, '비교 제외키': c.ignore, '크롤링 주기': (F('cycle') || {}).value || '',
+      'AJAX(Article)': c.ajaxArticle ? '체크' : '', 'AJAX(StartUrl)': c.ajaxStartUrl ? '체크' : '', 'AJAX(Gate)': c.ajaxGate ? '체크' : '', '직책 없는 언론인': c.allowNoTitleAuthor ? '체크' : '', 'User Agent': c.userAgent };
+    const by = {}; c.fields.forEach(f => { const k = CODE[f.type] || ('추출정보 ' + f.type); (by[k] = by[k] || []).push(f.val); });
+    Object.keys(CODE).forEach(n => { o[CODE[n]] = (by[CODE[n]] || []).join(' | '); }); Object.keys(by).forEach(k => { if (!(k in o)) o[k] = by[k].join(' | '); });
+    return o;
+  };
+  const baseOf = () => ls.get(BASEK, {})[CID];
+  function keepBase(kind) {
+    const all = ls.get(BASEK, {}); all[CID] = { ts: Date.now(), kind, media: mediaHost, v: flat(current()) };
+    const ids = Object.keys(all).sort((a, b) => all[b].ts - all[a].ts); ids.slice(300).forEach(k => delete all[k]); // 크롤러 300개까지만 기억
+    ls.set(BASEK, all); hookSave();
+  }
+  function onSave() {
+    try {
+      const b = baseOf(); if (!b) return;
+      const now = flat(current()), diffs = [];
+      Object.keys({ ...b.v, ...now }).forEach(k => { const h = (b.v[k] || '').trim(), u = (now[k] || '').trim(); if (h !== u) diffs.push({ item: k, helper: h, saved: u }); });
+      const log = ls.get(LOGK, []);
+      log.push({ crawler: CID, media: b.media || mediaHost, filled: new Date(b.ts + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs });
+      ls.set(LOGK, log.slice(-1000));
+      const all = ls.get(BASEK, {}); delete all[CID]; ls.set(BASEK, all); // 한 번 기록하면 끝 (다음에 📌로 다시 채우면 새로 기억)
+      const lg = P && P.querySelector('.logline'); if (lg) lg.textContent = '📝 수정 기록 남김 (' + (diffs.length ? '바뀐 항목 ' + diffs.length + '개' : '바뀐 것 없음') + ')';
+    } catch (e) { }
+  }
+  function hookSave() {
+    if (window.__woongSaveHook) return; window.__woongSaveHook = true;
+    // 캡처 단계에서 읽기만 한다 (기본 동작·다른 처리기는 그대로)
+    document.addEventListener('click', e => { const t = e.target && e.target.closest && e.target.closest('[control="save-spider"]'); if (t) onSave(); }, true);
+  }
+  function exportLog() {
+    const log = ls.get(LOGK, []);
+    if (!log.length) { alertLine('아직 쌓인 기록이 없어요.'); return; }
+    const blob = new Blob([JSON.stringify({ src: 'woong-edit-log', exported: new Date().toISOString(), count: log.length, log }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'woong-수정기록-' + new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '') + '.json';
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    alertLine('📤 ' + log.length + '건을 파일로 받았어요 (다운로드 폴더). 공개 저장소에는 올리지 마세요.');
+    const c = btn('🗑 내보낸 기록 비우기', () => { ls.set(LOGK, []); alertLine('기록을 비웠어요.'); c.remove(); });
+  }
+  const alertLine = t => { const lg = P.querySelector('.logline'); if (lg) lg.textContent = t; };
 
   async function apply(d) {
     done = []; warn = []; clearBtns();
@@ -2124,7 +2172,9 @@ const FILLER_SRC = String(async function () {
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
-      '<div style="margin-top:8px">초록 테두리 칸을 확인한 뒤 <b>직접 [저장]</b>을 눌러 주세요.</div>');
+      '<div style="margin-top:8px">초록 테두리 칸을 확인한 뒤 <b>직접 [저장]</b>을 눌러 주세요.</div>' +
+      '<div class="logline" style="margin-top:4px;opacity:.75">📝 저장하면 고친 부분이 수정 기록에 남아요 (도우미 개선용)</div>');
+    keepBase(d.kind === 'patch' ? '점검' : '새 분석');
     btn('닫기', () => P.remove());
   }
 
@@ -2152,12 +2202,17 @@ const FILLER_SRC = String(async function () {
   let clip = null;
   try { const j = JSON.parse(await navigator.clipboard.readText()); if (j && j.src === 'woong-helper' && (!j.media || !mediaHost || hostOf('http://' + j.media) === mediaHost)) clip = j; } catch (e) { }
   say('<div>매체: <b>' + esc(mediaHost || '(주소 없음)') + '</b></div>' + (hasValues ? '<div style="opacity:.8">이미 설정이 들어 있는 크롤러입니다.</div>' : ''));
+  // 수정 기록 상태줄: 쌓인 건수 + 내보내기, 이 크롤러를 전에 📌로 채운 적이 있으면 이번 [저장] 때 비교
+  { const n = ls.get(LOGK, []).length, b = baseOf(); const bar = P.querySelector('.logbar');
+    bar.innerHTML = '<span class="logline" style="opacity:.8">📝 수정 기록 ' + n + '건' + (b ? ' · 이 크롤러는 ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + '에 📌로 채운 값과 [저장] 때 비교해요' : '') + '</span> ';
+    const ex = document.createElement('button'); ex.type = 'button'; ex.textContent = '📤 기록 내보내기'; ex.style.cssText = 'margin-left:6px;padding:3px 8px;border-radius:6px;border:0;cursor:pointer;font-size:12px;background:#374151;color:#f9fafb'; ex.onclick = exportLog; bar.appendChild(ex);
+    if (b) hookSave(); }
   if (clip) btn('📋 복사한 결과 적용' + (clip.kind === 'patch' ? ' (점검)' : ''), () => apply(clip), true);
   if (hasValues) { btn('🔍 지금 설정 점검 (깨진 것 + 본문 정리)', () => start('check'), !clip); btn('🆕 새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v48';
+const FILLER_VER = 'v52';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
