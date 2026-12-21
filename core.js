@@ -1,4 +1,4 @@
-/* rules-version: 50 */
+/* rules-version: 51 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -653,8 +653,10 @@ function refineContent(sel, samples, more) {
     const rep = [...cnt].filter(([t, k]) => k >= 2 && !covered.has(t)).map(([t]) => t);
     const ok = rep.length && per.every(ts => { const all = ts.join('').length || 1, r = ts.filter(t => rep.includes(t)).join('').length; return r / all <= 0.5 && ts.some(t => !rep.includes(t) && t.length >= 30); });
     for (const t of ok ? rep : []) {
-      const tok = t.replace(/["\u201c\u201d]/g, ' ').slice(0, 20).trim(); if (tok.length < 10) continue;
-      const c = `(contains(.,"${tok}") and string-length(.)<${t.length + 10})`;
+      // "[매체 = 홍길동 기자]"만 있는 줄은 기자 이름이 바뀌어도 빠지게 매체명 + "기자]"로 (예: 프랜사이트)
+      const bl = t.match(/^\[\s*([^\]=]{2,20}?)\s*=\s*[가-힣A-Za-z·\s]{2,15}(기자|특파원|객원기자)\s*\]$/);
+      const tok = bl ? `[${bl[1]}` : t.replace(/["\u201c\u201d]/g, ' ').slice(0, 20).trim(); if (!bl && tok.length < 10) continue;
+      const c = bl ? `(contains(.,"${tok}") and contains(.,"${bl[2]}]") and string-length(.)<40)` : `(contains(.,"${tok}") and string-length(.)<${t.length + 10})`;
       if (!conds.includes(c)) { conds.push(c); covered.add(t); found.push(`기사마다 똑같은 문단: "${t.slice(0, 30)}${t.length > 30 ? '…' : ''}"`); }
     }
   }
@@ -1431,6 +1433,18 @@ function tidyFields(R, samples) {
       || nodes.some(ns => ns.some(n => n.closest && n.closest('[class*="journalist"],[class*="reporter"],[class*="byline"],[class*="writer"],[class*="author"],[id*="reporter"],[id*="writer"]'))); // 기자 칸 안의 이메일도 기사 이메일로 본다
     if (!inBody && new Set(vals).size === 1 && nodes.every(ns => ns.length) && (inFoot || nodes.every(ns => ns.every(n => fbInChrome(n))))) {
       e0.notes = [`하단(푸터)의 대표 메일(${(vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0]})뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
+    }
+  }
+  // 이메일 XPath가 페이지의 mailto를 모두 잡아(제목 아래·기자 칸·하단 대표 메일) 주소가 여러 개 들어오면, 기자 이메일 한 곳만 가리키는 경로로 좁힌다
+  //   예) 프랜사이트: //a[starts-with(@href,"mailto:")…]/@href → //span[@class="wmail"]/a/@href
+  const em = F('email');
+  if (em && /mailto/.test(em.sel.xpath) && !/^\/\/[a-z]+\[@(class|id)=/.test(em.sel.xpath)) {
+    const addrs = x => samples.map(s => [...new Set(xp(s.doc, x).vals.map(v => v.replace(/^mailto:/i, '').split('?')[0].trim().toLowerCase()).filter(Boolean))]);
+    if (addrs(em.sel.xpath).some(a => a.length > 1)) {
+      const cands = new Set();
+      samples.forEach(s => s.doc.querySelectorAll('a[href^="mailto:"]').forEach(a => { if (fbInChrome(a) || /\?/.test(a.getAttribute('href'))) return; const pp = a.parentElement && fbPath(a.parentElement); if (pp) cands.add(`${pp}/a/@href`); }));
+      const ok = [...cands].sort((a, b) => a.length - b.length).find(x => addrs(x).every(a => a.length === 1));
+      if (ok) { em.sel = { ...em.sel, xpath: ok, per: samples.map(s => xp(s.doc, ok).vals) }; em.notes = [...(em.notes || []), '페이지의 이메일 링크를 모두 잡으면 하단 대표 메일 등 여러 주소가 들어와, 기자 이메일 칸 한 곳으로 좁혔습니다.']; }
     }
   }
   // 게재시간 값 가운데 "KST"가 끼어 있으면(2026-12-18KST13:34:09) 공백으로 바꿔 준다 (예: 아미나 스킨 itemprop datePublished)

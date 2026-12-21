@@ -746,7 +746,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.21</b> — 규칙 v47 → v50</summary>
+<summary><b>📅 2026.12.21</b> — 규칙 v47 → v51</summary>
 
 <details>
 <summary><b>🛠️ v48 패치 — "목록·사이트맵 고르기 + 못 찾던 사이트 15곳 점검"</b></summary>
@@ -831,6 +831,20 @@
   > 예) 거제뉴스와이드 `//div[contains(@class,"journalist")]`
 - **🏷️ category**: 아미나 스킨의 현재 메뉴 `//li[@class="menu-li on"]/a`도 찾아요.
 - **☎️ 전화번호 줄**: "(문의) ○○복지관 (☎ 055-…)"처럼 기사 속 문의처는 빼지 않아요. 제보·대표전화 줄과 전화번호만 있는 줄만 빼요.
+
+#### 📌 참고
+- 📌 즐겨찾기는 v48 그대로예요.
+
+</details>
+
+<details>
+<summary><b>🩹 v51 패치 — "기자 이메일 한 곳만"</b></summary>
+
+#### 🐛 버그 수정
+- **📧 email이 페이지의 메일 링크를 모두 잡던 문제**: 제목 아래·기자 칸·하단 대표 메일까지 주소가 여러 개 들어오면, 기사마다 기자 이메일 하나만 나오는 칸으로 좁혀요.
+  > 예) 프랜사이트: `//a[starts-with(@href,"mailto:") and not(starts-with(@href,"mailto:?"))]/@href` → `//span[@class="wmail"]/a/@href`
+- **✂️ "[매체 = 홍길동 기자]"만 있는 줄**은 기자 이름이 바뀌어도 빠지게 매체명 + "기자]"로 빼요.
+  > 예) 프랜사이트: `(contains(.,"[프랜사이트 = 김영준 기자]") …)` → `(contains(.,"[프랜사이트") and contains(.,"기자]") and string-length(.)<40)`
 
 #### 📌 참고
 - 📌 즐겨찾기는 v48 그대로예요.
