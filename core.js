@@ -1,4 +1,4 @@
-/* rules-version: 54 */
+/* rules-version: 55 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -32,6 +32,18 @@ async function pool(items, n, fn) {
   }));
   return out;
 }
+// 짧은 시간에 여러 번 요청하면 403·429로 막는 사이트(예: 세종25시 — 기사 3건을 동시에 받으면 2건이 403)
+//   짧은 오류 응답이면 잠시 쉬었다 다시 받는다 (분석 한 번에 10번까지만 · 계속 막힌 사이트는 그대로 오류)
+let RATE_HIT = 0, RATE_OK = 0;
+const __apiRaw = api;
+api = async function (url) {
+  let r = await __apiRaw(url);
+  for (let k = 0; k < 2 && RATE_HIT < 10 && r && (r.status === 429 || ((r.status === 403 || r.status === 503) && (r.text || '').length < 3000)); k++) {
+    RATE_HIT++; await new Promise(res => setTimeout(res, 1500 * (k + 1)));
+    r = await __apiRaw(url); if (r && r.status === 200) RATE_OK++;
+  }
+  return r;
+};
 
 /* ---------- 파싱 유틸 ---------- */
 const parseHTML = t => new DOMParser().parseFromString(t, 'text/html');
@@ -1177,6 +1189,7 @@ function lxmlGuard(out, samples) {
 async function analyze(input, progress, hop) {
   LOG = progress || LOG;
   const R = { input, notes: [], warns: [], candidates: [] };
+  if (!hop) { RATE_HIT = 0; RATE_OK = 0; }
   let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   LOG('홈페이지 접속: ' + url);
   const home = await api(url);
@@ -1392,6 +1405,7 @@ async function analyze(input, progress, hop) {
   R.lastArticle = Math.max(R.best.newest || 0, ...sd) || null;
   // 주기·메모
   cycleAndMemo(R);
+  if (RATE_OK) R.warns.push(`요청을 짧은 시간에 여러 번 보내면 막는(403·429) 사이트입니다. 잠시 쉬었다 다시 받아 분석했습니다 (${RATE_OK}번). 크롤링 주기를 너무 짧게 잡지 말고, 일부 기사만 들어오면 장애 꼬리표 'IP 가끔 차단'·'일부 기사만 크롤링'을 확인하세요.`);
   if (typeof window !== 'undefined') window.__lastR = R;
   return R;
 }
@@ -2317,6 +2331,7 @@ function docOf(r) {
 
 // 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목 + 본문에 섞인 불필요한 문구를 새 값으로 바꾸는 패치를 만든다
 async function checkCrawler(job, progress) {
+  RATE_HIT = 0; RATE_OK = 0;
   const C = job.current || {}, url = job.url;
   const P = m => { try { progress && progress(m); } catch (e) { } };
   const rep = [], add = (item, status, now, detail, key) => { const r = { item, status, now: now || '', detail: detail || '', key }; rep.push(r); return r; };
