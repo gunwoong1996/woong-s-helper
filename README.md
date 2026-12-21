@@ -723,7 +723,7 @@
 
 </details>
 
-<details open>
+<details>
 <summary><b>📅 2026.12.18</b> — 규칙 v46 → v47</summary>
 
 <details>
@@ -740,6 +740,57 @@
 
 #### 📌 참고
 - 📌 즐겨찾기는 바꿀 필요 없어요 (v38 그대로).
+
+</details>
+
+</details>
+
+<details open>
+<summary><b>📅 2026.12.21</b> — 규칙 v47 → v48</summary>
+
+<details>
+<summary><b>🛠️ v48 패치 — "목록·사이트맵 고르기 + 못 찾던 사이트 15곳 점검"</b></summary>
+
+#### ✨ 신규
+- **🗂️ 게시판이 여러 개로 나뉜 사이트는 {categ} Gate로**
+  전체기사·RSS·사이트맵이 없고 메뉴의 게시판 주소가 같고 값만 다르면(`board.html?class=news_case`), 게시판들을 <b>{categ}</b>로 묶어 Gate 하나로 돌게 채워요. 채우기에서 {categ} 칸도 함께 채워요.
+  > 예) 일간경찰신문: `/cgi/board.html?class={categ}` (게시판 7개) + `//td[@class="td-title"]/a/@href`
+- **⬇️ 최신 기사가 맨 아래에 쌓이는 사이트맵**은 뒤에서부터 잘라요: `position()>last()-N`
+  > 예) 채널Q뉴스 sitemap-articles-1.xml: `[position()<=10]`(2024년 기사) → `[position()>last()-10]`(최신 기사)
+- **🔀 기사가 다른 하위 도메인에 있으면 그 주소로 다시 분석**
+  > 예) 재경일보: www.jkn.co.kr → news.jkn.co.kr 기준으로 분석하고, 미디어 URL·허용 도메인을 맞추라고 알려줘요.
+- **🧾 숨은 입력칸 본문(랭크업 솔루션)**: 본문이 `<textarea id="__tmp_content__">`에 있고 스크립트가 `#article_text`로 옮기는 사이트를 알아보고, AJAX 렌더링(Article)과 함께 화면 기준 본문·기자명을 줘요.
+  > 예) 공유뉴스: content `//div[@id="article_text"]//p[…]`, author `//div[@id="article_text"]/font`, AJAX(Article) 체크
+
+#### 🎯 후보 고르기 개선
+- **📈 기사가 더 많은 쪽 우선**: RSS 1~4건 vs 목록 10건, RSS 24건 vs 전체기사 20건×5페이지처럼 차이가 크면 많은 쪽을 골라요. 담긴 기간이 하루도 안 되면 기간이 두 배 이상 긴 후보(전체 뉴스 사이트맵 등)를 먼저 골라요.
+  > 예) 세종25시: `rss.php?bo_table=news` → `/bbs/all.php?type=web&page={page}` · 재경일보: RSS 100건(약 2시간) → `news-sitemap.xml` 1000건
+- **🚫 쓰면 안 되는 사이트맵 내리기**: 기자·회사·고정 페이지 사이트맵(reporter-sitemap, companies-sitemap, sitemap-static), 월별 사이트맵(sitemap-2026-12-1.xml), 번호가 바뀌는 조각 사이트맵(news-sitemap-ko-1313.xml)은 달이나 번호가 바뀌면 수집이 멈춰서 뒤로 밀어요.
+- <b>🌐 언어 경로가 붙은 사이트(/ko-kr/articles)</b>의 기사 목록도 찾아요. `/ko-kr/articles`, `?category=…` 같은 목록 주소를 기사로 잘못 보던 문제도 고쳤어요.
+  > 예) AI교육투데이·넥스트팀뉴스: RSS 1~4건 → `/ko-kr/articles` 목록 10건
+- **🔗 블로그형(Blogger) 기사 주소** `/2026/12/043.html`과 `news.php?number=52685` 같은 주소도 기사로 알아봐요.
+  > 예) 양주시민방송·대한지방자치뉴스: "못 찾음" → 사이트맵·RSS로 분석
+- **🧱 id·class가 하나도 없는 표 목록**은 기사 주소 모양으로 파싱 링크를 만들어요: `//a[contains(@href,"wr_id=")]/@href`
+- **🖼️ frame 홈페이지**는 시작 페이지도 frame 안쪽 주소로 넣어요 (크롤러는 frame을 따라가지 않아요).
+  > 예) 한반도투데이: `http://hbdtoday.com/` → `/h/pview.html?idx=28`. 기사 주소가 아닌 메뉴(`pview.html?idx=4&zcd=A`)를 기사로 잡던 문제도 고쳤어요.
+
+#### 🐛 추출정보 수정
+- **📰 title**: 모든 기사에서 같은 값(매체명·페이지 제목)은 제목으로 쓰지 않아요. class 없는 `<h2>` 제목, KBoard `div.kboard-title`도 찾아요.
+  > 예) 일간경찰신문 og:title "일간경찰신문" → `//div[@class="view-head"]/h2` · U데일리 `h1.entry-title`("Sports / 스포츠") → `//div[@class="kboard-title"]`
+- **🕒 inserted**: 모든 기사에서 같은 옛날 날짜(하단 "등록번호 … (2017.3.14)")는 쓰지 않고, class 없는 칸은 이름표로 골라요: `//td[contains(text(),"기사게재일")]`. RSS의 "… KST" 날짜도 읽어요.
+- **👤 author**: 매체명("한반도투데이")·"관리자"는 기자명으로 쓰지 않아요. 같은 경로가 페이지 앞쪽 다른 칸을 먼저 가리키면(크롤러는 첫 값을 씀) 쓰지 않아요.
+- **🏷️ category**: "정승호 기자" 같은 기자명 칸, "홈"은 카테고리로 쓰지 않아요.
+  > 예) 영남문화채널 `//li[@class="re_text"]/strong` → 비움
+- **📄 content**
+  - 기사마다 `<p>`·`<br>` 글자·`<div>` 구조가 섞인 사이트는 추가로 받은 기사(목록 전체에서 고르게 6건)까지 보고 빠지는 갈래를 함께 잡아요. 사진 바로 아래 짧은 줄(사진 설명)은 빼요.
+  - `<span>`·`<br>`·`<div>`가 섞인 본문은 본문 상자 이름(article-prose, article-body…)으로 잡고, 겹쳐 있으면 가장 안쪽 상자를 써요. 사이드바 기사 목록을 본문으로 잡던 문제를 고쳤어요.
+    > 예) 채널Q뉴스: `//div[contains(@class,"min-w-0")]/div[2]`(사이드바 제목) → `//div[contains(@class,"article-prose")]`
+  - `//div[@id="x"]//p`에 `<br>` 글자를 함께 잡을 때 상자 바로 아래 글자만 잡아요 (전엔 `//text()`라 단락이 두 번·편집인 줄까지 들어왔어요).
+  - 본문 끝 "※ 이 기사는 ○○에서 배포한 <b>보도자료를 바탕으로</b> 작성했습니다." 줄을 빼요.
+
+#### 📌 참고
+- 📌 <b>즐겨찾기를 다시 끌어다 놓아 주세요</b> ({categ} 칸 채우기가 추가돼 붙여넣기 v38 → v48).
+- 프린팅코리아는 기사에 게재 날짜가 없어(연도만 표시) "날짜가 기사에 없음" 대상이에요. 뉴스에이드는 봇 확인(403) 화면이 먼저 나오고 최신 기사가 2026.04.05라 차단 대응 정책·주기 기준을 확인하세요.
 
 </details>
 
