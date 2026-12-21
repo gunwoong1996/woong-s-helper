@@ -1,4 +1,4 @@
-/* rules-version: 52 */
+/* rules-version: 53 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2138,10 +2138,13 @@ const FILLER_SRC = String(async function () {
       const b = baseOf(); if (!b) return;
       const now = flat(current()), diffs = [];
       Object.keys({ ...b.v, ...now }).forEach(k => { const h = (b.v[k] || '').trim(), u = (now[k] || '').trim(); if (h !== u) diffs.push({ item: k, helper: h, saved: u }); });
-      const log = ls.get(LOGK, []);
-      log.push({ crawler: CID, media: b.media || mediaHost, filled: new Date(b.ts + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs });
+      // 같은 📌 채우기에서 여러 번 저장하면(저장 → 데이터 확인 → author 추가 → 다시 저장) 기록을 새로 쌓지 않고 그 기록을 최신 상태로 고친다
+      const log = ls.get(LOGK, []), filled = new Date(b.ts + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+      const rec = { crawler: CID, media: b.media || mediaHost, filled, saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs, fillTs: b.ts };
+      const i = log.findIndex(r => r.crawler === CID && r.fillTs === b.ts);
+      if (i >= 0) { rec.saves = (log[i].saves || 1) + 1; log[i] = rec; } else log.push(rec);
       ls.set(LOGK, log.slice(-1000));
-      const all = ls.get(BASEK, {}); delete all[CID]; ls.set(BASEK, all); // 한 번 기록하면 끝 (다음에 📌로 다시 채우면 새로 기억)
+      const all = ls.get(BASEK, {}); if (all[CID]) { all[CID].saved = Date.now(); ls.set(BASEK, all); } // 📌로 채운 값은 남겨 두어 나중에 고쳐 저장해도 비교 (다음에 📌로 다시 채우면 새로 기억)
       const lg = P && P.querySelector('.logline'); if (lg) lg.textContent = '📝 수정 기록 남김 (' + (diffs.length ? '바뀐 항목 ' + diffs.length + '개' : '바뀐 것 없음') + ')';
     } catch (e) { }
   }
@@ -2212,7 +2215,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v52';
+const FILLER_VER = 'v53';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
