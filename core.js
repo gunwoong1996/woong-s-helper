@@ -1,4 +1,4 @@
-/* rules-version: 60 */
+/* rules-version: 61 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -640,15 +640,19 @@ function refineContent(sel, samples, more) {
   const conds = [], found = [];
   const covered = new Set();
   // 지침(관련 기사·자료 출처 제외): "※ 참고자료", "참고문헌", "References" 같은 제목 줄이 나오면 그 줄부터 끝까지 본문이 아니다
-  const REF_HEAD = /^[※*■□▶▷●○◆◇\-\[\(<〈【\s]*(참고\s?자료|참고한\s?자료|참고\s?문헌|참고\s?링크|참고\s?사이트|References?|Sources?)\s*[\]\)>〉】:：]?\s*$/i;
-  const refPer = sel.nodes.map(ns => ns.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()));
-  const refHead = refPer.flat().find(t => t && t.length < 20 && REF_HEAD.test(t));
+  //   "관련기사 링크", "관련 기사", "추천 기사", "함께 보면 좋은 기사" 제목 줄도 같다 → 그 아래 링크 주소 줄·링크 미리보기 상자까지 모두 뺀다 (예: 믜디일보 sharimanzu.today)
+  const REF_HEAD = /^[※*■□▶▷●○◆◇\-\[\(<〈【\s]*(참고\s?자료|참고한\s?자료|참고\s?문헌|참고\s?링크|참고\s?사이트|References?|Sources?|관련\s?기사(?:\s?(?:링크|보기|목록|더\s?보기))?|관련\s?링크|참고\s?게재(?:\s?및\s?링크)?|추천\s?기사|함께\s?(?:보면\s?좋은|읽을|볼\s?만한)\s?기사)\s*[\]\)>〉】:：]?\s*$/i;
+  const refPer = sel.nodes.concat((more || []).map(s => xp(s.doc, sel.xpath).nodes)).map(ns => ns.map(n => (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/\s+/g, ' ').trim()));
+  const refHeads = [...new Set(refPer.flat().filter(t => t && t.length < 20 && REF_HEAD.test(t)))];
+  const refHead = refHeads[0];
   if (refHead) {
-    const tok = refHead.match(REF_HEAD)[1];
+    // 기사마다 제목 줄이 다르면(예: "참고 게재 및 링크" / "관련기사 링크") 나온 것을 모두 조건에 넣는다
+    const toks = [...new Set(refHeads.map(h => h.match(REF_HEAD)[1]))];
     const sib = tail === 'p' ? 'p' : 'text()';
-    conds.push(`((contains(.,"${tok}") and string-length(.)<20) or preceding-sibling::${sib}[contains(.,"${tok}") and string-length(.)<20])`);
-    found.push(`${tok} 제목 줄과 그 아래 전부: "${refHead}"`);
-    refPer.forEach(ts => { const i = ts.findIndex(t => t && t.length < 20 && t.includes(tok)); if (i >= 0) ts.slice(i).forEach(t => t && covered.add(t)); });
+    const one = toks.map(tok => `contains(.,"${tok}")`), any = one.length > 1 ? '(' + one.join(' or ') + ')' : one[0];
+    conds.push(`((${any} and string-length(.)<20) or preceding-sibling::${sib}[${any} and string-length(.)<20])`);
+    found.push(`${toks.join('·')} 제목 줄과 그 아래 전부: "${refHeads.join('", "')}"`);
+    refPer.forEach(ts => { const i = ts.findIndex(t => t && t.length < 20 && toks.some(tok => t.includes(tok))); if (i >= 0) ts.slice(i).forEach(t => t && covered.add(t)); });
   }
   // 본문 끝 표기는 기사마다 붙었다 안 붙었다 하므로, 샘플 3건 + 추가로 받은 기사까지 보고 찾는다
   const moreTexts = (more || []).flatMap(s => xp(s.doc, sel.xpath).vals).filter(Boolean);
@@ -860,6 +864,20 @@ function refineContent(sel, samples, more) {
     }
     notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 ${useBr.length > 1 ? '세 줄로' : '두 줄로'} 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extras.slice(0, useBr.length).join(' , ')} (그 줄에서 "${tok}" 뒤 본문만)`);
   } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
+  // <div> 갈래가 있으면, 본문 상자 바로 아래의 추천·투표·링크 미리보기·공유 상자는 뺀다
+  //   예) 믜디일보: <div class="vote-container">"0 0"</div>, <div class="oglink-container">(관련기사 미리보기)
+  {
+    const CHROME_DIV = /vote|like|share|sns|relat|oglink|recommend|banner|(^|[_-])ad($|[_-])|advert|copyright|reporter|byline|journalist|comment|subscribe/i;
+    const divX = `${contT}/div`, isDiv = x => x === divX || x.startsWith(divX + '[');
+    if (xpath.split(' | ').some(isDiv)) {
+      const cls = [...new Set(samples.concat(more || []).flatMap(s => xp(s.doc, divX).nodes.flatMap(n => (n.getAttribute('class') || '').split(/\s+/).filter(c => c && CHROME_DIV.test(c) && !/"/.test(c)))))];
+      if (cls.length) {
+        const pr = '[not(' + cls.map(c => `contains(@class,"${c}")`).join(' or ') + ')]';
+        xpath = xpath.split(' | ').map(x => isDiv(x) ? x + pr : x).join(' | ');
+        notes.push(`본문 상자 안의 ${cls.join('·')} 상자(투표·링크 미리보기 등)는 뺐습니다.`);
+      }
+    }
+  }
   return { xpath, notes, extra: extras[0] || null, extras };
 }
 // 본문 영역 전체를 잡을 때: 단락 단위로 뺄 수 없으니 섞인 항목만 알려 준다
