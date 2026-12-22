@@ -1,4 +1,4 @@
-/* rules-version: 58 */
+/* rules-version: 59 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -553,7 +553,12 @@ function pickField(field, cands, samples) {
 // [이름, 감지 정규식(단락 텍스트), XPath 조건, 짧은 단락에만 적용할 최대 길이]
 const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
-  ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, t => `contains(.,"${(t.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]}")`, 150],
+  // 저작권 표기로 시작하는 단락은 길어도 뺀다 (뒤에 "제보 및 문의: (이메일 보호 스크립트)"가 붙어 길어진 경우, 예: 복음기도신문 "<저작권자 ⓒ … 출처를 기재하고 사용하세요.> 제보 및 문의: …")
+  ['저작권 줄', /^\s*[<\[(〈]?\s*(저작권자|Copyright|[ⓒ©])/i, t => `starts-with(.,"${t.trim().match(/^[<\[(〈]?\s*(저작권자|Copyright|[ⓒ©])/i)[0]}")`, 0],
+  // 기사마다 문구가 달라도(무단 전재 / 저작권자) 나온 낱말을 모두 조건에 넣는다
+  ['재배포 금지·저작권', /무단\s?전재|재배포\s?금지|저작권자|Copyright|^\s*[<\[(〈]?\s*[ⓒ©]/i, (t, hits) => { const ks = [...new Set((hits || [t]).map(h => (h.match(/무단|재배포|저작권자|Copyright|[ⓒ©]/i) || ['무단'])[0]))]; return ks.length > 1 ? '(' + ks.map(k => `contains(.,"${k}")`).join(' or ') + ')' : `contains(.,"${ks[0]}")`; }, 150],
+  // "제보 및 문의: …", "기사제보: …" 안내 줄 (뒤에 이메일 보호 스크립트가 붙어 길 수 있음)
+  ['제보 안내', /^(기사\s?)?제보\s?(및\s?문의|하기|안내|메일)?\s?[:：|]/, t => `starts-with(.,"${t.trim().match(/^(기사\s?)?제보/)[0]}")`, 0],
   ['출처·참조 줄', /^\*\s?\S.{2,250}(참조|인용|발췌|재구성)\.?\s*$/, 'starts-with(.,"*") and string-length(.)<251', 0],
   ['취재·편집 크레딧', /^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/, t => `starts-with(.,"${t.match(/^(기자|취재|글|사진|영상|편집|기획|촬영|그래픽|디자인|카피\s?에디터|에디터|취재\s?지원)\s?[:：]/)[0]}")`, 0],
   ['제작 지원 문구', /(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/, t => `contains(.,"${t.match(/(지원을?\s?받아|후원을?\s?받아|지원으로|후원으로)\s?(제작|작성|취재|보도)/)[0]}")`, 150],
@@ -815,6 +820,24 @@ function refineContent(sel, samples, more) {
       const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
       extras.push(ex);
       notes.push(`본문 단락 끝에 ${what}("${hit.match(re)[0].trim()}")가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
+    }
+  }
+  // 지침(본문 마지막 xxx미디어·출처 표기 제외): 마지막 단락 끝에 붙은 "[매체명]" 출처 꼬리는 단락째 빼지 않고 그 앞 본문만 살린다
+  //   예) 복음기도신문 "…응답하지 않았다. [복음기도신문]", "…요청했다”고 말했다. [연합뉴스]" (기사마다 매체가 달라 나온 이름을 모두 넣는다)
+  if (tail === 'p') {
+    const BR = /\s(\[[가-힣A-Za-z0-9·&\s]{1,15}(뉴스|신문|일보|통신|방송|미디어|타임즈|저널|매거진|News|TV)\])\s*$/;
+    const site = siteNameOf(samples), labs = [];
+    samples.concat(more || []).forEach(s => xp(s.doc, cont + '/p').nodes.forEach(n => {
+      const t = n.textContent.replace(/\s+/g, ' ').trim(); if (t.length <= 40) return;
+      const m = t.match(BR); const l = m ? m[1] : (site && t.endsWith(' [' + site + ']') ? '[' + site + ']' : null);
+      if (l && !labs.includes(l) && !/"/.test(l) && !conds.some(c => c.includes(l))) labs.push(l);
+    }));
+    if (labs.length) {
+      const pred = labs.map(l => `contains(.,"${l}")`).join(' or ');
+      const esc0 = (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      xpath = xpath.startsWith(cont + '/p[not(') ? xpath.replace(new RegExp('^' + esc0 + '\\[not\\('), `${cont}/p[not(${pred} or `) : xpath.replace(new RegExp('^' + esc0), `${cont}/p[not(${pred})]`);
+      labs.forEach(l => extras.push(`substring-before(${cont}/p[contains(.,"${l}")],"${l}")`));
+      notes.push(`본문 마지막 단락 끝에 출처 표기(${labs.join(', ')})가 붙은 기사가 있어 content를 ${labs.length}줄 더 입력하세요 → ${labs.map(l => `substring-before(${cont}/p[contains(.,"${l}")],"${l}")`).join(' , ')} (그 단락에서 출처 앞 본문만). 다른 매체 이름이 붙는 기사는 그 줄만 남을 수 있으니 데이터에서 확인하세요.`);
     }
   }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
@@ -1579,6 +1602,18 @@ function tidyFields(R, samples) {
       const ok = [...cands].sort((a, b) => a.length - b.length).find(x => addrs(x).every(a => a.length === 1));
       if (ok) { em.sel = { ...em.sel, xpath: ok, per: samples.map(s => xp(s.doc, ok).vals) }; em.notes = [...(em.notes || []), '페이지의 이메일 링크를 모두 잡으면 하단 대표 메일 등 여러 주소가 들어와, 기자 이메일 칸 한 곳으로 좁혔습니다.']; }
     }
+  }
+  // 기자명이 워드프레스 계정 이름(소문자 영문 "lordlove", "gospel &#038; prayer")뿐이면 기자명이 아니다 (예: 복음기도신문) → 비운다
+  const aw = F('author');
+  if (aw) {
+    const v = samples.map(s => (xp(s.doc, aw.sel.xpath).vals[0] || '').trim()).filter(Boolean);
+    if (v.length && v.every(x => /&#0?\d+;/.test(x) || (/^[a-z0-9._\s-]+$/.test(x) && !/[가-힣A-Z]/.test(x)))) { aw.notes = [`기자명 비움 → ${aw.sel.xpath.length > 80 ? 'ld+json author' : aw.sel.xpath}가 "${v[0]}"처럼 사이트 계정 이름(소문자 영문)이라 기자명이 아닙니다.`]; aw.sel = null; aw.why = ['기사 화면에 기자명이 없습니다.']; }
+  }
+  // 카테고리로 이전/다음 글 이동 링크("Prev", "Next", "이전글")를 잡았으면 카테고리가 아니다 (예: 복음기도신문 elementor-post-navigation__prev) → 비운다
+  const cn = F('category');
+  if (cn) {
+    const v = samples.map(s => (xp(s.doc, cn.sel.xpath).vals[0] || '').trim());
+    if (/navigation|[_-]prev|[_-]next|pager|paging/i.test(cn.sel.xpath) || (v.filter(Boolean).length && v.filter(Boolean).every(x => /^(prev|next|previous|이전\s?글?|다음\s?글?)$/i.test(x)))) { cn.notes = [`카테고리 비움 → ${cn.sel.xpath}는 이전/다음 글 이동 링크("${v[0]}")라 카테고리가 아닙니다.`]; cn.sel = null; cn.why = ['기사 화면에 카테고리가 없습니다.']; }
   }
   // 기자명이 모든 기사에서 같은 고정값(편집국·편집부·매체명, meta author의 제작사 표기 "이병석, neue interactive, neu.kr")이면
   //   기사마다 실제 작성자가 나오는 곳(작성자 링크 rel=author·/author/ 주소, 기자 칸)을 찾는다 (예: 팩토스미디어 meta "팩토스미디어 편집국" → 작성자 링크 "박서연")
