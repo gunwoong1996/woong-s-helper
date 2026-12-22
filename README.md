@@ -908,7 +908,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.22</b> — 규칙 v54 → v61</summary>
+<summary><b>📅 2026.12.22</b> — 규칙 v54 → v62</summary>
 
 <details>
 <summary><b>🩹 v55 패치 — "빨리 받으면 막는 사이트"</b></summary>
@@ -1037,6 +1037,31 @@
   - 기사마다 제목 줄이 다르면 나온 것을 모두 조건에 넣어요. 추가로 받은 기사에만 있는 제목 줄도 찾아요.
 - **🗳️ 본문 상자 안의 투표·미리보기 상자 빼기**: content에 `/div` 갈래가 있을 때, `vote-container`("0 0")·`oglink-container`·공유·추천 같은 이름의 상자는 빼요.
   > 예) 믜디일보(sharimanzu.today): 관련기사 주소 줄·미리보기·"0 0"이 모두 빠짐.
+
+#### 📌 참고
+- 📌 즐겨찾기는 v60 그대로예요 (다시 끌어다 놓을 필요 없음).
+
+</details>
+
+<details>
+<summary><b>✨ v62 패치 — "K-Study Times · 신앙신보"</b></summary>
+
+#### 🐛 못 찾던 원인과 수정
+- **🔗 날짜 경로 + 영문 제목 주소를 기사로**: `/news/visa/2026/12/k-eta-data-breach-…?lang=ko`처럼 `.html` 없이 년/월 뒤에 긴 제목이 붙은 주소를 기사로 알아봐요. 전에는 RSS가 기사 0건으로 버려지고 고정 페이지가 섞인 sitemap.xml을 골랐어요.
+- **🌐 언어판 값은 비교 제외키에 넣지 않기**: `lang`·`hl`·`locale` 값은 같은 기사의 언어판을 구분하는 값이라 비교 제외키에서 빼요.
+- **🧩 빌드 해시가 붙은 class**: `article_body__W0OB2`처럼 class 뒤에 해시가 붙는 사이트(Next.js 등)는 다시 배포하면 해시가 바뀌어요. 그래서 `contains(@class,"article_body__")`로 바꿔 줘요 (title~email, 파싱 링크 모두).
+- **🕐 `<time>`이 여러 개면 기사 칸으로 좁히기**: `//time/@datetime`이 옆 최신기사 목록의 시간을 잡을 수 있어, 기사 정보 칸의 첫 `<time>`으로 좁혀요 (`//div[contains(@class,"article-meta_row__")]/time[1]/@datetime`).
+- **✂️ 구분선(`<hr>`) 아래 출처 줄 빼기**: 본문 상자 안 `<hr>` 아래가 출처·기준·기자·메일 같은 짧은 꼬리면 그 아래를 모두 빼요 (`[not(preceding-sibling::hr)]`).
+- **📋 본문 목록(`<ul>`·`<ol>`)도 함께**: 본문 상자 바로 아래 번호·점 목록이 기사 내용이면 같이 잡아요. 메뉴·관련기사·태그 목록은 빼요.
+- **👤 `<a>`로 된 기자 이름 칸**: class에 author가 들어간 링크(`a.article-meta_authorLink`)도 기자명 후보로 봐요.
+- **🗂️ class에 category가 들어간 한글 분류 칸**: 다른 방법으로 못 찾으면 `span.article-meta_category`("비자") 같은 칸을 카테고리로 잡아요.
+- **📧 기사 아래 `<footer>` 안의 기자 칸 메일**: 같은 메일이 기자 칸과 하단에 두 번 나오면 기자 칸 한 곳(`p.article_pressByline`)으로 좁혀요. class의 대소문자(`pressByline`)도 구분하지 않아요.
+  > 예) K-Study Times: RSS `/rss.xml`, 고유키·제외키 없음, author `//a[contains(@class,"article-meta_authorLink__")]`, content `…/p | …/ul | …/ol` (hr 아래 제외), category `//span[contains(@class,"article-meta_category__")]`, email `//p[contains(@class,"article_pressByline__")]/a/@href`
+- **📰 호(號)별 모아보기 주소는 기사 아님**: `/weekly/2671/`, `/issue/45`, `/vol/12` 같은 호 목록 주소와 `weekly-issues.xml` 같은 호별 사이트맵은 기사 목록으로 고르지 않아요.
+- **📚 워드프레스 피드 여러 쪽**: `/feed/` 한 쪽이 이틀치도 안 되면(한 주치를 몰아서 올리는 주간지), 지난 호까지 들어오도록 `/feed/?paged={page}` Gate로 1~N쪽을 받아요.
+- **📅 지면 발행일보다 실제 게시 시각**: 화면 날짜가 ld+json `datePublished`보다 하루 이상 늦으면(지면 발행 예정일) 실제 게시 시각을 써요. ld+json 스크립트가 여러 개면 `[contains(.,"datePublished")]`로 골라요.
+- **🖼️ 워드프레스 사진 설명 상자**: 본문 상자 안에 `wp-caption`이 있으면 `//p`로 넓히지 않아요 (사진 설명이 들어오지 않게).
+  > 예) 신앙신보: Gate `https://theweekly.co.kr/feed/?paged={page}` 1~3, inserted `substring(substring-after(//script[@type="application/ld+json"][contains(.,"datePublished")],"datePublished"),4,25)`, content `//div[@id="single_content"]/p`
 
 #### 📌 참고
 - 📌 즐겨찾기는 v60 그대로예요 (다시 끌어다 놓을 필요 없음).
