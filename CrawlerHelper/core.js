@@ -1,4 +1,4 @@
-/* rules-version: 55 */
+/* rules-version: 56 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1335,6 +1335,19 @@ async function analyze(input, progress, hop) {
   LOG(`기사 ${idxs.length}건 내려받아 추출정보 검증`);
   const samples = (await pool(idxs.map(i => arts[i]), 3, async u => { const r = await api(u); return { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }; })).filter(s => s && s.doc && s.status === 200);
   if (!samples.length) throw new Error('기사 페이지를 열지 못했습니다.');
+  // 자체 기사가 없는 사이트(채널 안내·회사 소개): 고른 목록이 공지사항이고, 첫 화면 뉴스 링크는 다른 사이트로 연결 (예: YTN DMB → www.ytn.co.kr)
+  {
+    const noticeLike = /notice|공지|faq|qna/i.test([best.startUrl, best.xpath || '', ...samples.map(s => s.url)].join(' '));
+    const ext = {}; homeDoc.querySelectorAll('a[href]').forEach(a => { const u = abs(a.getAttribute('href'), fin.href); if (!u || classifyUrl(u) !== 'article') return; try { const h = new URL(u).host; if (noWww(h) !== noWww(homeHost)) ext[h] = (ext[h] || 0) + 1; } catch (e) { } });
+    const extN = Object.values(ext).reduce((a, b) => a + b, 0), extTop = Object.entries(ext).sort((a, b) => b[1] - a[1]).slice(0, 3).map(e => e[0]);
+    if (noticeLike || (extN >= 5 && extN > 2 * best.articleLinks.length)) R.warns.push(`자체 기사가 없는 사이트일 수 있습니다: ${noticeLike ? '고른 목록이 공지사항(notice)입니다' : ''}${noticeLike && extN >= 5 ? ', ' : ''}${extN >= 5 ? `첫 화면의 뉴스 링크 ${extN}건이 다른 사이트(${extTop.join(', ')})로 연결됩니다` : ''}. 수집 대상이 맞는지 확인하고, 아니면 비활성 또는 24시간(작업안함)으로 두세요.`);
+  }
+  // AI로 쓴 기사 안내문이 있으면 콘텐츠 구분 판단에 참고하도록 알린다 (예: TCG뉴스 "이 기사는 AI의 도움을 받아 … 작성했습니다")
+  {
+    const AIRE = /AI의?\s?도움을\s?받아[^.。]{0,40}작성|AI가\s?(작성|생성)한|인공지능\(?AI\)?(으로|이|가)\s?(작성|생성)|생성형\s?AI(를|로)\s?(활용|이용)해?\s?작성|AI\s?(작성|생성)\s?기사/;
+    const hit = samples.map(s => (s.doc.body ? s.doc.body.textContent : '').replace(/\s+/g, ' ').match(AIRE)).filter(Boolean);
+    if (hit.length) { R.aiWritten = true; R.warns.push(`AI로 작성한 기사라는 안내가 있습니다 (기사 ${hit.length}/${samples.length}건, 예: "…${hit[0][0].slice(0, 40)}…"). 콘텐츠 구분 판단에 참고하세요.`); }
+  }
   R.samples = samples.map(s => s.url);
 
   // 고유키/비교제외키
@@ -1472,7 +1485,7 @@ function tidyFields(R, samples) {
     const inBody = (cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); }))
       || nodes.some(ns => ns.some(n => n.closest && n.closest('[class*="journalist"],[class*="reporter"],[class*="byline"],[class*="writer"],[class*="author"],[id*="reporter"],[id*="writer"]'))); // 기자 칸 안의 이메일도 기사 이메일로 본다
     if (!inBody && new Set(vals).size === 1 && nodes.every(ns => ns.length) && (inFoot || nodes.every(ns => ns.every(n => fbInChrome(n))))) {
-      e0.notes = [`하단(푸터)의 대표 메일(${(vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0]})뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
+      e0.notes = [`대표 메일만 있어 email 비움 → 하단(푸터)의 ${(vals[0].match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0]}뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
     }
   }
   // 이메일 XPath가 페이지의 mailto를 모두 잡아(제목 아래·기자 칸·하단 대표 메일) 주소가 여러 개 들어오면, 기자 이메일 한 곳만 가리키는 경로로 좁힌다
@@ -1499,6 +1512,26 @@ function tidyFields(R, samples) {
         if (fo) { fo.sel = { ...ca.sel, per: samples.map(s => xp(s.doc, ca.sel.xpath).vals) }; delete fo.why; fo.notes = ['기자 이름 칸입니다 (바로 뒤 칸은 "' + pairs[0][1] + '" 같은 직함). 직함이 따로 있어 "직책 없는 언론인 맵핑 허용"을 체크하세요.']; }
         ca.notes = ['기자 이름 칸이라 카테고리에서 뺐습니다.']; ca.sel = null; ca.why = ['기사 화면에서 카테고리를 찾지 못했습니다.'];
       }
+    }
+  }
+  // 카테고리: meta 분류("경북뉴스")가 화면 위치 표시(홈 > 경북뉴스 > 경상북도) 안에 있고 그 뒤에 더 구체적인 분류가 있으면 그쪽을 쓴다 (예: 팩트코어뉴스)
+  const cg = F('category');
+  if (cg && /^\/\/meta/.test(cg.sel.xpath)) {
+    const navs = new Map();
+    samples.forEach((s, i) => {
+      const mv = (xp(s.doc, cg.sel.xpath).vals[0] || '').trim(); if (!mv) return;
+      s.doc.querySelectorAll('[class],[id]').forEach(el => {
+        const nm = (el.getAttribute('class') || '') + ' ' + (el.id || ''); if (!/section|location|breadcrumb|crumb|navi|path|loc_|_loc|cate/i.test(nm) || fbInChrome(el)) return;
+        const as = [...el.querySelectorAll(':scope > a, :scope > span > a, :scope > li > a')].map(a => a.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        const k = as.indexOf(mv); if (k < 0 || k === as.length - 1 || as[as.length - 1].length > 20) return;
+        const p = fbPath(el); if (!p) return; const x = `${p}/a[last()]`;
+        if (!navs.has(x)) navs.set(x, 0); navs.set(x, navs.get(x) + 1);
+      });
+    });
+    const best2 = [...navs].sort((a, b) => b[1] - a[1])[0];
+    if (best2 && best2[1] >= Math.ceil(samples.length / 2)) {
+      const x = best2[0], per = samples.map(s => xp(s.doc, x).vals.slice(0, 1));
+      if (per.filter(v => v.length && VALID.category(v)).length >= Math.ceil(samples.length / 2)) { const old = cg.sel.xpath; cg.sel = { ...cg.sel, xpath: x, per }; cg.notes = [...(cg.notes || []), `화면 위치 표시의 마지막 분류라 meta 분류(${old})보다 구체적입니다.`]; }
     }
   }
   // 게재시간 값 가운데 "KST"가 끼어 있으면(2026-12-18KST13:34:09) 공백으로 바꿔 준다 (예: 아미나 스킨 itemprop datePublished)
@@ -2013,6 +2046,7 @@ function cycleAndMemo(R) {
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.');
   const src = c.type === 'gate' ? `${c.startUrl.replace(R.origin, '')} Gate ${c.categs ? `{categ} ${c.categs.length}개(${c.categs.join(', ')})` : `1~${c.pages}페이지`}` : `${c.startUrl.replace(R.origin, '')} ${c.N}건${c.coverDays ? `(약 ${Math.max(1, Math.round(c.coverDays))}일치)` : ''}`;
   const extra = R.fields.flatMap(f => f.notes.filter(n => /직책 없는|cfemails|UTC|GMT|대표 메일|div입니다/.test(n)).map(n => n.split(/[.(→]/)[0].trim())).filter((v, i, a) => a.indexOf(v) === i);
+  if (R.aiWritten) extra.push('AI 작성 기사(안내문 표기)');
   R.memo = `${today} 신규 등록. ${R.cms[0] || '자체 CMS'}, ${src}${R.uniqueKey ? ', 고유키 ' + R.uniqueKey : (R.keyNote ? ', ' + R.keyNote : '')}${R.excludeKeys.length ? ', 비교 제외키 ' + R.excludeKeys.join('·') : ''}${R.ajax ? ', AJAX(Article) 필요' : ''}.${extra.length ? ' ' + extra.join(', ') + '.' : ''} ${rate ? (rate < 1 ? '하루 1건 미만.' : `하루 약 ${Math.round(rate)}건.`) : ''}`.trim();
 }
 
@@ -2343,6 +2377,21 @@ async function checkCrawler(job, progress) {
     return out;
   }
   if (C.userAgent && C.userAgent.trim() && C.userAgent.trim() !== DEFAULT_UA) { window.__UA = C.userAgent.trim(); P(`크롤러에 설정된 User Agent "${window.__UA}"로 접속합니다`); }
+  // 입력값 오타 검사: 주소 앞에 한글·공백이 붙거나("ㅁhttps://…") 주소가 두 번 들어간 경우, 지침에 맞지 않는 User Agent
+  {
+    const bad = [];
+    [...(C.startUrls || []), C.urlPattern || ''].filter(Boolean).forEach(u => {
+      if (/^\s|\s$/.test(u)) bad.push(`"${u.trim()}" 앞뒤에 공백`);
+      else if (!/^https?:\/\//i.test(u)) bad.push(`"${u}"가 http로 시작하지 않음${/^[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(u) ? ' (한/영 전환 오타로 한글이 붙은 것 같음)' : ''}`);
+      else if (/https?:\/\/.*https?:\/\//i.test(u)) bad.push(`"${u}"에 주소가 두 번 들어감`);
+      else if (/\s/.test(u)) bad.push(`"${u}" 중간에 공백`);
+    });
+    if (bad.length) add('시작 페이지 입력값', 'bad', '', bad.join(' / ') + ' → 칸을 비우고 주소를 다시 붙여 넣으세요.', 'input');
+    const ua = (C.userAgent || '').trim();
+    if (ua && /Mozilla|Chrome\/|Safari\/|Edg\/|Firefox\//i.test(ua)) add('User Agent', 'bad', ua, '브라우저 User Agent는 지침상 쓰지 않습니다. 뉴스와이어를 알 수 있는 값(기본값 KoreaNewswire (+https://www.newswire.co.kr), news_wire, korea_newswire)으로 바꾸세요.', 'ua');
+    else if (ua && !/newswire|뉴스와이어/i.test(ua.replace(/[\s_-]/g, ''))) add('User Agent', 'warn', ua, '뉴스와이어를 알 수 있는 값이 아닙니다. 지침의 허용 값으로 바꾸세요.', 'ua');
+    else if (ua && ua !== DEFAULT_UA) add('User Agent', 'warn', ua, '기본값이 아닙니다. 차단 때문에 바꿨다면 변경 사유와 날짜를 관리자 메모에 남기세요. 차단이 없는 사이트면 기본값으로 돌리세요.', 'ua');
+  }
 
   // 1) 시작 페이지 → 파싱 링크
   P('시작 페이지 접속');
