@@ -1383,6 +1383,9 @@ async function analyze(input, progress, hop) {
        '\n· 브라우저로는 열리면 User Agent 차단일 가능성이 큽니다 → 오른쪽 위 User Agent를 바꿔 다시 분석해 보세요.' +
        '\n· 뉴스와이어를 알 수 있는 값이 모두 막히면 서버가 봇을 통째로 막는 것이라, 임의로 우회하지 말고 담당자에게 보고하세요 (차단 대응 정책).') +
       '\n· 통과한 User Agent를 실제 크롤러에 쓰려면 승인 후 변경하고 사유·날짜를 관리자 메모에 남기세요.';
+    else if (st >= 500) why = `\n\n사이트 서버 오류(${st})입니다. 사이트 자체 장애일 수 있으니 브라우저로도 열어 보고, 장애라면 크롤링 주기를 24시간으로 바꾸고 메모에 남긴 뒤 다시 확인하세요 (장애 대응 순서).`;
+    else if (/x509|certificate|tls|ssl|handshake/i.test(home.err || '')) why = '\n\n보안 인증서(SSL) 문제로 접속하지 못했습니다. 브라우저로는 열린다면 사이트가 중간 인증서를 빠뜨린 경우가 많습니다 → 크롤러도 같은 이유로 실패할 수 있으니 http 주소로 열리는지 확인하고, 안 되면 사이트 담당자나 개발팀에 문의하세요.';
+    else if (/timeout|timed out|deadline|시간 초과/i.test(home.err || '')) why = '\n\n응답 시간이 초과됐습니다. 사이트가 느리거나 접속을 막고 있을 수 있습니다. 잠시 후 다시 시도하고, 브라우저로도 느리면 사이트 장애로 보고 주기를 늘려 주세요.';
     else if (!st) why = '\n\n응답이 없습니다. 주소(www 유무, http/https)와 사이트 장애 여부를 확인하세요.';
     throw new Error(`홈페이지 접속 실패 (${st || ''} ${home.err || ''})${why}`);
   }
@@ -1453,7 +1456,16 @@ async function analyze(input, progress, hop) {
 
   // 후보 탐색
   const paths = ['/rss/allArticle.xml', '/data/rss/news.xml', '/feed/', '/?feed=rss2', '/rss.xml', '/rss', '/sitemap.xml', '/news-sitemap.xml', '/sitemap_news.xml', '/sitemap-news.xml', '/sitemap_googlenews.xml', '/csitemap.xml', '/sitemap_index.xml', '/bbs/rss.php'];
-  const urls = [...new Set(paths.map(p => origin + p).concat(rp.sitemaps.map(s => abs(s, origin)).filter(Boolean)))];
+  // robots.txt에 사이트맵이 많이 적혀 있으면(예: 비즈니스포스트 180여 개, 하나에 수 MB) 다 받지 않고 이름으로 8개만 고른다
+  //   뉴스·최신 이름은 앞으로, 이미지·모바일·카테고리·태그 같은 이름은 뒤로
+  let robotSm = rp.sitemaps.map(s => abs(s, origin)).filter(Boolean);
+  if (robotSm.length > 8) {
+    const smScore = u => (/news|latest|recent|today|daily|rss|feed|article/i.test(u) ? 2 : 0) - (/image|video|photo|tag|cate|mobile|amp|view|page|static|none|author|member|ko-kr\/|en\//i.test(u.replace(/^https?:\/\/[^/]+/, '')) ? 2 : 0);
+    const n0 = robotSm.length;
+    robotSm = robotSm.map((u, i) => ({ u, i, sc: smScore(u) })).sort((a, b) => b.sc - a.sc || a.i - b.i).slice(0, 8).sort((a, b) => a.i - b.i).map(x => x.u);
+    LOG(`robots.txt 사이트맵 ${n0}개 중 ${robotSm.length}개만 확인`);
+  }
+  const urls = [...new Set(paths.map(p => origin + p).concat(robotSm))];
   // 홈페이지에 노출된 RSS 링크
   homeDoc.querySelectorAll('link[type*="rss"],link[type*="atom"]').forEach(l => { const u = abs(l.getAttribute('href'), origin); if (u) urls.push(u); });
   // 본문 링크로만 걸어 둔 RSS (예: <a href="/rss/">)
@@ -1958,9 +1970,15 @@ function stats(c) {
   const ds = c.dates.filter(Boolean);
   c.newest = ds.length ? Math.max(...ds) : null;
   c.oldest = ds.length ? Math.min(...ds) : null;
-  const span = c.newest && c.oldest ? (c.newest - c.oldest) / DAY : 0;
+  let span = c.newest && c.oldest ? (c.newest - c.oldest) / DAY : 0, cnt = ds.length;
+  // 아주 옛날 기사 몇 건이 섞이면(예: 비즈니스포스트 RSS 640건 중 1건이 2014년) 기간이 12년으로 잡혀 '하루 1건 미만'이 된다
+  //   → 가장 오래된 5%를 빼고 잰 기간이 전체 기간보다 훨씬 짧으면 그 기간으로 센다
+  if (ds.length >= 20) {
+    const sd = [...ds].sort((a, b) => b - a), k = Math.floor(0.95 * (sd.length - 1)), sp = (sd[0] - sd[k]) / DAY;
+    if (sp > 0 && span > 3 * sp + 1) { span = sp; cnt = k + 1; c.outliers = sd.length - cnt; }
+  }
   c.spanDays = span;
-  c.rate = ds.length > 1 && span > 0 ? ds.length / Math.max(span, 0.1) : null;
+  c.rate = cnt > 1 && span > 0 ? cnt / Math.max(span, 0.1) : null;
   c.usable = c.articleLinks.length > 0;
 }
 
@@ -2611,7 +2629,10 @@ const FILLER_SRC = String(async function () {
     const rows = (d.report || []).filter(r => r.key !== 'last');
     const rep = rows.filter(r => r.status === 'alert').map(r => '<div style="margin:3px 0;padding:4px 6px;border-left:3px solid #ef4444;background:rgba(239,68,68,.15);color:#fca5a5"><b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('')
       + rows.filter(r => r.status !== 'alert').map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>✅ 점검 결과: 바꿀 것이 없습니다</b>' + last + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
+    // 바꿀 값이 없어도 ❌ 항목(접속 실패 등)이 있으면 '문제없음'처럼 보이지 않게
+    const badRows = rows.filter(r => r.status === 'bad'), noConn = badRows.some(r => /접속 실패|접속하지 못|얻지 못했|분석하지 못했/.test(r.detail || ''));
+    const head = noConn ? '❌ 점검 결과: 사이트에 접속하지 못해 점검을 끝내지 못했습니다' : badRows.length ? '⚠️ 점검 결과: 자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요' : '✅ 점검 결과: 바꿀 것이 없습니다';
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
     try { if (d.kind === 'patch') await fillPatch(d); else await fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
     say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last +
@@ -2658,7 +2679,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v60';
+const FILLER_VER = 'v65';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3022,7 +3043,7 @@ function renderCheck(res) {
   const e = typeof esc === 'function' ? esc : (s => String(s));
   const h = `<div class="card" id="check-card"><h2>🔍 지금 크롤러 설정 점검 결과</h2><table><tr><th>항목</th><th>상태</th><th>지금 값 / 결과</th></tr>` +
     res.report.map(r => `<tr><td><b>${e(r.item)}</b></td><td><span class="pill ${pill[r.status] || 'warn'}">${icon[r.status] || r.status}</span></td><td><div class="muted" style="word-break:break-all">${e(r.now)}</div><div>${e(r.detail)}</div></td></tr>`).join('') +
-    `</table>${res.memo ? `<div style="margin-top:10px"><b>관리자 메모에 추가될 내용</b><pre class="raw" style="white-space:pre-wrap">${e(res.memo)}</pre></div>` : '<p class="muted" style="margin-top:8px">바꿀 항목이 없습니다.</p>'}</div>`;
+    `</table>${res.memo ? `<div style="margin-top:10px"><b>관리자 메모에 추가될 내용</b><pre class="raw" style="white-space:pre-wrap">${e(res.memo)}</pre></div>` : (res.report.some(r => r.status === 'bad') ? '<p style="margin-top:8px;color:#ef4444"><b>자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요.</b></p>' : '<p class="muted" style="margin-top:8px">바꿀 항목이 없습니다.</p>')}</div>`;
   out.insertAdjacentHTML('afterbegin', h);
 }
 
@@ -3036,8 +3057,8 @@ function bridgeBanner(sent, d) {
   const old = document.getElementById('bridge-banner'); if (old) old.remove();
   const box = document.createElement('div'); box.id = 'bridge-banner';
   box.className = 'alert ' + (sent ? 'ok' : 'warn');
-  const none = d.kind === 'patch' && !Object.keys(d.changes || {}).length;
-  box.innerHTML = (sent ? (none ? '📨 <b>점검 결과를 크롤러 설정 페이지로 보냈어요.</b> 바꿀 항목이 없습니다.' : '📨 <b>크롤러 설정 페이지로 결과를 보냈어요.</b> 그 페이지에서 초록 테두리 칸을 확인하고 직접 [저장]을 눌러 주세요.') :
+  const none = d.kind === 'patch' && !Object.keys(d.changes || {}).length, bad = (d.report || []).some(r => r.status === 'bad');
+  box.innerHTML = (sent ? (none ? '📨 <b>점검 결과를 크롤러 설정 페이지로 보냈어요.</b> ' + (bad ? '자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요.' : '바꿀 항목이 없습니다.') : '📨 <b>크롤러 설정 페이지로 결과를 보냈어요.</b> 그 페이지에서 초록 테두리 칸을 확인하고 직접 [저장]을 눌러 주세요.') :
     '⚠️ <b>크롤러 설정 페이지로 자동 전달이 안 됐어요.</b> 아래 [📋 결과 복사]를 누른 뒤, 크롤러 설정 페이지에서 📌를 다시 눌러 [복사한 결과 적용]을 고르세요.') +
     ' <button class="btn" type="button" id="bridge-copy" style="margin-left:8px">📋 결과 복사</button>';
   out.insertBefore(box, out.firstChild);
