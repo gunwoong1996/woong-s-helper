@@ -1,4 +1,4 @@
-/* rules-version: 59 */
+/* rules-version: 60 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2252,7 +2252,7 @@ function crawlerSettings(R) {
   return {
     src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host, lastArticle: R.lastArticle || null, lastArticleText: lastArticleText(R.lastArticle),
     // 경고(자체 기사 없음·AI 작성·봇 차단 등)를 📌 결과 창에도 보이게 report 줄로 보낸다 (📌 v53은 report 줄을 그대로 보여 줌 → 다시 끌어다 놓을 필요 없음)
-    report: (R.warns || []).map(w => ({ item: '주의', status: 'warn', now: '', detail: w, key: 'warn' })),
+    report: (R.warns || []).map(w => ({ item: '🚨 주의', status: 'alert', now: '', detail: w, key: 'warn' })), // 사이트 경고는 빨간 줄(alert)로 — 추출정보 '⚠️ 확인'과 구분
     spiderTypeID: gate ? '2' : '1',
     startUrl: gate ? '' : b.startUrl,
     urlPattern: gate ? b.startUrl : '', startNo: gate ? '1' : '', endNo: gate ? String(b.pages || 1) : '', categs: gate && b.categs ? b.categs : [],
@@ -2420,7 +2420,10 @@ const FILLER_SRC = String(async function () {
   async function apply(d) {
     done = []; warn = []; clearBtns();
     const last = d.lastArticleText ? '<div style="margin:2px 0 6px">📅 <b>사이트 최종 기사</b>: ' + esc(d.lastArticleText) + '</div>' : '';
-    const rep = (d.report || []).filter(r => r.key !== 'last').map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
+    // 사이트 경고(alert: 자체 기사 없음·AI 작성·봇 차단 등)는 빨간 상자로 맨 위에, 나머지(⚠️ 추출정보 확인 등)는 그 아래
+    const rows = (d.report || []).filter(r => r.key !== 'last');
+    const rep = rows.filter(r => r.status === 'alert').map(r => '<div style="margin:3px 0;padding:4px 6px;border-left:3px solid #ef4444;background:rgba(239,68,68,.15);color:#fca5a5"><b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('')
+      + rows.filter(r => r.status !== 'alert').map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
     if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>✅ 점검 결과: 바꿀 것이 없습니다</b>' + last + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
     try { if (d.kind === 'patch') await fillPatch(d); else await fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
@@ -2468,7 +2471,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v53';
+const FILLER_VER = 'v60';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -2778,7 +2781,7 @@ async function checkCrawler(job, progress) {
   }
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   // 다시 분석했을 때 나온 경고(자체 기사 없음·AI 작성 등)도 📌 결과 창에 보이게
-  if (R && R.warns) R.warns.forEach(w => { if (!rep.some(x => x.detail === w)) add('주의', 'warn', '', w, 'warn'); });
+  if (R && R.warns) R.warns.forEach(w => { if (!rep.some(x => x.detail === w)) add('🚨 주의', 'alert', '', w, 'warn'); });
   out.R = R;
   return out;
 }
@@ -2827,8 +2830,8 @@ function titleCleanup(samples, oldX, newX) {
 // 점검 결과를 도우미 화면 맨 위에 표로
 function renderCheck(res) {
   const out = document.getElementById('out'); if (!out) return;
-  const icon = { ok: '✅ 정상', bad: '❌ 깨짐', unknown: '❔ 확인 불가', fixed: '🔧 수정', warn: '⚠️ 확인' };
-  const pill = { ok: 'ok', bad: 'bad', unknown: 'warn', fixed: 'info', warn: 'warn' };
+  const icon = { ok: '✅ 정상', bad: '❌ 깨짐', unknown: '❔ 확인 불가', fixed: '🔧 수정', warn: '⚠️ 확인', alert: '🚨 주의' };
+  const pill = { ok: 'ok', bad: 'bad', unknown: 'warn', fixed: 'info', warn: 'warn', alert: 'bad' };
   const e = typeof esc === 'function' ? esc : (s => String(s));
   const h = `<div class="card" id="check-card"><h2>🔍 지금 크롤러 설정 점검 결과</h2><table><tr><th>항목</th><th>상태</th><th>지금 값 / 결과</th></tr>` +
     res.report.map(r => `<tr><td><b>${e(r.item)}</b></td><td><span class="pill ${pill[r.status] || 'warn'}">${icon[r.status] || r.status}</span></td><td><div class="muted" style="word-break:break-all">${e(r.now)}</div><div>${e(r.detail)}</div></td></tr>`).join('') +
