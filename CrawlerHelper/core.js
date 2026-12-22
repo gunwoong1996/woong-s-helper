@@ -1,4 +1,4 @@
-/* rules-version: 57 */
+/* rules-version: 58 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2216,6 +2216,8 @@ function crawlerSettings(R) {
   const author = (R.fields || []).find(f => f.field === 'author');
   return {
     src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host, lastArticle: R.lastArticle || null, lastArticleText: lastArticleText(R.lastArticle),
+    // 경고(자체 기사 없음·AI 작성·봇 차단 등)를 📌 결과 창에도 보이게 report 줄로 보낸다 (📌 v53은 report 줄을 그대로 보여 줌 → 다시 끌어다 놓을 필요 없음)
+    report: (R.warns || []).map(w => ({ item: '주의', status: 'warn', now: '', detail: w, key: 'warn' })),
     spiderTypeID: gate ? '2' : '1',
     startUrl: gate ? '' : b.startUrl,
     urlPattern: gate ? b.startUrl : '', startNo: gate ? '1' : '', endNo: gate ? String(b.pages || 1) : '', categs: gate && b.categs ? b.categs : [],
@@ -2740,6 +2742,8 @@ async function checkCrawler(job, progress) {
     out.memo = `${today} 도우미 점검 수정: ${fixedNames.join('·')}\n${memoLines.join('\n')}` + (okNames.length ? `\n- 이상 없음: ${okNames.join('·')}` : '');
   }
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
+  // 다시 분석했을 때 나온 경고(자체 기사 없음·AI 작성 등)도 📌 결과 창에 보이게
+  if (R && R.warns) R.warns.forEach(w => { if (!rep.some(x => x.detail === w)) add('주의', 'warn', '', w, 'warn'); });
   out.R = R;
   return out;
 }
