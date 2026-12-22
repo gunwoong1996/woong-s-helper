@@ -1,4 +1,4 @@
-/* rules-version: 63 */
+/* rules-version: 64 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -235,6 +235,53 @@ function parseFeed(text) {
 
 /* ---------- 목록 페이지 XPath 자동 생성 ---------- */
 // keep: 이 목록 자신의 기사만 고를 때 (예: 게시판별 {categ} Gate에서 bo_table=02 목록이면 bo_table=02 기사만 → 옆 상자의 다른 게시판 최신글 목록을 고르지 않음)
+// 고른 목록에 예전 기사(섹션별 상자)가 잔뜩 섞여 있고, 기사 번호가 가장 큰(최신) 기사들이 한 상자에 모여 있으면 그 상자만 읽는다
+//   (예: 경북교육문화신문 메인 86건 중 최신기사 11건은 div.left_news 안 → //div[@class="left_news"]//a[@class="news"]/@href)
+//   매번 예전 기사 수십 건을 받아서 '오래된 기사'로 버리는 낭비와 차단 위험을 줄인다
+function latestBox(doc, baseUrl, homeHost, keep, res) {
+  const isArt = u => classifyUrl(u) === 'article' && (!keep || keep(u));
+  const idOf = u => { const m = u.match(/(\d{3,})(?!.*\d{3,})/); return m ? +m[1] : null; };
+  const ids = [...new Set(res.links.map(idOf).filter(v => v !== null))].sort((a, b) => b - a);
+  if (res.links.length < 20 || ids.length < res.links.length * 0.8) return null;
+  const K = 8, topK = new Set(ids.slice(0, K));
+  const own = u => { try { return noWww(new URL(u).host) === noWww(homeHost); } catch (e) { return false; } };
+  const arts = [...doc.querySelectorAll('a[href]')].map(a => ({ a, u: abs(a.getAttribute('href'), baseUrl) })).filter(x => x.u && own(x.u) && isArt(x.u));
+  const top = arts.filter(x => topK.has(idOf(x.u)));
+  if (!top.length) return null;
+  // 최신 기사 번호를 80% 이상 품은 상자(id·class 있고 문서에 하나뿐) 중 기사 수가 가장 적은 것. '많이 본 기사' 같은 인기 상자는 뺀다
+  //   (경북교육문화신문: 인기 상자 div.most_news도 지금은 최신 번호뿐이라 이름·제목으로 거른다)
+  const POP = /most|best|rank|popular|hot|많이\s?본|인기|랭킹|화제/i;
+  const seen = new Set(); let p = null, pn = 1e9;
+  for (const x of top) for (let q = x.a.parentElement; q && q.tagName !== 'BODY'; q = q.parentElement) {
+    if (seen.has(q)) continue; seen.add(q);
+    const id = q.getAttribute('id'), cls = q.getAttribute('class');
+    if (!id && !cls) continue;
+    if ((id && /^\d|[\s"]/.test(id)) || (!id && /["=<>]/.test(cls))) continue;
+    const cov = new Set(top.filter(y => q.contains(y.a)).map(y => idOf(y.u))).size; if (cov < topK.size * 0.8) continue;
+    let pop = false; for (let k = 0, z = q; k < 3 && z && z.tagName !== 'BODY'; k++, z = z.parentElement) if (POP.test((z.getAttribute('id') || '') + ' ' + (z.getAttribute('class') || '')) || POP.test(fbNorm(z.textContent).slice(0, 20)) || (z.previousElementSibling && POP.test(fbNorm(z.previousElementSibling.textContent).slice(0, 20)))) { pop = true; break; } // 안쪽 목록(ol.list)도 바깥 '많이 본 기사' 상자 것이면 뺀다
+    if (pop) continue;
+    const n = new Set(arts.filter(y => q.contains(y.a)).map(y => y.u)).size; if (n < pn) { p = q; pn = n; }
+  }
+  if (!p) return null;
+  {
+    const id = p.getAttribute('id'), cls = p.getAttribute('class');
+    const key = id ? `//${p.tagName.toLowerCase()}[@id="${id}"]` : `//${p.tagName.toLowerCase()}[@class="${cls}"]`;
+    if (xp(doc, key).nodes.length !== 1) return null;
+    const boxArts = arts.filter(x => p.contains(x.a)), boxU = [...new Set(boxArts.map(x => x.u))];
+    // 상자가 충분히 크고(8건 이상), 고른 목록보다 훨씬 작고(40% 이하), 상자 기사 대부분이 최신 번호여야
+    const recent = new Set(ids.slice(0, Math.ceil(boxU.length * 1.5)));
+    if (boxU.length < 8 || boxU.length > res.links.length * 0.4 || boxU.filter(u => recent.has(idOf(u))).length < boxU.length * 0.7) return null;
+    const cl = {}; boxArts.forEach(x => { const c = (x.a.getAttribute('class') || '').trim(); if (c && !/["=<>]/.test(c)) cl[c] = (cl[c] || 0) + 1; });
+    const tc = Object.entries(cl).sort((a, b) => b[1] - a[1])[0];
+    const tails = ['//a/@href']; if (tc && tc[1] >= boxArts.length * 0.8) tails.unshift(`//a[@class="${tc[0]}"]/@href`);
+    for (const t of tails) {
+      const r = xp(doc, key + t); const L = r.vals.map(v => abs(v, baseUrl)).filter(Boolean);
+      if (!L.length || r.vals.some(v => /^\s*javascript:/i.test(v)) || L.filter(isArt).length < L.length * 0.9) continue;
+      return { xpath: key + t, links: [...new Set(L.filter(isArt))], raw: L.length, latestNote: `메인의 기사 ${res.links.length}건 중 대부분은 섹션별 예전 기사라, 최신 기사가 모인 상자(${boxU.length}건)만 읽습니다` };
+    }
+    return null;
+  }
+}
 function buildListXPath(doc, baseUrl, homeHost, keep) {
   const isArt = u => classifyUrl(u) === 'article' && (!keep || keep(u));
   const anchors = [...doc.querySelectorAll('a[href]')];
@@ -2047,8 +2094,8 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   }
   // 홈페이지 자체 (최후 수단)
   const hp = R.homePage || origin + '/';
-  const hb = buildListXPath(homeDoc, hp, homeHost);
-  if (hb) R.candidates.push(await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: hp, xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }));
+  const hb0 = buildListXPath(homeDoc, hp, homeHost), hb = (hb0 && latestBox(homeDoc, hp, homeHost, null, hb0)) || hb0; // 메인에서만: 최신 기사 상자 우선
+  if (hb) { const hc = await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: hp, xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }); if (hb.latestNote && hc.notes) hc.notes.push(hb.latestNote + ' → 메인에 최신 기사가 이만큼만 보이므로 주기를 너무 길게 잡지 마세요'); R.candidates.push(hc); }
 }
 async function searchCandidate(R, homeDoc, origin, homeHost) {
   const urls = [];
