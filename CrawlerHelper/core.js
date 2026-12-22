@@ -1,4 +1,4 @@
-/* rules-version: 62 */
+/* rules-version: 63 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -95,7 +95,7 @@ function safeDec(s) { try { return decodeURIComponent(s); } catch (e) { return s
 function abs(href, base) { try { return new URL(href, base).href; } catch (e) { return null; } }
 
 /* ---------- URL 분류 ---------- */
-const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/articles\/\d+(?:[/?#]|$)|\/(?:19|20)\d\d\/[01]\d\/[^\/?#]+\.html?(?=$|[?#])|\/(?:19|20)\d\d\/[01]\d\/(?:[0-3]\d\/)?[^\/?#.]{12,}\/?(?=$|[?#])|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+|[?&](number|num|news_no|art_no|article_no)=\d{3,}|[?&][a-z_]{1,12}=(?:19|20)\d\d[01]\d[0-3]\d\w{6,}(?:$|[&#]))/i; // 끝: 날짜로 시작하는 영숫자 기사 번호 (예: 글로벌에픽 view.php?ud=2026122209260331217cc35ccc5c_29)
+const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/articles\/\d+(?:[/?#]|$)|\/(?:19|20)\d\d\/[01]\d\/[^\/?#]+\.html?(?=$|[?#])|\/(?:19|20)\d\d\/[01]\d\/(?:[0-3]\d\/)?[^\/?#.]{12,}\/?(?=$|[?#])|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+|[?&](number|num|news_no|art_no|article_no)=\d{3,}|[?&][a-z_]{1,12}=(?:19|20)\d\d[01]\d[0-3]\d\w{6,}(?:$|[&#])|[?&](articleId|article_id|newsId|news_id|nttId|contentId|cntntsId)=[A-Za-z]{2,12}[_-]?\d{5,}(?:$|[&#]))/i; // 끝: 날짜로 시작하는 영숫자 기사 번호 (예: 글로벌에픽 view.php?ud=2026122209260331217cc35ccc5c_29)
 const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|articleList|\/section\/|\/page\/\d+|\/search|\/login|\/signup|\/register|\/member|\/about|\/privacy|\/terms|\/policy|\/wp-content\/|\/sitemaps?\/|\/rss)/i;
 // 처음 보는 CMS용: 상세 페이지 파일명 + id·no·number 계열 숫자 파라미터 (예: /atl/view.asp?a_id=5680, detail.php?number=2576)
 const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
@@ -280,12 +280,20 @@ function buildListXPath(doc, baseUrl, homeHost, keep) {
   const topCls = Object.entries(clsCount).sort((a, b) => b[1] - a[1])[0];
   const tails = ['/a/@href', '//a/@href'];
   if (topCls && topCls[1] >= Math.max(3, artA.length * 0.6)) tails.push(`//a[@class="${topCls[0]}"]/@href`);
+  let jsHit = null;
   for (const tail of tails) {
     const x = best.key + tail; const r = xp(doc, x);
     const links = r.vals.map(v => abs(v, baseUrl)).filter(Boolean);
     const arts = links.filter(l => isArt(l));
-    if (links.length && arts.length / links.length >= 0.8) return { xpath: x, links: [...new Set(arts)], raw: links.length };
+    if (links.length && arts.length / links.length >= 0.8) {
+      const res = { xpath: x, links: [...new Set(arts)], raw: links.length };
+      // javascript: 링크(예: 거제인터넷뉴스 fn_article_latestView('ARTICLE_…'))가 섞이면 크롤러가 그 주소로 접속을 시도하므로,
+      //   기사 주소 앞부분으로 고르는 경로(//a[contains(@href,"view.do?articleId=ARTICLE_")]/@href)가 있으면 그쪽을 쓴다
+      if (r.vals.some(v => /^\s*javascript:/i.test(v))) { jsHit = jsHit || res; continue; }
+      return res;
+    }
   }
+  if (jsHit) { const alt = hrefPrefixList(doc, anchors, baseUrl, homeHost); return alt && alt.links.length >= Math.min(5, jsHit.links.length) ? alt : jsHit; }
   return keep ? null : hrefPrefixList(doc, anchors, baseUrl, homeHost);
 }
 
@@ -1671,7 +1679,10 @@ function tidyFields(R, samples) {
     const inFoot = addr && samples.every(s => [...s.doc.querySelectorAll('footer, [class*="footer"], [id*="footer"]')].some(f => f.textContent.includes(addr) || f.innerHTML.includes('mailto:' + addr)));
     // 본문 상자 안에 있는 이메일은 기자 이메일로 본다 (예: 인슈시그널 본문 끝 "김성원 기자 [이메일]")
     const cs = F('content'), cm = cs && (cs.sel.base || cs.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
-    const inBody = (cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); }))
+    // 이메일 칸에 기자 이름이 같이 적혀 있으면("안종두 기자 (ginews@naver.com)") 기자 이메일로 본다 — 1인 매체라 대표 메일과 같아도 (예: 거제인터넷뉴스 p.info_copy)
+    const au0 = F('author'), aName = au0 ? ((xp(samples[0].doc, au0.sel.xpath).vals[0] || '').replace(/\s*(기자|특파원|에디터|편집국장|국장)\s*$/, '').trim()) : '';
+    const withName = aName.length >= 2 && /^[가-힣]{2,5}$/.test(aName) && nodes.every(ns => ns.some(n => (n.textContent || '').includes(aName) && (n.textContent || '').length <= 80 && !(n.closest && n.closest('footer,[class*="footer" i],[id*="footer" i]'))));
+    const inBody = withName || (cm && samples.some((s, i) => { const box = xp(s.doc, cm[1]).nodes[0]; return box && nodes[i].some(n => box.contains(n)); }))
       || nodes.some(ns => ns.some(n => n.closest && n.closest('[class*="journalist" i],[class*="reporter" i],[class*="byline" i],[class*="writer" i],[class*="author" i],[id*="reporter" i],[id*="writer" i]'))); // 기자 칸 안의 이메일도 기사 이메일로 본다 (대소문자 무시: article_pressByline__tGe27)
     if (!inBody && new Set(vals).size === 1 && nodes.every(ns => ns.length) && (inFoot || nodes.every(ns => ns.every(n => fbInChrome(n))))) {
       e0.notes = [`대표 메일만 있어 email 비움 → 하단(푸터)의 ${((vals.find(Boolean) || '').match(/[\w.-]+@[\w-]+\.[\w.]+/) || [''])[0] || '대표 메일'}뿐이라 넣지 않았습니다 (기자 이메일 아님).`]; e0.sel = null; e0.why = ['기사 본문·기자 영역에 이메일이 없습니다.'];
@@ -2005,11 +2016,13 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     const main = Object.entries(byPath).sort((a, b) => b[1].length - a[1].length)[0];
     if (main && main[1].length >= 3) {
       const path = main[0], au = main[1];
-      const idKeys = new Set(Object.keys(Object.fromEntries(au[0].searchParams)).filter(k => au.every(x => x.searchParams.has(k) && /^\d+$/.test(x.searchParams.get(k))) && new Set(au.map(x => x.searchParams.get(k))).size > au.length / 2)); // 기사 번호(숫자)만
+      // 기사 번호: 숫자(12345) 또는 글자+숫자(ARTICLE_00018764, 예: 거제인터넷뉴스 view.do?articleId=)
+      const ID_V = v => /^\d+$/.test(v) || /^[A-Za-z]{1,12}[_-]?\d{4,}$/.test(v);
+      const idKeys = new Set(Object.keys(Object.fromEntries(au[0].searchParams)).filter(k => au.every(x => x.searchParams.has(k) && ID_V(x.searchParams.get(k))) && new Set(au.map(x => x.searchParams.get(k))).size > au.length / 2)); // 기사 번호만
       const menu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent).replace(/\s*>$/, ''), u: abs(a.getAttribute('href'), origin + '/') }))
         .filter(m => m.u && sameHost(m.u) && new URL(m.u).pathname === path && ![...idKeys].some(k => new URL(m.u).searchParams.has(k)));
       // 기사마다 다른 숫자 값이면 게시판이 아니라 기사 번호 (예: KBoard ?uid=29694&mod=document&page_id=71 의 uid)
-      for (const P of Object.keys(Object.fromEntries(au[0].searchParams)).filter(k => !idKeys.has(k) && au.every(x => x.searchParams.has(k)) && !(au.every(x => /^\d+$/.test(x.searchParams.get(k))) && new Set(au.map(x => x.searchParams.get(k))).size > Math.max(2, au.length / 2)))) {
+      for (const P of Object.keys(Object.fromEntries(au[0].searchParams)).filter(k => !idKeys.has(k) && au.every(x => x.searchParams.has(k)) && !(au.every(x => ID_V(x.searchParams.get(k))) && new Set(au.map(x => x.searchParams.get(k))).size > Math.max(2, au.length / 2)))) {
         const vals = new Map();
         menu.forEach(m => { const v = (new URL(m.u).searchParams.get(P) || '').trim(); if (v && /^[\w-]+$/.test(v) && !vals.has(v)) vals.set(v, m.t); });
         const news = [...vals].filter(([v, t]) => !NON_NEWS_STRONG.test(t) && !/채용|구인|구직|쇼핑|이벤트/.test(t) && !/연혁|회사\s?소개|인사말|오시는\s?길|광고|구독|개인정보|약관|윤리|강령/.test(t));

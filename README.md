@@ -908,7 +908,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.22</b> — 규칙 v54 → v62</summary>
+<summary><b>📅 2026.12.22</b> — 규칙 v54 → v63</summary>
 
 <details>
 <summary><b>🩹 v55 패치 — "빨리 받으면 막는 사이트"</b></summary>
@@ -1062,6 +1062,24 @@
 - **📅 지면 발행일보다 실제 게시 시각**: 화면 날짜가 ld+json `datePublished`보다 하루 이상 늦으면(지면 발행 예정일) 실제 게시 시각을 써요. ld+json 스크립트가 여러 개면 `[contains(.,"datePublished")]`로 골라요.
 - **🖼️ 워드프레스 사진 설명 상자**: 본문 상자 안에 `wp-caption`이 있으면 `//p`로 넓히지 않아요 (사진 설명이 들어오지 않게).
   > 예) 신앙신보: Gate `https://theweekly.co.kr/feed/?paged={page}` 1~3, inserted `substring(substring-after(//script[@type="application/ld+json"][contains(.,"datePublished")],"datePublished"),4,25)`, content `//div[@id="single_content"]/p`
+
+#### 📌 참고
+- 📌 즐겨찾기는 v60 그대로예요 (다시 끌어다 놓을 필요 없음).
+
+</details>
+
+<details>
+<summary><b>✨ v63 패치 — "거제인터넷뉴스"</b></summary>
+
+#### 🐛 못 찾던 원인과 수정
+- **🔢 영문+숫자 기사 번호**: `view.do?articleId=ARTICLE_00018764`처럼 숫자 앞에 영문이 붙은 기사 번호를 알아봐요. 전에는 이 값을 게시판 분류로 착각해서 `view.do?articleId={categ}`라는 엉뚱한 Gate를 만들었어요.
+- **🚫 `javascript:` 링크가 섞인 목록**: 목록 안에 `javascript:fn_article_latestView('ARTICLE_…')` 같은 링크가 섞이면 크롤러가 그 주소로 접속을 시도해요. 이때는 기사 주소 앞부분으로 고르는 경로(`//a[contains(@href,"front/news/view.do?articleId=ARTICLE_")]/@href`)를 써요.
+- **📧 기자 이름이 함께 적힌 메일 칸**: "안종두 기자 (ginews@naver.com)"처럼 메일 칸에 기자 이름이 같이 있으면 기자 메일로 봐요. 1인 매체라 하단 대표 메일과 주소가 같아도 비우지 않아요. 단, 하단(footer) 안의 칸은 제외해요.
+  > 예) 거제인터넷뉴스: 시작 `http://www.gjin.co.kr/`, 파싱 `//a[contains(@href,"front/news/view.do?articleId=ARTICLE_")]/@href`, 고유키 articleId, title `//div[@id="newsView"]/h2`, author `//meta[@property="article:author"]/@content`, inserted `//p[@class="date"]`, content `//div[@class="news"]//p`, email `//div[@id="newsView"]/p[contains(.,"@")]`
+
+#### 🧪 이전 수정 영향
+- 기존 회귀 테스트 12개는 결과가 v62와 똑같아요.
+- 바뀌는 매체는 ① 영문+숫자 기사 번호를 쓰는 곳, ② 목록에 `javascript:` 링크가 섞인 곳, ③ 메일 칸에 기자 이름이 같이 있는 곳뿐이에요. 숫자 번호만 쓰는 매체와 `javascript:` 링크가 없는 매체는 그대로예요.
 
 #### 📌 참고
 - 📌 즐겨찾기는 v60 그대로예요 (다시 끌어다 놓을 필요 없음).
