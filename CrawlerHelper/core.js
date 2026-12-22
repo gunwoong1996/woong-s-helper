@@ -1361,14 +1361,46 @@ function lxmlGuard(out, samples) {
   } else out.notes.push(why + ' → 데이터에서 값이 길게 섞이지 않는지 꼭 확인하세요.');
 }
 
+/* ---------- User Agent 바꿔 보기 ---------- */
+// 서버가 지금 User Agent를 401·403·406으로 거절하면, 뉴스와이어를 알 수 있는 다른 값으로 한 번씩 다시 접속해 본다 (브라우저 User Agent는 쓰지 않음)
+//   예) 한국산업안전뉴스·교육희망(같은 솔루션): news_wire는 403, newswire는 통과
+//   통과한 값은 이번 분석에만 쓰고, 크롤러 설정은 바꾸지 않는다 (지침: 승인 후 변경 + 관리자 메모)
+const UA_ALTS = ['KoreaNewswire (+https://www.newswire.co.kr)', 'newswire', 'news wire', 'Newswire', 'korea_newswire', 'KoreaNewswire', 'news_wire'];
+const UA_DENY = [401, 403, 406];
+async function probeUA(url, LOGF) {
+  const cur = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)', tried = [cur];
+  for (const ua of UA_ALTS) {
+    if (tried.includes(ua)) continue; tried.push(ua);
+    await new Promise(r => setTimeout(r, 700)); // 연달아 두드리지 않게
+    const prev = window.__UA; window.__UA = ua;
+    const r = await api(url);
+    if (r && r.status === 200 && !/Just a moment\.\.\.|cf-chl|challenge-platform|Vercel Security Checkpoint/i.test((r.text || '').slice(0, 20000))) { if (LOGF) LOGF(`User Agent "${ua}"로 접속됨`); return { ua, from: cur, r, tried }; }
+    window.__UA = prev;
+    if (r && r.status === 429) break; // 너무 자주 접속했다는 뜻이면 멈춘다
+  }
+  return null;
+}
 /* ---------- 메인 분석 ---------- */
+// 분석 중에 User Agent를 바꿔 접속했어도, 끝나면 원래 값으로 돌려 둔다 (다음 매체 분석에 섞이지 않게)
 async function analyze(input, progress, hop) {
+  const ua0 = window.__UA;
+  try { return await analyzeMain(input, progress, hop); } finally { if (!hop) window.__UA = ua0; }
+}
+async function analyzeMain(input, progress, hop) {
   LOG = progress || LOG;
   const R = { input, notes: [], warns: [], candidates: [] };
   if (!hop) { RATE_HIT = 0; RATE_OK = 0; }
   let url = input.trim(); if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   LOG('홈페이지 접속: ' + url);
-  const home = await api(url);
+  let home = await api(url);
+  if (!hop && home && UA_DENY.includes(home.status)) {
+    LOG(`접속 거절(${home.status}) → 뉴스와이어를 알 수 있는 다른 User Agent로 다시 시도`);
+    const alt = await probeUA(url, LOG);
+    if (alt) {
+      home = alt.r; R.uaSwitched = { from: alt.from, to: alt.ua };
+      R.warns.push(`User Agent "${alt.from}"로는 서버가 접속을 거절해(403 등) "${alt.ua}"로 바꿔 분석했습니다 → 크롤러 User Agent를 "${alt.ua}"로 바꾸려면 차단 대응 정책에 따라 승인 후 변경하고, 변경 사유와 날짜를 관리자 메모에 남기세요.`);
+    }
+  }
   const uaName = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)';
   // 봇 차단(챌린지) 화면: 사람이 브라우저로 통과해야 하는 확인 페이지 → 크롤러도 못 들어간다
   const CHAL = [[/Vercel Security Checkpoint|x-vercel-mitigated|vercel-challenge/i, 'Vercel 봇 차단(Security Checkpoint)'], [/Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare|cf_chl_opt/i, 'Cloudflare 봇 확인(챌린지)'], [/captcha|recaptcha|hcaptcha|turnstile/i, '캡차(CAPTCHA) 확인'], [/확인\s?중|봇이 아닙니다|자동입력 방지|WAF|Request Rejected|Access Denied|Sucuri WebSite Firewall/i, '방화벽(WAF) 차단']];
@@ -2726,6 +2758,10 @@ function docOf(r) {
 
 // 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목 + 본문에 섞인 불필요한 문구를 새 값으로 바꾸는 패치를 만든다
 async function checkCrawler(job, progress) {
+  const ua0 = window.__UA;
+  try { return await checkCrawlerMain(job, progress); } finally { window.__UA = ua0; }
+}
+async function checkCrawlerMain(job, progress) {
   RATE_HIT = 0; RATE_OK = 0;
   const C = job.current || {}, url = job.url;
   const P = m => { try { progress && progress(m); } catch (e) { } };
@@ -2776,8 +2812,14 @@ async function checkCrawler(job, progress) {
   const artRows = (C.parsed || []).filter(p => p.type === 'article' && p.via === 'xpath');
   const gateRows = (C.parsed || []).filter(p => p.type === 'gate' && p.via === 'xpath');
   let links = []; const startErr = [];
+  let uaAlt = null;
   for (const su of starts) {
-    const r = await api(su);
+    let r = await api(su);
+    if (r && UA_DENY.includes(r.status) && !uaAlt) {
+      P(`시작 페이지 접속 거절(${r.status}) → 뉴스와이어를 알 수 있는 다른 User Agent로 다시 시도`);
+      const alt = await probeUA(su, P);
+      if (alt) { uaAlt = alt; r = alt.r; add('User Agent', 'bad', alt.from, `"${alt.from}"로는 서버가 접속을 거절(${UA_DENY.join('·')})하고 "${alt.ua}"로는 접속됩니다 → 이번 점검은 "${alt.ua}"로 했습니다. 크롤러 User Agent를 "${alt.ua}"로 바꾸려면 차단 대응 정책에 따라 승인 후 변경하고, 변경 사유와 날짜를 관리자 메모에 남기세요 (자동으로 바꾸지 않습니다).`, 'ua2'); }
+    }
     if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 봇 차단 미디어 (브라우저 확인 화면·응답 ${r.status || '-'}) → 우회하지 말고 차단 대응 정책대로 보고, 장애 꼬리표 '차단'`); continue; }
     if (!r.ok || r.status !== 200) { startErr.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
     let pages = [{ doc: docOf(r), base: r.final || su }];
