@@ -1,4 +1,4 @@
-/* rules-version: 73 */
+/* rules-version: 74 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1393,7 +1393,50 @@ async function probeUA(url, LOGF) {
 // 분석 중에 User Agent를 바꿔 접속했어도, 끝나면 원래 값으로 돌려 둔다 (다음 매체 분석에 섞이지 않게)
 async function analyze(input, progress, hop) {
   const ua0 = window.__UA;
-  try { return await analyzeMain(input, progress, hop); } finally { if (!hop) window.__UA = ua0; }
+  try { const R = await analyzeMain(input, progress, hop); if (!hop) weeklyLog('분석', R.homeHost || input, weeklyFlags(R)); return R; }
+  catch (e) { if (!hop) weeklyLog('분석', input, [{ type: /봇 차단/.test(e.message || '') ? 'bot' : 'fail', detail: String(e.message || e).split('\n')[0].slice(0, 120) }]); throw e; }
+  finally { if (!hop) window.__UA = ua0; }
+}
+// ---- 주간 회의용 기록 (이 PC의 도우미 화면에만 저장, 어디로도 보내지 않음) ----
+// 분석·점검 때 눈여겨볼 일(차단·접속 실패·갱신 멈춤·기사 형태 경고 등)만 남기고, [회의용 요약 복사]로 주간 기사 통계 페이지에 붙여 넣는다
+const WEEKLY_K = 'woong_weekly_log';
+const WEEKLY_T = { ua: 'User Agent 차단 (다른 값으로 통과 → 변경 승인 필요)', fail: '접속 실패·기사 링크 0건', bot: '봇 차단(브라우저 확인 화면)', stale: 'RSS·사이트맵 갱신 멈춤', shape: '기사 형태가 둘 이상 (추출정보 보완 필요)', repeat: '본문에 기사마다 반복되는 문구', fixed: '점검으로 고친 크롤러', xpath: 'XPath 입력값 오류', noown: '자체 기사가 없는 사이트', rate: '요청 제한(403·429)이 있는 사이트', ai: 'AI 작성 기사 안내가 있는 매체' };
+function weeklyHost(u) { try { return new URL(/^https?:/.test(u) ? u : 'http://' + u).host.replace(/^www\./, ''); } catch (e) { return String(u || '').slice(0, 60); } }
+function weeklyLog(kind, media, flags) {
+  if (typeof localStorage === 'undefined' || !flags || !flags.length) return;
+  try {
+    const a = JSON.parse(localStorage.getItem(WEEKLY_K) || '[]'), cut = Date.now() - 120 * DAY;
+    a.push({ ts: Date.now(), kind, host: weeklyHost(media), flags });
+    localStorage.setItem(WEEKLY_K, JSON.stringify(a.filter(x => x.ts > cut).slice(-3000)));
+  } catch (e) { }
+}
+function weeklyFlags(R) {
+  const f = [], W = (R.warns || []).join('\n');
+  if (R.uaSwitched) f.push({ type: 'ua', detail: `"${R.uaSwitched.from}" 거절 → "${R.uaSwitched.to}" 통과` });
+  const st = (R.candidates || []).filter(c => c.stale); if (st.length) f.push({ type: 'stale', detail: st.map(c => c.startUrl).join(', ').slice(0, 160) });
+  if (/WAF|챌린지|봇 확인/.test(W)) f.push({ type: 'bot', detail: '홈페이지 응답이 WAF·챌린지로 보임' });
+  if (/요청을 짧은 시간에 여러 번/.test(W)) f.push({ type: 'rate', detail: '짧은 시간 여러 번 요청하면 403·429' });
+  if (/자체 기사가 없는 사이트/.test(W)) f.push({ type: 'noown', detail: '' });
+  if (/AI로 작성한 기사/.test(W)) f.push({ type: 'ai', detail: '' });
+  const fw = R.fieldWarns || [];
+  const sh = fw.filter(w => w.kind !== 'repeat'); if (sh.length) f.push({ type: 'shape', detail: sh.map(w => w.field).join('·') });
+  const rp = fw.filter(w => w.kind === 'repeat'); if (rp.length) f.push({ type: 'repeat', detail: (rp[0].reps || []).join(' / ').slice(0, 120) });
+  return f;
+}
+function weeklySummary(from, to) {
+  let a = []; try { a = JSON.parse(localStorage.getItem(WEEKLY_K) || '[]'); } catch (e) { }
+  a = a.filter(x => x.ts >= from && x.ts < to);
+  const g = {};
+  for (const x of a) for (const fl of x.flags || []) { const m = (g[fl.type] = g[fl.type] || new Map()); m.set(x.host, { host: x.host, detail: fl.detail || '', kind: x.kind, ts: x.ts }); }
+  const groups = Object.keys(WEEKLY_T).filter(t => g[t]).map(t => ({ type: t, title: WEEKLY_T[t], media: [...g[t].values()] }));
+  return { src: 'woong-helper-weekly', v: 1, from, to, runs: a.length, groups };
+}
+// 지난 회의(수요일 오전 9시 30분, 한국 시간) 이후
+function lastMeeting(now) {
+  const k = new Date(now + 9 * 3600000);
+  let t = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate(), 0, 30); // 오늘 한국 시간 09:30
+  for (let i = 0; i < 8; i++, t -= DAY) if (new Date(t + 9 * 3600000).getUTCDay() === 3 && t <= now) return t;
+  return now - 7 * DAY;
 }
 async function analyzeMain(input, progress, hop) {
   LOG = progress || LOG;
@@ -2956,6 +2999,22 @@ const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replac
   }).observe(out, { childList: true });
 })();
 
+// 도우미 화면 오른쪽 아래 [회의용 요약 복사]: 지난 회의(수요일 09:30) 이후 기록을 복사 → 주간 기사 통계 페이지의 [도우미 기록 붙여넣기]에 붙여 넣는다
+(function attachWeeklyButton() {
+  if (typeof document === 'undefined' || !document.getElementById('out') || document.getElementById('woong-weekly')) return;
+  const b = document.createElement('button'); b.id = 'woong-weekly'; b.type = 'button'; b.textContent = '📋 회의용 요약 복사';
+  b.title = '지난 회의(수요일 오전 9시 30분) 이후 도우미가 본 차단·접속 실패·갱신 멈춤·기사 형태 경고 등을 복사합니다. 주간 기사 통계 페이지의 [도우미 기록 붙여넣기]에 붙여 넣으세요.';
+  b.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9999;padding:10px 14px;border-radius:10px;border:0;cursor:pointer;font-weight:700;font-size:14px;background:#00463c;color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25)';
+  b.onclick = async () => {
+    const now = Date.now(), from = lastMeeting(now), sm = weeklySummary(from, now), txt = JSON.stringify(sm);
+    try { await navigator.clipboard.writeText(txt); } catch (e) { const ta = document.createElement('textarea'); ta.value = txt; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    const d = x => new Date(x + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
+    b.textContent = `✅ 복사됨: ${d(from)} 이후 ${sm.runs}건 기록, 안건 후보 ${sm.groups.length}종`;
+    setTimeout(() => { b.textContent = '📋 회의용 요약 복사'; }, 6000);
+  };
+  document.body.appendChild(b);
+})();
+
 /* ---------- 📌 크롤러 설정 페이지 ↔ 도우미 연결 (한 번 클릭으로 분석·점검) ---------- */
 // 크롤러 설정 페이지의 📌가 도우미를 http://127.0.0.1:51888/#woong={작업} 으로 연다.
 // 도우미는 작업을 실행하고, 결과를 그 페이지(미디어패스)로만 보낸다. 다른 사이트에는 보내지 않는다.
@@ -2974,7 +3033,20 @@ function docOf(r) {
 // 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목 + 본문에 섞인 불필요한 문구를 새 값으로 바꾸는 패치를 만든다
 async function checkCrawler(job, progress) {
   const ua0 = window.__UA;
-  try { return await checkCrawlerMain(job, progress); } finally { window.__UA = ua0; }
+  try {
+    const out = await checkCrawlerMain(job, progress);
+    try {
+      const rep = out.report || [], f = [];
+      const bad = rep.filter(r => r.status === 'bad' && (r.key === 'start' || r.item === '기사 확인' || r.item === '새 분석'));
+      if (bad.length) f.push({ type: /봇 차단/.test(bad.map(r => r.detail).join(' ')) ? 'bot' : 'fail', detail: `${bad[0].item}: ${(bad[0].detail || '').split('\n')[0].slice(0, 110)}` });
+      const ua = rep.find(r => r.item === 'User Agent' && /접속을 거절/.test(r.detail || '')); if (ua) f.push({ type: 'ua', detail: (ua.detail || '').split('→')[0].slice(0, 120) });
+      if (rep.some(r => r.key === 'xinput')) f.push({ type: 'xpath', detail: '' });
+      const ch = Object.keys(out.changes || {}); if (ch.length) f.push({ type: 'fixed', detail: ch.join('·') });
+      if (out.R) weeklyFlags(out.R).filter(x => !f.some(y => y.type === x.type)).forEach(x => f.push(x));
+      weeklyLog('점검', job.url, f);
+    } catch (e) { }
+    return out;
+  } finally { window.__UA = ua0; }
 }
 async function checkCrawlerMain(job, progress) {
   RATE_HIT = 0; RATE_OK = 0;
