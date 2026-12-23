@@ -1,4 +1,4 @@
-/* rules-version: 74 */
+/* rules-version: 75 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2705,7 +2705,9 @@ function crawlerSettings(R) {
 // 페이지의 jQuery와 "+" 버튼을 그대로 사용하고, 저장은 누르지 않는다.
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
-  if (!/\/admin\/crawler\/edit\//.test(location.pathname) || !$ || !document.querySelector('#spider-edit')) { alert('미디어패스 크롤러 설정 페이지에서 눌러 주세요.'); return; }
+  // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
+  const onEdit = !!(/\/admin\/crawler\/edit\//.test(location.pathname) && $ && document.querySelector('#spider-edit'));
+  if (!onEdit && !/(^|\.)mediapass\.kr$/.test(location.hostname)) { alert('미디어패스 관리자 페이지(크롤러 설정·크롤링 미디어 목록)에서 눌러 주세요.'); return; }
   const VER = '__VER__', HELPER = 'http://127.0.0.1:51888/';
   const Q = s => [...document.querySelectorAll('#spider-edit ' + s)];
   const F = n => document.querySelector('#spider-edit [name="' + n + '"]');
@@ -2818,9 +2820,14 @@ const FILLER_SRC = String(async function () {
   const say = h => { P.querySelector('.msg').innerHTML = h; };
   const clearBtns = () => { P.querySelector('.btns').innerHTML = ''; };
   const btn = (label, fn, primary) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'padding:6px 10px;border-radius:6px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (primary ? 'background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); b.onclick = fn; P.querySelector('.btns').appendChild(b); return b; };
-  const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
-  const ck = n => { const e = F(n); return !!(e && e.checked); };
-  const current = () => ({ spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '' });
+  // 설정 화면 값 읽기: 지금 화면(document) 또는 일괄 점검 때 숨은 창으로 연 다른 크롤러 설정 페이지
+  const snap = doc => {
+    const Q = s => [...doc.querySelectorAll('#spider-edit ' + s)], F = n => doc.querySelector('#spider-edit [name="' + n + '"]');
+    const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
+    const ck = n => { const e = F(n); return !!(e && e.checked); };
+    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '' };
+  };
+  const current = () => snap(document);
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
 
   // ---- 수정 기록 (도우미가 채운 값 → 사용자가 저장한 값) ----
@@ -2845,6 +2852,8 @@ const FILLER_SRC = String(async function () {
   }
   function onSave() {
     try {
+      // 고칠 매체 대기열: 이 크롤러를 저장했다고 표시 (📌로 다음 매체로 넘어갈 때 씀)
+      const q = ls.get('woong_queue', null); if (q && q.ids && q.ids.includes(CID) && !(q.done || []).includes(CID)) { q.done = (q.done || []).concat(CID); ls.set('woong_queue', q); }
       const b = baseOf(); if (!b) return;
       const now = flat(current()), diffs = [];
       Object.keys({ ...b.v, ...now }).forEach(k => { const h = (b.v[k] || '').trim(), u = (now[k] || '').trim(); if (h !== u) diffs.push({ item: k, helper: h, saved: u }); });
@@ -2917,6 +2926,149 @@ const FILLER_SRC = String(async function () {
     window.addEventListener('message', onMsg);
   }
 
+  // ---- 여러 크롤러 일괄 점검 (읽기만) → 고칠 매체 대기열 ----
+  //   크롤러 설정 페이지를 숨은 창으로 하나씩 열어 값만 읽고, 도우미 창에 점검을 맡긴다. 저장·수정은 하지 않는다.
+  //   대기열: 고를 매체의 점검 결과를 이 브라우저에 보관 → 그 크롤러 설정 페이지에서 📌를 누르면 채워 주고, 저장은 사람이 직접
+  const BK = 'woong_batch', QK = 'woong_queue', EDIT = id => '/admin/crawler/edit/' + id;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const idsFrom = t => [...new Set((String(t).match(/(?:\/edit\/)?\d{2,8}/g) || []).map(x => x.replace(/\D/g, '')))];
+  const kst = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
+  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑' };
+  const fixNames = d => { const c = d.changes || {}; return Object.keys(c).flatMap(k => k === 'fields' ? (c.fields || []).map(f => f.name) : [FIXN[k] || k]); };
+  const stOf = d => {
+    const rows = (d.report || []).filter(r => r.key !== 'last'), bad = rows.filter(r => r.status === 'bad');
+    if (bad.some(r => /접속 실패|접속하지 못|얻지 못했|분석하지 못했/.test(r.detail || ''))) return 'conn';
+    if (fixNames(d).length) return 'fix';
+    if (bad.length) return 'bad';
+    if (rows.some(r => r.status === 'alert' || r.status === 'warn')) return 'warn';
+    if (rows.some(r => r.status === 'unknown') && !rows.some(r => r.status === 'ok')) return 'skip';
+    return 'ok';
+  };
+  const ST = { fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], err: ['❌', '점검 못 함'] };
+  const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
+  const whyOf = it => it.st === 'err' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
+  // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
+  const readCrawler = cid => new Promise((ok, no) => {
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
+    const t0 = Date.now(); let seen = 0, end = false;
+    const fin = (e, v) => { if (end) return; end = true; clearInterval(iv); f.remove(); e ? no(e) : ok(v); };
+    const iv = setInterval(() => {
+      let d; try { d = f.contentDocument; } catch (e) { return fin(new Error('설정 페이지를 읽을 수 없습니다')); }
+      const ready = d && d.readyState === 'complete' && d.location.href !== 'about:blank';
+      if (ready && d.querySelector('#spider-edit')) { if (!seen) seen = Date.now(); else if (Date.now() - seen > 900) { const a = d.querySelector('#sp-media-url'); return fin(null, { mediaUrl: (a && a.href) || '', current: snap(d) }); } }
+      else if (ready && Date.now() - t0 > 8000) return fin(new Error('크롤러 설정 화면이 아닙니다 (없는 번호이거나 로그인이 풀렸을 수 있음)'));
+      if (Date.now() - t0 > 30000) fin(new Error('설정 페이지가 30초 안에 열리지 않았습니다'));
+    }, 300);
+    f.src = EDIT(cid); document.body.appendChild(f);
+  });
+  // 도우미 창에 점검 하나를 맡기고 결과를 기다린다 (주소의 # 뒤만 바꾸므로 도우미 창은 새로 열리지 않는다)
+  const askHelper = (w, url, cur) => new Promise((ok, no) => {
+    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: 'check', url, origin: location.origin, current: cur };
+    let alive = false;
+    const off = () => { clearTimeout(to); clearTimeout(to2); window.removeEventListener('message', on); };
+    const to = setTimeout(() => { off(); no(new Error('도우미에서 4분 동안 결과가 오지 않았습니다')); }, 240000);
+    const to2 = setTimeout(() => { if (!alive) { off(); no(new Error('NOHELPER')); } }, 45000);
+    const on = e => {
+      if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(e.origin)) return;
+      const d = e.data; if (!d || d.src !== 'woong-helper' || d.job !== job.id) return;
+      alive = true;
+      if (d.type === 'progress') { const pg = P.querySelector('.prog'); if (pg) pg.textContent = d.message; return; }
+      off(); d.type === 'error' ? no(new Error(d.message)) : ok(d);
+    };
+    window.addEventListener('message', on);
+    try { if (w.closed) throw 0; w.location.href = HELPER + '#woong=' + encodeURIComponent(JSON.stringify(job)); } catch (e) { off(); no(new Error('NOHELPER')); }
+  });
+  function batchHome() {
+    clearBtns(); P.style.width = 'min(640px,94vw)';
+    const pageIds = onEdit ? [] : [...new Set([...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.href.match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean))];
+    say('<b>📚 여러 크롤러 일괄 점검</b><div style="opacity:.8;margin:4px 0">크롤러 설정 페이지를 하나씩 읽어 도우미로 점검만 합니다. 수정·저장은 하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div>' +
+      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>');
+    const ta = P.querySelector('.ids'), cnt = P.querySelector('.cnt'); ta.value = pageIds.join('\n');
+    const upd = () => { const n = idsFrom(ta.value).length; cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageIds.length ? ' (이 화면의 크롤러 설정 링크 ' + pageIds.length + '개를 넣었어요)' : ''); };
+    ta.oninput = upd; upd();
+    btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), true);
+    const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
+    queueBtn();
+    btn('닫기', () => P.remove());
+  }
+  function queueBtn() {
+    const q = ls.get(QK, null); if (!q || !q.ids || !q.ids.length) return;
+    const left = q.ids.filter(id => !(q.done || []).includes(id));
+    if (left.length) btn('▶ 고칠 매체 이어서 (' + (q.ids.length - left.length) + '/' + q.ids.length + ' 저장함)', () => { location.href = EDIT(left[0]); });
+  }
+  async function runBatch(ids) {
+    if (!ids.length) return;
+    const w = window.open(HELPER, 'woong_helper');
+    if (!w) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
+    try { window.focus(); } catch (e) { }
+    clearBtns(); let stop = false; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
+    const res = { ts: Date.now(), items: [] };
+    for (let i = 0; i < ids.length && !stop; i++) {
+      const cid = ids[i], it = { cid };
+      const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
+      say('<b>📚 일괄 점검 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(cid) + '<div class="prog" style="opacity:.75;margin-top:4px">설정 페이지 읽는 중</div><div style="margin-top:6px">' + esc(tally) + '</div>');
+      try {
+        const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl);
+        if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
+        const d = await askHelper(w, c.mediaUrl, c.current);
+        it.d = slim(d); it.st = stOf(d);
+      } catch (e) {
+        if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
+        it.st = 'err'; it.msg = String(e.message || e).slice(0, 300);
+      }
+      res.items.push(it);
+      if (!ls.set(BK, res)) { res.items.forEach(x => { if (x.d) x.d.report = x.d.report.filter(r => r.status !== 'ok'); }); ls.set(BK, res); }
+      if (i < ids.length - 1 && !stop) await sleep(1500);
+    }
+    showBatch(res);
+  }
+  function showBatch(res) {
+    clearBtns(); P.style.width = 'min(760px,96vw)';
+    const order = ['fix', 'bad', 'conn', 'err', 'warn', 'skip', 'ok'], items = [...res.items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
+    const sum = order.map(k => [k, items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + ST[a[0]][1] + ' ' + a[1]).join(' · ');
+    say('<b>📚 일괄 점검 결과</b> <span style="opacity:.7">(' + kst(res.ts) + ', ' + items.length + '개)</span><div style="margin:4px 0 8px">' + esc(sum) + '</div>' +
+      '<div style="opacity:.8;margin-bottom:6px">고칠 매체를 체크한 뒤 [체크한 매체 고치기]를 누르면 첫 매체 설정 페이지가 열려요. 그 페이지에서 📌를 누르면 점검 결과가 채워지고, 확인한 뒤 직접 [저장] → 📌 → [다음 매체]로 넘어가요.</div>' +
+      '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #4b5563"><th style="padding:4px"><input type="checkbox" class="all"></th><th>크롤러</th><th>매체</th><th>결과</th><th>내용</th></tr></thead><tbody>' +
+      items.map(it => '<tr style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px;opacity:.9">' + esc(String(whyOf(it)).slice(0, 160)) + '</td></tr>').join('') + '</tbody></table>');
+    const picks = () => [...P.querySelectorAll('.pick:checked')].map(x => x.value);
+    const go = btn('🔧 체크한 매체 고치기', () => {
+      const ids = picks(); if (!ids.length) return;
+      const patches = {}; ids.forEach(id => { const it = res.items.find(x => x.cid === id); if (it && it.d) patches[id] = Object.assign({}, it.d, { batchTs: res.ts }); });
+      if (!ls.set(QK, { ts: Date.now(), ids, done: [], patches })) { say('이 브라우저에 대기열을 저장하지 못했어요 (저장 공간 부족). 매체 수를 줄여 다시 해 주세요.'); return; }
+      location.href = EDIT(ids[0]);
+    }, true);
+    const upd = () => { go.textContent = '🔧 체크한 매체 고치기 (' + picks().length + ')'; }; upd();
+    P.querySelectorAll('.pick').forEach(x => x.onchange = upd);
+    P.querySelector('.all').onchange = e => { P.querySelectorAll('.pick:not(:disabled)').forEach(x => { x.checked = e.target.checked; }); upd(); };
+    btn('📋 결과 표 복사', () => {
+      const t = ['크롤러\t매체\t결과\t내용'].concat(items.map(it => [it.cid, it.media || '', ST[it.st][1], String(whyOf(it)).replace(/\s+/g, ' ')].join('\t'))).join('\n');
+      const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
+      (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => alertLine('표를 복사했어요 (엑셀·게시판에 붙여 넣기).'));
+    });
+    const again = items.filter(x => x.st === 'err' || x.st === 'conn').map(x => x.cid);
+    if (again.length) btn('↻ 실패한 ' + again.length + '개 다시 점검', () => runBatch(again));
+    btn('처음으로', batchHome);
+    if (!P.querySelector('.logline')) P.querySelector('.logbar').innerHTML = '<span class="logline" style="opacity:.8"></span>';
+  }
+  // 대기열에 있는 크롤러 설정 페이지에서 📌를 누르면: 보관한 점검 결과로 채우고(저장은 직접) 다음 매체로 넘어가는 버튼을 준다
+  async function queueStep(q) {
+    const idx = q.ids.indexOf(CID), done = q.done || [], next = q.ids.slice(idx + 1).concat(q.ids.slice(0, idx)).find(id => id !== CID && !done.includes(id));
+    const head = '<div style="margin-bottom:6px;padding:4px 6px;background:#14532d;border-radius:6px">📚 고칠 매체 ' + (idx + 1) + '/' + q.ids.length + ' · 저장함 ' + done.length + '개</div>';
+    const navBtns = () => {
+      if (next) btn('➡️ 다음 매체 (' + next + ')', () => { location.href = EDIT(next); }, true);
+      else btn('🏁 대기열 끝내기', () => { ls.set(QK, null); alertLine('대기열을 비웠어요.'); clearBtns(); btn('닫기', () => P.remove()); }, true);
+      btn('📚 일괄 점검 화면', batchHome);
+    };
+    if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); navBtns(); btn('🔍 다시 점검', () => start('check')); return; }
+    const d = q.patches[CID];
+    if (!d) { say(head + '이 매체의 점검 결과가 없어요.'); clearBtns(); navBtns(); return; }
+    await apply(d);
+    P.querySelector('.msg').insertAdjacentHTML('afterbegin', head + (Date.now() - (d.batchTs || q.ts) > 2 * DAYMS ? '<div style="color:#fcd34d">⚠ 이틀 넘게 지난 점검 결과예요. 이상하면 [다시 점검]을 누르세요.</div>' : ''));
+    clearBtns(); navBtns(); btn('🔍 다시 점검', () => start('check')); btn('닫기', () => P.remove());
+  }
+  const DAYMS = 86400000;
+
+  if (!onEdit) { batchHome(); return; }
   // 도우미 창에서 '결과 복사'한 내용이 있으면 바로 적용할지 묻는다 (자동 전달이 안 되는 환경 대비)
   let clip = null;
   try { const j = JSON.parse(await navigator.clipboard.readText()); if (j && j.src === 'woong-helper' && (!j.media || !mediaHost || hostOf('http://' + j.media) === mediaHost)) clip = j; } catch (e) { }
@@ -2926,12 +3078,15 @@ const FILLER_SRC = String(async function () {
     bar.innerHTML = '<span class="logline" style="opacity:.8">📝 수정 기록 ' + n + '건' + (b ? ' · 이 크롤러는 ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + '에 📌로 채운 값과 [저장] 때 비교해요' : '') + '</span> ';
     const ex = document.createElement('button'); ex.type = 'button'; ex.textContent = '📤 기록 내보내기'; ex.style.cssText = 'margin-left:6px;padding:3px 8px;border-radius:6px;border:0;cursor:pointer;font-size:12px;background:#374151;color:#f9fafb'; ex.onclick = exportLog; bar.appendChild(ex);
     if (b) hookSave(); }
+  { const q = ls.get(QK, null); if (q && q.ids && q.ids.includes(CID)) { hookSave(); await queueStep(q); return; } }
   if (clip) btn('📋 복사한 결과 적용' + (clip.kind === 'patch' ? ' (점검)' : ''), () => apply(clip), true);
   if (hasValues) { btn('🔍 지금 설정 점검 (깨진 것 + 본문 정리)', () => start('check'), !clip); btn('🆕 새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
+  btn('📚 여러 크롤러 일괄 점검', batchHome);
+  queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v70';
+const FILLER_VER = 'v75';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
