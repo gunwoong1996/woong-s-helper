@@ -1,4 +1,4 @@
-/* rules-version: 69 */
+/* rules-version: 70 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2693,6 +2693,13 @@ const FILLER_SRC = String(async function () {
     else { const s = (await rows('startPage', 'startUrls[]', 1))[0]; setVal(s, d.startUrl); done.push('시작 페이지'); }
     const pr = Q('td[inside="parsed"] div.row').find(r => r.querySelector('[name="parsedVal[]"]:enabled'));
     if (pr) { setVal(pr.querySelector('[name="parsedType[]"]'), d.parsed.type); setVal(pr.querySelector('[name="parsedVia[]"]'), d.parsed.via); setVal(pr.querySelector('[name="parsedVal[]"]'), d.parsed.val); done.push('파싱 링크'); }
+    // 필드 입력방식을 바꾸면 화면이 gate 줄을 덧붙이는데, 도우미 결과는 article 한 줄로 충분하다 → 나머지 gate 줄·빈 줄은 지운다 (필요하면 사용자가 직접 추가)
+    if (pr && d.parsed.type !== 'gate') Q('td[inside="parsed"] div.row').filter(r => r !== pr && r.querySelector('[name="parsedVal[]"]:enabled')).forEach(r => {
+      const t = (r.querySelector('[name="parsedType[]"]') || {}).value, v = (r.querySelector('[name="parsedVal[]"]').value || '').trim();
+      if (t !== 'gate' && v) return;
+      const del = r.querySelector('button[todo="delRow"]');
+      if (del) $(del).trigger('click'); else { r.querySelector('[name="parsedVal[]"]').value = ''; $(r.querySelector('[name="parsedType[]"]')).val('0'); }
+    });
   }
   // ---- 채우기: 전체 (새로 분석) ----
   async function fillFull(d) {
@@ -2878,7 +2885,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v68';
+const FILLER_VER = 'v70';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
