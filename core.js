@@ -1,4 +1,4 @@
-/* rules-version: 72 */
+/* rules-version: 73 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1781,12 +1781,13 @@ function repeatCheck(R) {
   if (per.length < 3) return;
   const norm = x => String(x || '').replace(/\s+/g, ' ').trim();
   const cnt = new Map();
-  per.forEach(v => { const ps = v.map(norm).filter(x => x.length >= 8); new Set([...ps.slice(0, 2), ...ps.slice(-2)]).forEach(t => cnt.set(t, (cnt.get(t) || 0) + 1)); });
+  // 보통은 8글자 이상 문장만 보지만, 맨 처음·맨 끝 줄은 "(끝)"처럼 짧아도 본다 (예: 레슬미디어 — 3글자라 v69~v72에서는 경고가 안 떴음)
+  per.forEach(v => { const all = v.map(norm).filter(x => x.replace(/\s/g, '').length >= 2), ps = all.filter(x => x.length >= 8); new Set([...ps.slice(0, 2), ...ps.slice(-2), all[0], all[all.length - 1]].filter(Boolean)).forEach(t => cnt.set(t, (cnt.get(t) || 0) + 1)); });
   const need = Math.max(3, Math.ceil(per.length * 0.6));
   const reps = [...cnt.entries()].filter(([t, n]) => n >= need && t.length <= 300).map(([t]) => t);
   if (!reps.length) return;
   const key = t => t.replace(/["<>]/g, ' ').trim().slice(0, 15).trim();
-  const conds = reps.map(t => `contains(.,"${key(t)}")`);
+  const conds = reps.map(t => t.length < 20 ? `(contains(.,"${key(t)}") and string-length(.)<${t.length + 5})` : `contains(.,"${key(t)}")`); // 짧은 줄은 길이 조건도 (본문 문장 속 같은 글자는 남게)
   const x = cf.sel.xpath;
   // 단순한 경로(//…/p, //…/text())면 끝에 조건을 붙인 값을 제안, 복잡한 식이면 조건만 보여 준다
   const simple = !/\||substring|concat|\[not\(/.test(x) && /\/(p|text\(\)|div|span|li)(\[[^\]]*\])?$/.test(x);
