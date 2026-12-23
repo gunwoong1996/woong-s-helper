@@ -907,7 +907,7 @@
 
 </details>
 
-<details open>
+<details>
 <summary><b>📅 2026.12.22</b> — 규칙 v54 → v66</summary>
 
 <details>
@@ -1147,6 +1147,29 @@
 
 #### 📌 참고
 - 📌 즐겨찾기는 v65 그대로예요 (v65에서 바꿨다면 다시 끌어다 놓을 필요 없음).
+
+</details>
+
+</details>
+
+<details open>
+<summary><b>📅 2026.12.23</b> — 규칙 v66 → v67</summary>
+
+<details>
+<summary><b>✨ v67 패치 — "서버 확인 명령어"</b></summary>
+
+#### 🆕 📌 창에 서버 확인 명령어
+- 크롤러 설정 화면의 📌 창 아래에 이 매체의 서버 확인 명령어가 나와요. <b>[📋 명령어 복사]</b>를 누르면 복사돼요.
+  > 예) 미디어 아이디 16807 → `spdown -d 21 16807 && scrapy crawl sp16807`
+- 크롤러 설정을 <b>저장한 뒤</b> IDC 서버 `~/crawler`에서 붙여 넣으면 돼요. spdown이 실패하면 scrapy crawl은 실행되지 않아요.
+- 확인할 것: ERROR·Traceback이 없는지, 기사 항목(title·content 등)이 채워지는지, 'Skip Old News'·'Available Link Not Found'만 반복되지 않는지
+- 도우미가 서버에 접속하거나 서버를 바꾸지는 않아요 (명령어를 만들어 줄 뿐이에요).
+
+#### 🧪 이전 수정 영향
+- 📌 창에 칸 하나가 더해졌을 뿐, 채우기·점검 동작은 그대로예요. 기존 회귀 테스트 12개 결과가 같아요 (📌 버전 표시와 날짜만 다름).
+
+#### 📌 참고
+- <b>📌 즐겨찾기가 v67로 바뀌었어요.</b> 도우미 화면에서 📌를 다시 끌어다 놓아 주세요.
 
 </details>
 

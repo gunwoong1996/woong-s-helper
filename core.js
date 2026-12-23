@@ -2595,6 +2595,21 @@ const FILLER_SRC = String(async function () {
   P.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🛠️ 크롤러 도우미 ' + VER + '</b><span class="x" style="cursor:pointer;padding:0 4px">✕</span></div><div class="msg"></div><div class="btns" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div class="logbar" style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px;font-size:12px"></div>';
   document.body.appendChild(P);
   P.querySelector('.x').onclick = () => P.remove();
+  // ---- 서버 확인 명령어: 저장한 뒤 IDC 서버 ~/crawler 에서 붙여 넣어 실행 (도우미가 서버에 접속하지는 않음) ----
+  {
+    const MID = String((F('mediaID') || {}).value || '').trim();
+    if (/^\d+$/.test(MID)) {
+      const cmd = 'spdown -d 21 ' + MID + ' && scrapy crawl sp' + MID;
+      const box = document.createElement('div');
+      box.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid #374151;font-size:12px';
+      box.innerHTML = '<div>🖥️ <b>서버 확인 명령어</b> <span style="opacity:.7">(저장한 뒤 서버 ~/crawler 에서)</span></div><code style="display:block;margin:4px 0;padding:6px;background:#111827;border-radius:6px;word-break:break-all;user-select:all;color:#f9fafb">' + esc(cmd) + '</code><div style="opacity:.75">확인: ERROR·Traceback 없는지, 기사 항목(title·content 등)이 채워지는지, \'Skip Old News\'·\'Available Link Not Found\'만 반복되지 않는지</div>';
+      const cb = document.createElement('button'); cb.type = 'button'; cb.textContent = '📋 명령어 복사';
+      cb.style.cssText = 'margin-top:6px;padding:5px 10px;border-radius:6px;border:0;cursor:pointer;font-weight:700;font-size:12px;background:#22c55e;color:#052e16';
+      const fallback = () => { const t = document.createElement('textarea'); t.value = cmd; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { } t.remove(); return ok; };
+      cb.onclick = () => { const okf = () => { cb.textContent = '✅ 복사됨 (spdown → scrapy crawl 순서로 실행)'; }; (navigator.clipboard ? navigator.clipboard.writeText(cmd).then(okf, () => fallback() ? okf() : (cb.textContent = '복사 실패 → 위 글자를 직접 복사하세요')) : (fallback() ? okf() : (cb.textContent = '복사 실패 → 위 글자를 직접 복사하세요'))); };
+      box.appendChild(cb); P.appendChild(box);
+    }
+  }
   const say = h => { P.querySelector('.msg').innerHTML = h; };
   const clearBtns = () => { P.querySelector('.btns').innerHTML = ''; };
   const btn = (label, fn, primary) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'padding:6px 10px;border-radius:6px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (primary ? 'background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); b.onclick = fn; P.querySelector('.btns').appendChild(b); return b; };
@@ -2711,7 +2726,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v65';
+const FILLER_VER = 'v67';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
