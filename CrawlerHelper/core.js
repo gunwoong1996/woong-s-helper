@@ -2599,7 +2599,7 @@ const FILLER_SRC = String(async function () {
   {
     const MID = String((F('mediaID') || {}).value || '').trim();
     if (/^\d+$/.test(MID)) {
-      const cmd = 'spdown -d 21 ' + MID + ' && scrapy crawl sp' + MID;
+      const cmd = 'spdown -d 21 ' + MID + '; scrapy crawl sp' + MID; // spdown은 성공해도 종료 코드가 0이 아니라서 && 로 이으면 scrapy가 안 돌아간다 → ; 로 잇는다
       const box = document.createElement('div');
       box.style.cssText = 'margin-top:10px;padding-top:8px;border-top:1px solid #374151;font-size:12px';
       box.innerHTML = '<div>🖥️ <b>서버 확인 명령어</b> <span style="opacity:.7">(저장한 뒤 서버 ~/crawler 에서)</span></div><code style="display:block;margin:4px 0;padding:6px;background:#111827;border-radius:6px;word-break:break-all;user-select:all;color:#f9fafb">' + esc(cmd) + '</code><div style="opacity:.75">확인: ERROR·Traceback 없는지, 기사 항목(title·content 등)이 채워지는지, \'Skip Old News\'·\'Available Link Not Found\'만 반복되지 않는지</div>';
@@ -2726,7 +2726,7 @@ const FILLER_SRC = String(async function () {
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v67';
+const FILLER_VER = 'v68';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)

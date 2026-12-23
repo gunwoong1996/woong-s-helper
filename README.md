@@ -1153,7 +1153,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.23</b> — 규칙 v66 → v67</summary>
+<summary><b>📅 2026.12.23</b> — 규칙 v66 → v68</summary>
 
 <details>
 <summary><b>✨ v67 패치 — "서버 확인 명령어"</b></summary>
@@ -1161,7 +1161,7 @@
 #### 🆕 📌 창에 서버 확인 명령어
 - 크롤러 설정 화면의 📌 창 아래에 이 매체의 서버 확인 명령어가 나와요. <b>[📋 명령어 복사]</b>를 누르면 복사돼요.
   > 예) 미디어 아이디 16807 → `spdown -d 21 16807 && scrapy crawl sp16807`
-- 크롤러 설정을 <b>저장한 뒤</b> IDC 서버 `~/crawler`에서 붙여 넣으면 돼요. spdown이 실패하면 scrapy crawl은 실행되지 않아요.
+- 크롤러 설정을 <b>저장한 뒤</b> IDC 서버 `~/crawler`에서 붙여 넣으면 돼요.
 - 확인할 것: ERROR·Traceback이 없는지, 기사 항목(title·content 등)이 채워지는지, 'Skip Old News'·'Available Link Not Found'만 반복되지 않는지
 - 도우미가 서버에 접속하거나 서버를 바꾸지는 않아요 (명령어를 만들어 줄 뿐이에요).
 
@@ -1170,6 +1170,18 @@
 
 #### 📌 참고
 - <b>📌 즐겨찾기가 v67로 바뀌었어요.</b> 도우미 화면에서 📌를 다시 끌어다 놓아 주세요.
+
+</details>
+
+<details>
+<summary><b>🔧 v68 패치 — "명령어 한 번에 실행"</b></summary>
+
+#### 🐛 고친 점
+- **spdown만 실행되고 scrapy crawl이 안 돌던 문제**: spdown은 "downloaded successfully"로 성공해도 종료 코드가 0이 아니라서, `&&`로 이으면 다음 명령이 실행되지 않았어요. `;`로 이어서 두 명령이 차례로 실행돼요.
+  > `spdown -d 21 16815 && scrapy crawl sp16815` → `spdown -d 21 16815; scrapy crawl sp16815`
+
+#### 📌 참고
+- <b>📌 즐겨찾기가 v68로 바뀌었어요.</b> 도우미 화면에서 📌를 다시 끌어다 놓아 주세요.
 
 </details>
 
