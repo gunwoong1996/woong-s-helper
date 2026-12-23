@@ -1,4 +1,4 @@
-/* rules-version: 71 */
+/* rules-version: 72 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -675,6 +675,8 @@ const NOISE = [
     return `starts-with(.,"${dash}") and string-length(.)<${MAX} and ${roles.length > 1 ? '(' + roles.map(r => `contains(.,"${r}")`).join(' or ') + ')' : `contains(.,"${roles[0]}")`}`;
   }, 0],
   ['끝 기자명', /^[\[(]?[가-힣A-Za-z\s]{0,12}[가-힣]{2,4}\s?(기자|특파원|객원기자|통신원)\.?\s?[\])]?[\s|·\/,]*$/, 'string-length(.)<25 and contains(.,"기자")', 25],
+  // 기사 끝 맺음 표시 "(끝)", "<끝>", "-끝-", "/끝/" 만 있는 줄 (예: 레슬미디어)
+  ['끝 표시', /^[\s(<\[［〈《/-]*끝[\s)>\]］〉》./-]*$/, 'contains(.,"끝") and string-length(.)<8', 8],
   ['기자 약력', /^(약력|프로필|필자\s?소개|글쓴이)\s?[:：]?/, t => `starts-with(.,"${t.match(/^(약력|프로필|필자\s?소개|글쓴이)/)[1]}")`, 0],
 ];
 // 매체 이름 (og:site_name → 없으면 <title>의 "기사 제목 - 매체명" 끝부분)
