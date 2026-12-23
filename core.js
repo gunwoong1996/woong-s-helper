@@ -1,4 +1,4 @@
-/* rules-version: 70 */
+/* rules-version: 71 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1578,7 +1578,7 @@ async function analyzeMain(input, progress, hop) {
   const arts = best.articleLinks.slice();
   if (classifyUrl(url) === 'article' && !arts.includes(url)) arts.unshift(url);
   const idxs = [...new Set([0, Math.floor(Math.min(arts.length, best.N || arts.length) / 2), Math.min(arts.length, best.N || arts.length) - 1])].filter(i => i >= 0 && i < arts.length);
-  LOG(`기사 ${idxs.length}건 내려받아 추출정보 찾기`);
+  LOG(`기사 ${idxs.length + 2}건으로 검증: 먼저 ${idxs.length}건으로 추출정보 찾기`);
   // 같은 기사를 두 번 받지 않게 (본문 확인용 추가 기사·검증용 기사와 겹칠 수 있음)
   const artCache = new Map(), getArt = async u => { if (!artCache.has(u)) { const r = await api(u); artCache.set(u, { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }); } return artCache.get(u); };
   const samples = (await pool(idxs.map(i => arts[i]), 3, getArt)).filter(s => s && s.doc && s.status === 200);
@@ -1710,7 +1710,7 @@ function pickExtra(arts, samples, N) {
 async function verifyMore(R, samples, arts, getArt) {
   const urls = pickExtra(arts, samples, R.best && R.best.N);
   if (!urls.length) return;
-  LOG(`모양·섹션이 다른 기사 ${urls.length}건 더 받아 같은 XPath로 확인`);
+  LOG(`나머지 ${urls.length}건(모양·섹션이 다른 기사)에 같은 XPath로 확인 → 기사 총 ${samples.length + urls.length}건`);
   const ex = (await pool(urls, 2, getArt)).filter(s => s && s.doc && s.status === 200);
   if (!ex.length) return;
   R.extraSamples = ex.map(s => s.url); R.samples = R.samples.concat(R.extraSamples); R.fieldWarns = [];
