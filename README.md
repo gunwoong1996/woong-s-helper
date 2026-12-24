@@ -1294,7 +1294,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.24</b> — 규칙 v74 → v82</summary>
+<summary><b>📅 2026.12.24</b> — 규칙 v74 → v83</summary>
 
 <details>
 <summary><b>📚 v75 패치 — "여러 크롤러 일괄 점검 + 고칠 매체 대기열"</b></summary>
@@ -1483,6 +1483,20 @@
   > 거제뉴스와이드: email `//div[contains(@class,"journalist")]` → `//div[@class="pull-right journalist"]` (같은 칸, 값 같음)
 - 기존 테스트 12개 중 3개는 메모 말머리가 빠진 것만 달라졌어요 (의도한 변경).
 - 📌 즐겨찾기가 <b>v82</b>로 바뀌었어요 → 다시 끌어다 놓아 주세요.
+
+</details>
+
+<details>
+<summary><b>🔎 v83 패치 — "기자명 옆 대표 메일"</b></summary>
+
+- <b>기자명과 같이 게재된 대표 메일은 넣어요</b> (헤일메리뉴스 hailmarynews.co.kr): 기자 칸의 메일이 하단(푸터) 대표 메일과 같은 주소(hailmary@hailmarynews.co.kr)라, 페이지의 mailto 링크를 모두 잡은 뒤 "매체 이름 메일"로 보고 비웠어요.
+  - 이제 같은 주소가 기사 쪽(기자 칸·기사 영역)에도 있으면 비우지 않고 기사 쪽 위치로 넣어요. 하단·머리글에만 있으면 지금처럼 빼요.
+  - 안에 mailto 링크 하나만 든 이메일 칸(class에 email)도 바로 써요.
+  > email `//div[@class="ahb-author-email"]` → "hailmary@hailmarynews.co.kr"
+
+#### 🧪 이전 수정 영향
+- 저장 매체 30곳, 기존 테스트 12개 모두 결과가 같아요.
+- 📌 즐겨찾기는 바뀌지 않았어요 (v82 그대로).
 
 </details>
 

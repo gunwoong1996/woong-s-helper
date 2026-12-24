@@ -1,4 +1,4 @@
-/* rules-version: 82 */
+/* rules-version: 83 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -537,7 +537,9 @@ function dynamicCandidates(samples) {
   //   예) 시사큐브: //div[@class="reporter-card-email"]
   for (const el of d0.querySelectorAll('div,span,p,li,em,dd,strong')) {
     const cls = el.getAttribute('class') || '';
-    if (el.children.length || !/e-?mail/i.test(cls) || /"/.test(cls) || !/^[\w.-]+@[\w-]+\.[\w.]+$/.test(el.textContent.trim()) || el.closest('footer,header,nav,aside')) continue;
+    // 안에 mailto 링크 하나만 있는 칸도 같다 (예: 헤일메리뉴스 <div class="ahb-author-email"><a href="mailto:…">…</a></div>)
+    const oneMail = el.children.length === 1 && el.children[0].tagName === 'A' && /^mailto:/i.test(el.children[0].getAttribute('href') || '');
+    if ((el.children.length && !oneMail) || !/e-?mail/i.test(cls) || /"/.test(cls) || !/^[\w.-]+@[\w-]+\.[\w.]+$/.test(el.textContent.trim()) || el.closest('footer,header,nav,aside')) continue;
     const x = `//${el.tagName.toLowerCase()}[@class="${cls}"]`;
     if (xp(d0, x).nodes.length === 1 && !c.email.includes(x)) { c.email.push(x); break; }
   }
@@ -2127,7 +2129,8 @@ function tidyFields(R, samples) {
     let why = '';
     if (flat.length && flat.every(n => !reporterBox(n) && notice(n))) why = `제보·광고 안내 상자의 메일(${addr})이라 넣지 않았습니다 (기자 이메일 아님).`;
     // 매체 이름 메일이라도 기사와 같이(기자 칸·기사 본문 영역 안에) 게재돼 있으면 그 기사의 이메일로 넣는다 (예: 남북경제신문 article.writer의 nknewsgroup@nknewsgroup.com)
-    else if (addr && samples.length > 1 && new Set(vals).size === 1 && !(flat.length && flat.every(n => n.closest && !n.closest('footer,[class*="footer" i],[id*="footer" i]') && (reporterBox(n) || n.closest('article,[class*="article-body" i],[class*="article-view" i],[id*="article-view" i],[class*="news-body" i]'))))) {
+    // 같은 주소가 하단과 기사 쪽에 둘 다 잡혔으면(페이지의 mailto 전부) 기사 쪽 하나로 좁히는 아래 단계에 맡긴다 (예: 헤일메리뉴스 기자명 옆 hailmary@hailmarynews.co.kr)
+    else if (addr && samples.length > 1 && new Set(vals).size === 1 && !(flat.length && flat.some(n => n.closest && !n.closest('footer,[class*="footer" i],[id*="footer" i]') && (reporterBox(n) || n.closest('article,[class*="article-body" i],[class*="article-view" i],[id*="article-view" i],[class*="news-body" i]')))) && !(flat.length && flat.every(n => n.closest && !n.closest('footer,[class*="footer" i],[id*="footer" i]') && (reporterBox(n) || n.closest('article,[class*="article-body" i],[class*="article-view" i],[id*="article-view" i],[class*="news-body" i]'))))) {
       let host = ''; try { host = new URL(samples[0].url).host.replace(/^www\./, ''); } catch (e) { }
       const label = host.split('.')[0].toLowerCase(), local = addr.split('@')[0].replace(/[._-]/g, '');
       if (label.length >= 4 && (local === label || (local.length >= 6 && label.startsWith(local)) || (label.length >= 6 && local.startsWith(label)))) why = `모든 기사가 같은 매체 이름 메일(${addr})이라 넣지 않았습니다 (매체 공용 메일, 기자 이메일 아님).`;
