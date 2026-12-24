@@ -3171,17 +3171,19 @@ const FILLER_SRC = String(async function () {
       const saved = items.filter(it => it.st === 'saved' && it.mid), pick = picks().map(id => items.find(x => x.cid === id)).filter(it => it && it.mid);
       const list = saved.length ? saved : pick;
       if (!list.length) { alertLine(items.some(it => it.st === 'saved') ? '미디어 번호를 읽지 못했어요. 다시 점검한 뒤 눌러 주세요.' : '저장한 매체나 체크한 매체가 없어요.'); return; }
-      const ids = [...new Set(list.map(it => it.mid))];
-      const cmd = 'for id in ' + ids.join(' ') + '; do spdown -d 21 $id; scrapy crawl sp$id; done';
+      // 매체마다 한 줄씩: 하나씩 돌려 보고 결과를 확인할 수 있게 (줄마다 [복사], 전체는 한 줄에 매체 하나씩)
+      const rows = list.filter((it, i) => list.findIndex(x => x.mid === it.mid) === i).map(it => ({ it, cmd: 'spdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid }));
+      const copy = (t, ok) => { const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(ok); };
       const box = P.querySelector('.cmdbox') || P.querySelector('.msg').appendChild(document.createElement('div')); box.className = 'cmdbox';
-      box.innerHTML = '<div style="margin-top:10px;border-top:1px solid #4b5563;padding-top:6px">🖥️ <b>서버 확인 명령어</b> <span style="opacity:.7">(' + (saved.length ? '저장한' : '체크한') + ' 매체 ' + ids.length + '개, 서버 ~/crawler 에서 한 번에 붙여 넣기 · 하나씩 차례로 돌아요)</span></div><code style="display:block;margin:4px 0;padding:6px;background:#111827;border-radius:6px;word-break:break-all;user-select:all;color:#f9fafb">' + esc(cmd) + '</code>' +
-        '<details><summary style="cursor:pointer;opacity:.8">매체별로 보기</summary><pre style="white-space:pre-wrap;margin:4px 0;font-size:12px;user-select:all">' + esc(list.map(it => '# ' + it.cid + ' ' + (it.media || '') + '\nspdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid).join('\n')) + '</pre></details>' +
-        '<div style="opacity:.75">확인: ERROR·Traceback 없는지, 기사 항목(title·content 등)이 채워지는지, \'Skip Old News\'·\'Available Link Not Found\'만 반복되지 않는지</div>';
-      const fb = () => { const x = document.createElement('textarea'); x.value = cmd; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
-      (navigator.clipboard ? navigator.clipboard.writeText(cmd).catch(fb) : Promise.resolve(fb())).then(() => alertLine('명령어를 복사했어요 (' + ids.length + '개 매체).'));
+      box.innerHTML = '<div style="margin-top:10px;border-top:1px solid #4b5563;padding-top:6px">🖥️ <b>서버 확인 명령어</b> <span style="opacity:.7">(' + (saved.length ? '저장한' : '체크한') + ' 매체 ' + rows.length + '개 · 서버 ~/crawler 에서 한 줄씩 실행해 확인)</span></div>' +
+        rows.map((r, i) => '<div style="display:flex;gap:6px;align-items:center;margin:4px 0"><span style="min-width:120px;opacity:.85;word-break:break-all">' + esc(r.it.cid) + ' ' + esc(r.it.media || '') + '</span><code style="flex:1;padding:4px 6px;background:#111827;border-radius:6px;word-break:break-all;user-select:all;color:#f9fafb">' + esc(r.cmd) + '</code><button type="button" data-i="' + i + '" style="padding:4px 8px;border-radius:6px;border:0;cursor:pointer;font-size:12px;background:#374151;color:#f9fafb;white-space:nowrap">복사</button></div>').join('') +
+        '<div style="opacity:.75;margin-top:4px">확인: ERROR·Traceback 없는지, 기사 항목(title·content 등)이 채워지는지, \'Skip Old News\'·\'Available Link Not Found\'만 반복되지 않는지</div>';
+      box.querySelectorAll('button[data-i]').forEach(b => b.onclick = () => copy(rows[+b.dataset.i].cmd, () => { b.textContent = '✅ 복사됨'; b.style.background = '#14532d'; }));
+      const all = rows.map(r => r.cmd).join('\n');
+      copy(all, () => alertLine('매체 ' + rows.length + '개 명령어를 한 줄에 하나씩 복사했어요. 줄마다 [복사]로 하나씩 복사할 수도 있어요.'));
     });
     btn('📋 결과 표 복사', () => {
-      const t = ['크롤러\t매체\t결과\t내용'].concat(items.map(it => [it.cid, it.media || '', ST[it.st][1], String(whyOf(it)).replace(/\s+/g, ' ')].join('\t'))).join('\n');
+      const t = ['크롤러\t매체\t결과\t내용\t서버 확인 명령어'].concat(items.map(it => [it.cid, it.media || '', ST[it.st][1], String(whyOf(it)).replace(/\s+/g, ' '), it.mid ? 'spdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid : ''].join('\t'))).join('\n');
       const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
       (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => alertLine('표를 복사했어요 (엑셀·게시판에 붙여 넣기).'));
     });
