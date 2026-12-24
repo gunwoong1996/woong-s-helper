@@ -1641,6 +1641,16 @@ async function analyzeMain(input, progress, hop) {
     if (await searchCandidate(R, homeDoc, origin, homeHost)) { scoreCandidates(R); best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0]; }
   }
   if (!best) throw new Error('기사 링크를 가진 RSS/사이트맵/목록을 찾지 못했습니다. 전체기사 페이지 URL을 직접 넣어 보세요.');
+  // 목록의 기사 링크를 열면 빈 페이지인 경우(옛 주소 형식만 남은 RSS·사이트맵, 예: 무비스트 /rss → /article/read.asp …) → 그 목록은 쓰지 않고 다음 후보로
+  for (let k = 0; k < 3 && best; k++) {
+    const u0 = (best.articleLinks || [])[0]; if (!u0) break;
+    const r0 = await api(u0);
+    if (r0 && r0.status === 200 && String(r0.text || '').replace(/\s/g, '').length >= 300) break;
+    best.usable = false; best.score = -999; best.notes.push('기사 링크를 열면 빈 페이지 → 옛 주소라 쓰지 않음');
+    R.warns.push(`${best.label}의 기사 링크를 열면 빈 페이지가 나옵니다 (예: ${u0}, 응답 ${r0 ? r0.status : '-'}). 옛 주소만 남은 목록이라 쓰지 않습니다.`);
+    best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
+  }
+  if (!best) throw new Error('RSS·사이트맵·목록의 기사 링크를 열면 모두 빈 페이지입니다 (옛 주소). 사이트의 기사 목록 페이지를 직접 확인하세요. 목록·본문을 자바스크립트로 그리는 사이트면 AJAX 렌더링(StartUrl·Article)이 필요합니다.');
   R.best = best;
   LOG('추천: ' + best.label);
 
@@ -3627,6 +3637,12 @@ async function checkCrawlerMain(job, progress) {
   const dates = samples.map(s => { for (const r of insRows) { const v = xp(s.doc, r.val).vals.find(Boolean); const d = v && parseDate(v); if (d) return d; } return sniffDate(s.raw || ''); }).filter(d => d && d < Date.now() + DAY);
   if (dates.length) { const last = Math.max(...dates); out.lastArticle = last; out.lastArticleText = lastArticleText(last); add('최종 기사', Date.now() - last > 90 * DAY ? 'warn' : 'ok', '', out.lastArticleText, 'last'); }
   else add('최종 기사', 'unknown', '', '기사 날짜를 읽지 못했습니다', 'last');
+  // 기존 크롤러의 시작 페이지·파싱 링크도 고칠 때: ① 링크를 열면 빈 페이지(옛 주소) ② 지금 목록의 최신 기사가 2주 넘게 오래됨 → 새로 분석해서 더 최신 목록이 있으면 바꾼다
+  const startRow = () => rep.find(x => x.key === 'start') || add('시작 페이지·파싱 링크', 'bad', `${startNow} + ${parsedNow}`, '', 'start');
+  if (!startBad && artUrls.length && samples.length && samples.every(s => String(s.raw || '').replace(/\s/g, '').length < 300)) {
+    startBad = true; const r = startRow(); r.status = 'bad'; r.detail = `기사 링크를 열면 빈 페이지가 나옵니다 (옛 주소 형식, 예: ${artUrls[0]})`;
+  }
+  const curNewest = dates.length ? Math.max(...dates) : 0, startStale = !startBad && curNewest && Date.now() - curNewest > 14 * DAY;
 
   // 4) 기사 고유키
   let uniqBad = false;
@@ -3654,11 +3670,14 @@ async function checkCrawlerMain(job, progress) {
   const titleRows = (C.fields || []).filter(f => String(f.type) === '1' && f.via === 'xpath');
   const titleCand = samples.length && titleRows.length && (rep.find(x => x.key === undefined && x.item === 'title') || {}).status === 'ok';
   const partialCand = samples.length && (partial.length || optMissing.length);
-  if (startBad || badFields.length || uniqBad || cleanCand || titleCand || partialCand) {
+  if (startBad || startStale || badFields.length || uniqBad || cleanCand || titleCand || partialCand) {
     try { await runAnalyze(); } catch (e) { add('새 분석', 'bad', '', '새로 분석하지 못했습니다: ' + (e.message || e)); }
   }
   if (R && R.best) {
     const s = crawlerSettings(R);
+    if (startStale && !startBad && R.lastArticle && R.lastArticle - curNewest > 7 * DAY && (s.startUrl || s.urlPattern) !== startNow) {
+      startBad = true; const r = startRow(); r.status = 'bad'; r.detail = `지금 목록의 최신 기사가 ${lastArticleText(curNewest)}인데 사이트에는 ${lastArticleText(R.lastArticle)} 기사가 있습니다 (목록 갱신 멈춤·다른 게시판)`;
+    }
     if (startBad) {
       ch.start = { spiderTypeID: s.spiderTypeID, startUrl: s.startUrl, urlPattern: s.urlPattern, startNo: s.startNo, endNo: s.endNo, parsed: s.parsed, domains: s.domains, ajaxStartUrl: s.ajaxStartUrl };
       const newStart = s.spiderTypeID === '2' ? s.urlPattern : s.startUrl;
