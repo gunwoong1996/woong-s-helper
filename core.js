@@ -1,4 +1,4 @@
-/* rules-version: 81 */
+/* rules-version: 82 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -538,6 +538,14 @@ function dynamicCandidates(samples) {
   for (const el of d0.querySelectorAll('div,span,p,li,em,dd,strong')) {
     const cls = el.getAttribute('class') || '';
     if (el.children.length || !/e-?mail/i.test(cls) || /"/.test(cls) || !/^[\w.-]+@[\w-]+\.[\w.]+$/.test(el.textContent.trim()) || el.closest('footer,header,nav,aside')) continue;
+    const x = `//${el.tagName.toLowerCase()}[@class="${cls}"]`;
+    if (xp(d0, x).nodes.length === 1 && !c.email.includes(x)) { c.email.push(x); break; }
+  }
+  // 기자 칸(class에 writer·reporter·author·byline)의 글자에 이메일이 직접 적혀 있으면 그 칸을 쓴다 (안의 mailto 링크가 엉뚱한 값일 때)
+  //   예) 인저리타임: <p class="writer-name">인저리타임 조송원 ouasaint@kakao.com <a href="mailto:작가">…</a></p> → //p[@class="writer-name"]
+  for (const el of d0.querySelectorAll('p,div,span,li,dd')) {
+    const cls = el.getAttribute('class') || '', own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ');
+    if (!/writer|reporter|author|byline|journalist/i.test(cls) || /"/.test(cls) || !/[\w.-]+@[\w-]+\.[\w.]+/.test(own) || own.replace(/\s+/g, ' ').trim().length > 120 || el.closest('footer,header,nav,aside')) continue;
     const x = `//${el.tagName.toLowerCase()}[@class="${cls}"]`;
     if (xp(d0, x).nodes.length === 1 && !c.email.includes(x)) { c.email.push(x); break; }
   }
@@ -2009,6 +2017,23 @@ function titleWithoutSuffix(R, samples) {
 //  · email이 문서 전체에서 잡은 Cloudflare 이메일이면 본문 상자 안의 것으로 좁힌다 (하단 대표 메일 대신 기자 메일)
 function tidyFields(R, samples) {
   const F = f => R.fields.find(o => o.field === f && o.sel);
+  // author: meta 저자 태그가 모든 기사에 하나씩 있고, 값이 기자 이름이거나 매체명(기자 없는 기사)뿐이면 meta를 쓴다 (지침: meta 값이 있으면 활용)
+  //   기사 화면 요소에서 매체명을 빼는 조건을 붙인 것보다 단순하다. 화면 요소로 이미 잡았으면 이름이 서로 맞을 때만 바꾼다.
+  //   예) 경남여성신문: //p[@class="info_copy"][not(contains(.,"여성신문"))] → //meta[@property="article:author"]/@content ("김미향리포터" / 기자 없는 기사는 "여성신문")
+  { const au = R.fields.find(o => o.field === 'author');
+  if (au && !(au.sel && /^\/\/meta\[/.test(au.sel.xpath))) {
+    const site = siteNameOf(samples) + ' ' + samples.map(s => s.doc.title || '').join(' ');
+    const isMedia = n => /(신문|뉴스|일보|미디어|방송|타임즈|저널|매거진|편집|관리자|admin|news|media|times|press)/i.test(n) || (site.trim() && site.includes(n));
+    for (const mx of ['//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content']) {
+      const mv = samples.map(s => xp(s.doc, mx).vals.map(v => String(v).trim()).filter(Boolean));
+      if (mv.some(v => v.length !== 1)) continue; // 없는 기사가 있거나 여러 개(중복)면 쓰지 않는다
+      const names = mv.map(v => v[0]), real = names.map((n, i) => isMedia(n) ? null : i).filter(i => i !== null);
+      if (!real.length || names.some(n => n.length > 20 || /[\/@:.]|https?/.test(n) || !VALID.author([n]))) continue;
+      if (au.sel) { const dv = samples.map(s => xp(s.doc, au.sel.xpath).vals.join(' ').replace(/\s+/g, ' ')); if (!real.every(i => !dv[i] || dv[i].includes(names[i].replace(/\s*기자$/, '')))) continue; }
+      au.notes = [...(au.notes || []), au.sel ? `기사 화면(${au.sel.xpath}) 대신 meta 저자 태그를 씁니다 (기자 이름이 같고, 기자 없는 기사는 매체명).` : 'meta 저자 태그에 기자 이름이 있어 씁니다 (기자 없는 기사는 매체명).'];
+      au.sel = { ...(au.sel || {}), xpath: mx, type: 'author', per: mv }; au.why = []; break;
+    }
+  } }
   const t = F('title');
   if (t && /^\/\/h[1-4]$/.test(t.sel.xpath)) {
     const cls = samples.map(s => { const n = xp(s.doc, t.sel.xpath).nodes[0]; return n && n.getAttribute && (n.getAttribute('class') || '').trim(); });
@@ -2770,7 +2795,7 @@ function fieldNotes(out, samples, R) {
 
 // 관리자 메모 (고정 양식)
 //   신규: 날짜 신규 크롤러 등록 / 일 평균 기사량 / 사용 솔루션 / 특이사항
-//   수정: 날짜 도우미 점검 수정: 핵심 항목만 (title값 수정, 파싱링크 변경, URL 수정 …) + 특이사항이 있으면 한 줄
+//   수정: 날짜 핵심 항목만 ("도우미 점검 수정" 같은 말머리 없이) (title값 수정, 파싱링크 변경, URL 수정 …) + 특이사항이 있으면 한 줄
 function memoNotes(R, rep) {
   const n = [], W = ((R && R.warns) || []).join('\n');
   if (R && R.uaSwitched) n.push(`User Agent "${R.uaSwitched.from}" 접속 거절 → "${R.uaSwitched.to}"로만 접속됨 (변경은 승인 후)`);
@@ -2954,7 +2979,9 @@ const FILLER_SRC = String(async function () {
     const addMemo = t => {
       const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (!memo || !t || memo.value.includes(t)) return;
       const day = t.slice(0, 10), L = memo.value.replace(/\r/g, '').split('\n');
-      const i = L.findIndex(x => (x.startsWith(day) || x.startsWith(day.slice(5))) && /도우미|신규 크롤러 등록|신규 등록/.test(x));
+      // 오늘 도우미가 쓴 줄: 예전 말머리(도우미·신규 등록)가 있거나, 날짜 뒤가 고친 항목 이름만으로 된 줄 ("2026.12.24 title값 수정, 파싱링크 변경")
+      const ITEM = '[^,\\n]*(?:수정|추가|변경|체크)', FIX = new RegExp('^\\S+\\s+' + ITEM + '(?:, ' + ITEM + ')*$');
+      const i = L.findIndex(x => (x.startsWith(day) || x.startsWith(day.slice(5))) && (/도우미|신규 크롤러 등록|신규 등록/.test(x) || FIX.test(x.trim())));
       if (i >= 0) { let j = i + 1; while (j < L.length && /^- /.test(L[j])) j++; L.splice(i, j - i); }
       const v = L.join('\n').trim(); memo.value = (v ? v + '\n' : '') + t; mark(memo); done.push(i >= 0 ? '관리자 메모(오늘 도우미 기록 바꿈)' : '관리자 메모(뒤에 추가)');
     };
@@ -3238,7 +3265,7 @@ const FILLER_SRC = String(async function () {
       const w = o.win, $w = w.jQuery;
       if (!$w || !w.spider || typeof w.spider.checkValid !== 'function' || typeof w.spider.getFormData !== 'function') throw new Error('설정 화면의 저장 기능을 찾지 못했습니다');
       const before = snap(o.doc), fl = mkFill(o.doc, $w);
-      await fl.fillPatch(Object.assign({}, d, { memo: String(d.memo || '').replace('도우미 점검 수정', '도우미 일괄 점검 자동 저장') }));
+      await fl.fillPatch(d);
       if (fl.warn.length) throw new Error('채우는 중 문제: ' + fl.warn.join(' / '));
       const after = snap(o.doc), miss = reqMissing(after, null);
       if (miss.length) throw new Error('필수 추출정보 없음: ' + miss.join(', '));
@@ -3432,7 +3459,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v81';
+const FILLER_VER = 'v82';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3839,7 +3866,7 @@ async function checkCrawlerMain(job, progress) {
     if (wasEmpty && R && R.best) { out.memo = R.memo || `${today} 신규 크롤러 등록`; }
     else {
       const names = fixedNames.map(shortFix).filter((v, i, a) => a.indexOf(v) === i), notes = memoNotes(R, rep);
-      out.memo = `${today} 도우미 점검 수정: ${names.join(', ')}` + (notes.length ? `\n- 특이사항: ${notes.join(', ')}` : '');
+      out.memo = `${today} ${names.join(', ')}` + (notes.length ? `\n- 특이사항: ${notes.join(', ')}` : '');
     }
   }
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
