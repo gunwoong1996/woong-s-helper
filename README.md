@@ -1294,7 +1294,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.24</b> — 규칙 v74 → v83</summary>
+<summary><b>📅 2026.12.24</b> — 규칙 v74 → v84</summary>
 
 <details>
 <summary><b>📚 v75 패치 — "여러 크롤러 일괄 점검 + 고칠 매체 대기열"</b></summary>
@@ -1493,6 +1493,19 @@
   - 이제 같은 주소가 기사 쪽(기자 칸·기사 영역)에도 있으면 비우지 않고 기사 쪽 위치로 넣어요. 하단·머리글에만 있으면 지금처럼 빼요.
   - 안에 mailto 링크 하나만 든 이메일 칸(class에 email)도 바로 써요.
   > email `//div[@class="ahb-author-email"]` → "hailmary@hailmarynews.co.kr"
+
+#### 🧪 이전 수정 영향
+- 저장 매체 30곳, 기존 테스트 12개 모두 결과가 같아요.
+- 📌 즐겨찾기는 바뀌지 않았어요 (v82 그대로).
+
+</details>
+
+<details>
+<summary><b>🔎 v84 패치 — "워드프레스 기자명 author vcard"</b></summary>
+
+- <b>워드프레스 기사 꼬리의 기자명</b> (잇포커스 itfocus.im): 기자명이 기사 아래 `footer.entry-footer` 안에 있어 사이트 하단으로 보고 건너뛰었어요. 워드프레스에서 흔한 기자명 위치를 알려진 위치 목록에 넣었어요.
+  > author `//span[@class="author vcard"]/a` → "채정아"
+  - 기사 안 footer 전체를 기사 영역으로 보는 방법도 시험했지만, 다른 매체(K-Study Times)의 기자명이 "이찬주 기자 · 이메일"로 바뀌어 넣지 않았어요.
 
 #### 🧪 이전 수정 영향
 - 저장 매체 30곳, 기존 테스트 12개 모두 결과가 같아요.
