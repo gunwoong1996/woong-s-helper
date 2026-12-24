@@ -1,4 +1,4 @@
-/* rules-version: 80 */
+/* rules-version: 81 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3003,6 +3003,12 @@ const FILLER_SRC = String(async function () {
     async function replaceField(code, vals, name) {
       const ofCode = () => Q('[name="fieldType[]"]').filter(s => !s.disabled && s.value === String(code)).map(s => s.closest('div.row'));
       let rs = ofCode();
+      // 빈 크롤러에 처음부터 있는 빈 추출정보 줄(유형 미지정·값 없음)이 있으면 새 줄을 만들지 않고 그 줄을 쓴다
+      for (const r of Q('[name="fieldVal[]"]:enabled').filter(i => !i.value.trim()).map(i => i.closest('div.row'))) {
+        if (rs.length >= vals.length) break;
+        const t = r && r.querySelector('[name="fieldType[]"]'); if (!t || rs.includes(r) || (t.value && t.value !== '0' && t.value !== String(code))) continue;
+        setVal(t, String(code)); rs = ofCode();
+      }
       while (rs.length < vals.length) {
         const before = Q('[name="fieldVal[]"]').length;
         $('#spider-edit button[todo="addRow"][row="field"]').first().trigger('click');
@@ -3014,6 +3020,19 @@ const FILLER_SRC = String(async function () {
       rs.slice(vals.length).forEach(r => { r.querySelector('[name="fieldVal[]"]').value = ''; const del = r.querySelector('button[todo="delRow"]'); if (del) $(del).trigger('click'); else { $(r.querySelector('[name="fieldType[]"]')).val('0'); warn.push('지울 ' + name + ' 줄을 직접 지워 주세요'); } });
       if (vals.length) done.push(name);
     }
+    // 빈 크롤러에 처음부터 있던 빈 줄(허용 도메인·시작 페이지·파싱 링크·추출정보)을 지운다
+    //   설정 화면의 저장 검사는 빈 칸이 하나라도 있으면 "기사박스 외의 빈 필드를 채워주세요"로 막는다. 같은 항목에 값이 든 줄이 있을 때만 지운다.
+    const tidy = () => {
+      let n = 0;
+      for (const name of ['fieldVal[]', 'allowedDomains[]', 'startUrls[]', 'parsedVal[]']) {
+        const ins = Q('[name="' + name + '"]:enabled');
+        if (!ins.some(i => i.value.trim())) continue;
+        ins.filter(i => !i.value.trim()).forEach(i => { const r = i.closest('div.row'), del = r && r.querySelector('button[todo="delRow"]'); if (del) { $(del).trigger('click'); n++; } });
+      }
+      const left = Q('#spider-edit input[type="text"]:enabled, #spider-edit input[type="url"]:enabled').filter(i => ['fieldVal[]', 'allowedDomains[]', 'startUrls[]', 'parsedVal[]'].includes(i.name) && !i.value.trim());
+      if (n) done.push('빈 줄 ' + n + '개 지움');
+      if (left.length) warn.push('빈 칸이 남았어요: ' + [...new Set(left.map(i => ({ 'fieldVal[]': '추출정보', 'allowedDomains[]': '허용 도메인', 'startUrls[]': '시작 페이지', 'parsedVal[]': '파싱 링크' })[i.name]))].join(', '));
+    };
     async function fillPatch(p) {
       const c = p.changes || {};
       if (c.start) await fillStart(c.start);
@@ -3029,6 +3048,7 @@ const FILLER_SRC = String(async function () {
       if (c.ajaxArticle) ckOn('ajaxArticle', 'AJAX(Article)');
       if (c.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
       authorCk();
+      tidy();
       addMemo(p.memo);
     }
 
@@ -3412,7 +3432,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v80';
+const FILLER_VER = 'v81';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
