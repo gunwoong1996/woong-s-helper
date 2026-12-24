@@ -1,4 +1,4 @@
-/* rules-version: 77 */
+/* rules-version: 78 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1628,6 +1628,21 @@ async function analyzeMain(input, progress, hop) {
   const artCache = new Map(), getArt = async u => { if (!artCache.has(u)) { const r = await api(u); artCache.set(u, { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }); } return artCache.get(u); };
   const samples = (await pool(idxs.map(i => arts[i]), 3, getArt)).filter(s => s && s.doc && s.status === 200);
   if (!samples.length) throw new Error('기사 페이지를 열지 못했습니다.');
+  // 테스트·빈 기사(옛 사이트맵에 남은 '테스트 기사' 등)는 추출정보 검증에서 빼고, 목록의 다른 기사로 바꿔 넣는다 (예: 경기경제신문 kyungkm.org)
+  {
+    const tl = s => { if (!s.doc.body) return 0; const c = s.doc.body.cloneNode(true); c.querySelectorAll('script,style,noscript,template,nav,header,footer,aside').forEach(e => e.remove()); return c.textContent.replace(/\s/g, '').length; };
+    const ttl = s => ((s.doc.querySelector('meta[property="og:title"]') || {}).content || (s.doc.querySelector('h1') || {}).textContent || '').trim();
+    const junkOf = list => { const lens = list.map(tl), med = [...lens].sort((a, b) => a - b)[Math.floor(lens.length / 2)]; return list.filter((s, i) => /테스트\s*기사|^(테스트|test|testing)$|^test\b/i.test(ttl(s)) || (lens[i] < 100 && med >= 300)); };
+    let junk = junkOf(samples);
+    if (junk.length) {
+      const more = arts.filter(u => !samples.some(s => s.url === u)).slice(0, junk.length + 2);
+      const got = (await pool(more, 3, getArt)).filter(s => s && s.doc && s.status === 200);
+      const all = samples.concat(got); junk = junkOf(all);
+      const good = all.filter(s => !junk.includes(s));
+      R.junkUrls = junk.map(j => j.url);
+      if (good.length) { samples.length = 0; samples.push(...good.slice(0, Math.max(3, idxs.length))); R.notes.push(`테스트·빈 기사 ${junk.length}건은 추출정보 확인에서 뺐습니다 (예: ${junk[0].url})`); }
+    }
+  }
   // 자체 기사가 없는 사이트(채널 안내·회사 소개): 고른 목록이 공지사항이고, 첫 화면 뉴스 링크는 다른 사이트로 연결 (예: YTN DMB → www.ytn.co.kr)
   {
     // 같은 회사의 다른 사이트(dmb.ytn.co.kr → www.ytn.co.kr)로 가는 뉴스 링크만 센다 (호스팅 관리자·포털 링크는 제외, 예: 기하성총회신문 admin.yesonlove.net)
@@ -1754,7 +1769,7 @@ function pickExtra(arts, samples, N) {
   return out;
 }
 async function verifyMore(R, samples, arts, getArt) {
-  const urls = pickExtra(arts, samples, R.best && R.best.N);
+  const urls = pickExtra(arts.filter(u => !(R.junkUrls || []).includes(u)), samples, R.best && R.best.N); // 테스트·빈 기사는 다시 넣지 않는다
   if (!urls.length) return;
   LOG(`나머지 ${urls.length}건(모양·섹션이 다른 기사)에 같은 XPath로 확인 → 기사 총 ${samples.length + urls.length}건`);
   const ex = (await pool(urls, 2, getArt)).filter(s => s && s.doc && s.status === 200);
@@ -2290,6 +2305,21 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
       if (newer.length >= 2 && (c.newest ? Date.now() - c.newest > DAY : newer.length >= 5)) { c.stale = true; c.notes.push(`홈페이지에 걸린 최신 기사 ${newer.length}건(예: ${Math.max(...newer)}번)이 이 목록에 없음 → 목록 갱신이 멈춘 것 같음 (마지막 ${mx}번)`); }
     }
   }
+  // 홈페이지 기사 목록을 자바스크립트로 그리는 사이트(Next.js 등): 원본 소스에 기사 링크가 거의 없다 → 크롤러는 AJAX(StartUrl)로 홈을 그려서 링크를 얻어야 한다 (예: 경기경제신문 kyungkm.org)
+  {
+    const homeArts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin + '/')).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
+    const jsApp = /\/_next\/static\/|__NUXT__|<div id="(root|app|__next|__nuxt)"|\/assets\/index-[\w-]+\.js/.test(home.text || '');
+    if (jsApp && new Set(homeArts).size < 3) {
+      // 옛 사이트맵·RSS만 남은 경우(최신 기사가 60일 넘게 전) → 갱신 멈춤으로 보고 홈(AJAX)을 시작 페이지로
+      for (const c of R.candidates.filter(c => ['rss', 'atom', 'urlset'].includes(c.type) && !c.stale && c.newest && Date.now() - c.newest > 60 * DAY)) { c.stale = true; c.notes.push(`목록의 최신 기사가 ${Math.round((Date.now() - c.newest) / DAY)}일 전 → 갱신이 멈춘 옛 목록 (홈페이지는 자바스크립트로 최신 기사를 그림)`); }
+      const known = R.candidates.flatMap(c => c.articleLinks || []).filter(u => sameHost(u));
+      const seg = Object.entries(known.reduce((m, u) => { const p = new URL(u).pathname.split('/').filter(Boolean); if (p.length >= 2) { const k = '/' + p[0] + '/'; m[k] = (m[k] || 0) + 1; } return m; }, {})).sort((a, b) => b[1] - a[1])[0];
+      if (seg && seg[1] >= 2 && !R.candidates.some(c => c.usable && !c.stale && (c.articleLinks || []).length >= 5)) {
+        R.csrStart = { url: (R.homePage || origin + '/'), xpath: `//a[contains(@href,"${seg[0]}")]/@href` };
+        R.warns.push(`홈페이지 기사 목록을 자바스크립트로 그리는 사이트이고, RSS·사이트맵은 갱신이 멈췄거나 없습니다 → 시작 페이지 ${R.csrStart.url} + AJAX 렌더링(StartUrl) 체크 + 파싱 링크 ${R.csrStart.xpath} 로 설정합니다. 원본 소스로는 링크를 확인할 수 없으니 저장 후 서버에서 링크가 들어오는지 확인하세요.`);
+      }
+    }
+  }
   if (!R.candidates.some(c => (c.articleLinks || []).length >= 5 && !c.stale)) {
     const arts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin + '/')).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
     // 같은 기사를 사진·제목으로 두 번 거는 경우가 많아 중복 제거
@@ -2412,6 +2442,8 @@ function scoreCandidates(R) {
       continue;
     }
     if (!c.usable) { c.score = -999; c.notes.push('기사 링크 없음'); continue; }
+    // 워드프레스 댓글 피드(/comments/feed/)는 새 댓글이 달린 기사 목록 → 같은 기사가 여러 번(#comment-번호) 나오고 새 기사가 빠진다 (예: 토픽트리)
+    if (/\/comments\/feed\/?$|[?&]feed=comments/i.test(c.startUrl) || ((c.articleLinks || []).length && c.articleLinks.filter(u => /#comment-\d+/.test(u)).length >= c.articleLinks.length / 2)) { c.usable = false; c.score = -999; c.notes.push('댓글 피드(새 댓글이 달린 기사 목록) → 기사 목록이 아님'); continue; }
     let s = { rss: 50, atom: 45, urlset: /뉴스/.test(c.typeName) ? 42 : 36, gate: 34, html: 30, home: 20 }[c.type] || 20;
     c.good.push(`${c.typeName} 형식`);
     if (c.stale) s -= 35; // 홈페이지의 최신 기사가 이 목록에 없음 (갱신 멈춤)
@@ -2628,7 +2660,7 @@ function memoNotes(R, rep) {
 function newCrawlerMemo(R, today, extra) {
   const rate = (R.best && R.best.rate) || 0;
   const notes = [...memoNotes(R), ...(R.ajax ? ['AJAX(Article) 필요'] : []), ...(extra || [])].filter((v, i, a) => v && a.indexOf(v) === i);
-  return `${today} 신규 크롤러 등록 / 일 평균 기사량: ${rate ? (rate < 1 ? '1건 미만' : `약 ${Math.round(rate)}건`) : '계산 못 함'} / 사용 솔루션: ${R.cms[0] || '자체 CMS'} / 특이사항: ${notes.length ? notes.join(', ') : '없음'}`;
+  return `${today} 신규 크롤러 등록 / 일 평균 기사량: ${R.csrStart ? '확인 필요(목록을 자바스크립트로 그림)' : rate ? (rate < 1 ? '1건 미만' : `약 ${Math.round(rate)}건`) : '계산 못 함'} / 사용 솔루션: ${R.cms[0] || '자체 CMS'} / 특이사항: ${notes.length ? notes.join(', ') : '없음'}`;
 }
 function shortFix(n) {
   let m;
@@ -2698,7 +2730,7 @@ function cycleValue(txt) {
   return String(opts.reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a));
 }
 function crawlerSettings(R) {
-  const b = R.best, gate = b.type === 'gate';
+  const cs = R.csrStart, b = cs ? Object.assign({}, R.best, { type: 'home', startUrl: cs.url, xpath: cs.xpath }) : R.best, gate = b.type === 'gate';
   const host = R.homeHost || '';
   const alt = host.startsWith('www.') ? host.slice(4) : 'www.' + host;
   const fields = [];
@@ -2722,7 +2754,7 @@ function crawlerSettings(R) {
     domains: [host, alt].filter(Boolean),
     uniq: R.uniqueKey || '', ignore: R.excludeKeys || [],
     cycle: '1', minCrawlDays: '2', // 신규 크롤러는 무조건 1시간 (안정 확인 후 R.cycle 권장 주기로 조정)
-    ajaxArticle: !!R.ajax,
+    ajaxArticle: !!R.ajax, ajaxStartUrl: !!cs,
     allowNoTitleAuthor: !!(author && author.sel), // 기자명을 넣으면 항상 체크 (수정기록: 직접 체크한 경우가 7건 중 6건 — 직책이 붙은 사이트도 일부 기사는 이름만 나옴)
     fields, memo: R.memo || ''
   };
@@ -2812,6 +2844,7 @@ const FILLER_SRC = String(async function () {
       const pr = Q('td[inside="parsed"] div.row').find(r => r.querySelector('[name="parsedVal[]"]:enabled'));
       if (pr) { setVal(pr.querySelector('[name="parsedType[]"]'), d.parsed.type); setVal(pr.querySelector('[name="parsedVia[]"]'), d.parsed.via); setVal(pr.querySelector('[name="parsedVal[]"]'), d.parsed.val); done.push('파싱 링크'); }
       // 필드 입력방식을 바꾸면 화면이 gate 줄을 덧붙이는데, 도우미 결과는 article 한 줄로 충분하다 → 나머지 gate 줄·빈 줄은 지운다 (필요하면 사용자가 직접 추가)
+      if (d.ajaxStartUrl) ckOn('ajaxStartUrl', 'AJAX(StartUrl)');
       if (pr && d.parsed.type !== 'gate') Q('td[inside="parsed"] div.row').filter(r => r !== pr && r.querySelector('[name="parsedVal[]"]:enabled')).forEach(r => {
         const t = (r.querySelector('[name="parsedType[]"]') || {}).value, v = (r.querySelector('[name="parsedVal[]"]').value || '').trim();
         if (t !== 'gate' && v) return;
@@ -3045,7 +3078,7 @@ const FILLER_SRC = String(async function () {
       const w = o.win, $w = w.jQuery;
       if (!$w || !w.spider || typeof w.spider.checkValid !== 'function' || typeof w.spider.getFormData !== 'function') throw new Error('설정 화면의 저장 기능을 찾지 못했습니다');
       const before = snap(o.doc), fl = mkFill(o.doc, $w);
-      await fl.fillPatch(Object.assign({}, d, { memo: /도우미 점검 수정/.test(d.memo || '') ? String(d.memo).replace('도우미 점검 수정', '도우미 일괄 점검 자동 저장') : String(d.memo || '').replace(/^([^\n]*)/, '$1 (도우미 일괄 자동 저장)') }));
+      await fl.fillPatch(Object.assign({}, d, { memo: String(d.memo || '').replace('도우미 점검 수정', '도우미 일괄 점검 자동 저장') }));
       if (fl.warn.length) throw new Error('채우는 중 문제: ' + fl.warn.join(' / '));
       const after = snap(o.doc), miss = reqMissing(after, null);
       if (miss.length) throw new Error('필수 추출정보 없음: ' + miss.join(', '));
@@ -3228,7 +3261,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v77';
+const FILLER_VER = 'v78';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3499,7 +3532,7 @@ async function checkCrawlerMain(job, progress) {
   if (R && R.best) {
     const s = crawlerSettings(R);
     if (startBad) {
-      ch.start = { spiderTypeID: s.spiderTypeID, startUrl: s.startUrl, urlPattern: s.urlPattern, startNo: s.startNo, endNo: s.endNo, parsed: s.parsed, domains: s.domains };
+      ch.start = { spiderTypeID: s.spiderTypeID, startUrl: s.startUrl, urlPattern: s.urlPattern, startNo: s.startNo, endNo: s.endNo, parsed: s.parsed, domains: s.domains, ajaxStartUrl: s.ajaxStartUrl };
       const newStart = s.spiderTypeID === '2' ? s.urlPattern : s.startUrl;
       const r = rep.find(x => x.key === 'start'); r.status = 'fixed'; r.detail += ` → ${newStart} + ${s.parsed.val}`;
       memoLines.push(`- 시작 페이지·파싱 링크: ${shortX(startNow)} + ${shortX(parsedNow)} → ${shortX(newStart)} + ${shortX(s.parsed.val)} (${r.detail.split(' → ')[0]})`);
