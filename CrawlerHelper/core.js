@@ -1,4 +1,4 @@
-/* rules-version: 76 */
+/* rules-version: 77 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1731,6 +1731,7 @@ async function analyzeMain(input, progress, hop) {
   // 주기·메모
   cycleAndMemo(R);
   if (RATE_OK) R.warns.push(`요청을 짧은 시간에 여러 번 보내면 막는(403·429) 사이트입니다. 잠시 쉬었다 다시 받아 분석했습니다 (${RATE_OK}번). 크롤링 주기를 너무 짧게 잡지 말고, 일부 기사만 들어오면 장애 꼬리표 'IP 가끔 차단'·'일부 기사만 크롤링'을 확인하세요.`);
+  if (RATE_OK && R.memo) R.memo = newCrawlerMemo(R, R.memo.slice(0, 10), R.memoExtra); // 요청 제한은 메모를 만든 뒤에 알게 되므로 다시 만든다
   if (typeof window !== 'undefined') window.__lastR = R;
   return R;
 }
@@ -2610,6 +2611,33 @@ function fieldNotes(out, samples, R) {
   if (out.field === 'title' && R.cms.includes('list.php 계열') && /div\[@class="article-head-title"\]/.test(s.xpath)) out.notes.push('이 스킨은 제목이 h1이 아니라 div입니다.');
 }
 
+// 관리자 메모 (고정 양식)
+//   신규: 날짜 신규 크롤러 등록 / 일 평균 기사량 / 사용 솔루션 / 특이사항
+//   수정: 날짜 도우미 점검 수정: 핵심 항목만 (title값 수정, 파싱링크 변경, URL 수정 …) + 특이사항이 있으면 한 줄
+function memoNotes(R, rep) {
+  const n = [], W = ((R && R.warns) || []).join('\n');
+  if (R && R.uaSwitched) n.push(`User Agent "${R.uaSwitched.from}" 접속 거절 → "${R.uaSwitched.to}"로만 접속됨 (변경은 승인 후)`);
+  else { const ua = (rep || []).find(r => r.item === 'User Agent' && /접속을 거절/.test(r.detail || '')); if (ua) n.push('User Agent 접속 거절 (변경은 승인 후)'); }
+  if (/자체 기사가 없는 사이트/.test(W)) n.push('자체 기사 없음 의심');
+  if (/AI로 작성한 기사/.test(W) || (R && R.aiWritten)) n.push('AI 작성 기사 안내 있음');
+  if (/요청을 짧은 시간에 여러 번/.test(W)) n.push('요청 제한(403·429) 있음');
+  if (/WAF|챌린지/.test(W)) n.push('방화벽·챌린지 응답');
+  if (R && R.robotsOk === false) n.push('robots.txt 기사 경로 Disallow (담당자 확인)');
+  return n;
+}
+function newCrawlerMemo(R, today, extra) {
+  const rate = (R.best && R.best.rate) || 0;
+  const notes = [...memoNotes(R), ...(R.ajax ? ['AJAX(Article) 필요'] : []), ...(extra || [])].filter((v, i, a) => v && a.indexOf(v) === i);
+  return `${today} 신규 크롤러 등록 / 일 평균 기사량: ${rate ? (rate < 1 ? '1건 미만' : `약 ${Math.round(rate)}건`) : '계산 못 함'} / 사용 솔루션: ${R.cms[0] || '자체 CMS'} / 특이사항: ${notes.length ? notes.join(', ') : '없음'}`;
+}
+function shortFix(n) {
+  let m;
+  if ((m = n.match(/^(.+)\(추가\)$/))) return m[1] + ' 추가';
+  if ((m = n.match(/^(.+)\((?:본문 누락 보완|본문 정리|꼬리 정리)\)$/))) return m[1] + '값 수정';
+  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
+  return n + '값 수정';
+}
+
 function cycleAndMemo(R) {
   const c = R.best; const rate = c.rate || 0; const age = c.newest ? (Date.now() - c.newest) / DAY : null;
   let cyc, why;
@@ -2629,8 +2657,7 @@ function cycleAndMemo(R) {
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.');
   const src = c.type === 'gate' ? `${c.startUrl.replace(R.origin, '')} Gate ${c.categs ? `{categ} ${c.categs.length}개(${c.categs.join(', ')})` : `1~${c.pages}페이지`}` : `${c.startUrl.replace(R.origin, '')} ${c.N}건${c.coverDays ? `(약 ${Math.max(1, Math.round(c.coverDays))}일치)` : ''}`;
   const extra = R.fields.flatMap(f => f.notes.filter(n => /직책 없는|cfemails|UTC|GMT|대표 메일|div입니다/.test(n)).map(n => n.split(/[.(→]/)[0].trim())).filter((v, i, a) => a.indexOf(v) === i);
-  if (R.aiWritten) extra.push('AI 작성 기사(안내문 표기)');
-  R.memo = `${today} 신규 등록. ${R.cms[0] || '자체 CMS'}, ${src}${R.uniqueKey ? ', 고유키 ' + R.uniqueKey : (R.keyNote ? ', ' + R.keyNote : '')}${R.excludeKeys.length ? ', 비교 제외키 ' + R.excludeKeys.join('·') : ''}${R.ajax ? ', AJAX(Article) 필요' : ''}.${extra.length ? ' ' + extra.join(', ') + '.' : ''} ${rate ? (rate < 1 ? '하루 1건 미만.' : `하루 약 ${Math.round(rate)}건.`) : ''}`.trim();
+  R.memoExtra = extra; R.memo = newCrawlerMemo(R, today, extra);
 }
 
 /* ---------- 오류 로그 분석 (규칙) ---------- */
@@ -2721,16 +2748,23 @@ const FILLER_SRC = String(async function () {
     const bad = new Set(((d || {}).report || []).filter(r => r.status === 'bad' && /^f[135]$/.test(r.key || '')).map(r => r.key.slice(1)));
     return Object.keys(REQ).filter(c => (!have.has(c) || bad.has(c)) && !fixed.includes(c)).map(c => REQ[c]);
   };
-  // AI 재점검 권장: 도우미가 값을 냈지만 일부 기사에서만 맞거나, 형태 경고가 있거나, 확인을 못 했거나, XPath가 지나치게 복잡한 경우
+  // AI 재점검 권장: 정말 추출이 안 되거나(0건, 필수값은 절반 이하) 뽑힌 값이 그 항목답지 않을 때만
+  //   (일부 기사에서만 맞는 category·XPath가 복잡한 것·최종 기사 등 일반 경고는 문제 삼지 않는다)
+  const ODD = {
+    1: v => v.length < 4 || /^https?:|^\d{4}[.\-/]\d{1,2}/.test(v),
+    2: v => v.length > 30 || /https?:|\d{4}[.\-/]\d{1,2}[.\-/]\d/.test(v),
+    6: v => !/@/.test(v),
+    7: v => v.length > 30 || /https?:/.test(v)
+  };
   const aiNeed = d => {
     const out = [];
     for (const r of (d || {}).report || []) {
-      const m = String(r.detail || '').match(/(\d+)건 중 (\d+)건/);
-      if ((r.status === 'ok' || r.status === 'fixed') && m && +m[2] < +m[1]) out.push(r.item + ': 기사 ' + m[1] + '건 중 ' + m[2] + '건만 맞음');
-      else if (r.status === 'warn' && r.key !== 'ua') out.push(r.item + ' 경고');
-      else if (r.status === 'unknown' && /^f\d+$/.test(r.key || '')) out.push(r.item + ' 확인 못 함');
+      const code = ((r.key || '').match(/^f(\d+)$/) || [])[1]; if (!code || !(r.status === 'ok' || r.status === 'fixed')) continue;
+      const t = String(r.detail || ''), m = t.match(/(\d+)건 중 (\d+)건/), ex = (t.match(/예: (.+?)\)(?: →|$)/) || [])[1];
+      if (m && +m[2] === 0) out.push(r.item + ': 기사 ' + m[1] + '건 모두 추출 안 됨');
+      else if (m && REQ[code] && +m[2] * 2 <= +m[1]) out.push(r.item + ': 기사 ' + m[1] + '건 중 ' + m[2] + '건만 추출됨');
+      else if (ex && ODD[code] && ODD[code](ex.trim())) out.push(r.item + ': 이상한 값이 뽑힘 ("' + ex.trim().slice(0, 40) + '")');
     }
-    for (const f of (((d || {}).changes) || {}).fields || []) if ((f.vals || []).some(v => v.length > 180 || /substring|concat|translate\(/.test(v))) out.push(f.name + ' XPath가 복잡함');
     return [...new Set(out)];
   };
   const reqBox = m => m.length ? '<div style="margin:6px 0;padding:6px 8px;border:2px solid #ef4444;border-radius:6px;background:rgba(239,68,68,.18);color:#fecaca"><b>🚨 필수 추출정보 없음: ' + esc(m.join(', ')) + '</b><br>이 값이 없으면 기사가 수집·매핑되지 않습니다. 채운 뒤 저장하세요.</div>' : '';
@@ -2755,7 +2789,14 @@ const FILLER_SRC = String(async function () {
       return Q('[name="' + name + '"]:enabled');
     }
     const ckOn = (n, label) => { const el = F(n); if (el && !el.checked) { el.checked = true; $(el).trigger('change'); mark(el.parentElement); done.push(label); } };
-    const addMemo = t => { const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (memo && t && !memo.value.includes(t)) { memo.value = (memo.value.trim() ? memo.value.trim() + '\n' : '') + t; mark(memo); done.push('관리자 메모(뒤에 추가)'); } };
+    // 관리자 메모: 뒤에 추가하되, 같은 날 도우미가 남긴 기록이 이미 있으면 그 기록(제목 줄과 아래 '- ' 줄들)만 새 내용으로 바꾼다 (사람이 쓴 메모는 그대로)
+    const addMemo = t => {
+      const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (!memo || !t || memo.value.includes(t)) return;
+      const day = t.slice(0, 10), L = memo.value.replace(/\r/g, '').split('\n');
+      const i = L.findIndex(x => (x.startsWith(day) || x.startsWith(day.slice(5))) && /도우미|신규 크롤러 등록|신규 등록/.test(x));
+      if (i >= 0) { let j = i + 1; while (j < L.length && /^- /.test(L[j])) j++; L.splice(i, j - i); }
+      const v = L.join('\n').trim(); memo.value = (v ? v + '\n' : '') + t; mark(memo); done.push(i >= 0 ? '관리자 메모(오늘 도우미 기록 바꿈)' : '관리자 메모(뒤에 추가)');
+    };
 
     // ---- 채우기: 시작 페이지·파싱 링크 ----
     async function fillStart(d) {
@@ -3002,7 +3043,7 @@ const FILLER_SRC = String(async function () {
       const w = o.win, $w = w.jQuery;
       if (!$w || !w.spider || typeof w.spider.checkValid !== 'function' || typeof w.spider.getFormData !== 'function') throw new Error('설정 화면의 저장 기능을 찾지 못했습니다');
       const before = snap(o.doc), fl = mkFill(o.doc, $w);
-      await fl.fillPatch(Object.assign({}, d, { memo: String(d.memo || '').replace('도우미 점검 수정', '도우미 일괄 점검 자동 저장') }));
+      await fl.fillPatch(Object.assign({}, d, { memo: /도우미 점검 수정/.test(d.memo || '') ? String(d.memo).replace('도우미 점검 수정', '도우미 일괄 점검 자동 저장') : String(d.memo || '').replace(/^([^\n]*)/, '$1 (도우미 일괄 자동 저장)') }));
       if (fl.warn.length) throw new Error('채우는 중 문제: ' + fl.warn.join(' / '));
       const after = snap(o.doc), miss = reqMissing(after, null);
       if (miss.length) throw new Error('필수 추출정보 없음: ' + miss.join(', '));
@@ -3169,7 +3210,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v76';
+const FILLER_VER = 'v77';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3427,7 +3468,7 @@ async function checkCrawlerMain(job, progress) {
   // 기자명(author)이 들어 있는데 '직책 없는 언론인 맵핑 허용'이 꺼져 있으면 켠다 (기본 규칙, 다시 분석하지 않아도)
   if (!C.allowNoTitleAuthor && (C.fields || []).some(r => String(r.type) === String(FIELD_CODE.author) && r.val)) {
     ch.allowNoTitleAuthor = true; add('직책 없는 언론인 맵핑', 'fixed', '', '기자명(author)이 있어 체크합니다 (직책 없이 이름만 나오는 기사도 기자로 인식).', 'notitle');
-    memoLines.push('- 직책 없는 언론인 맵핑 허용 체크');
+    memoLines.push('- 직책 없는 언론인 맵핑 허용 체크'); fixedNames.push('직책 없는 언론인 맵핑 체크');
   }
   const contentRows = (C.fields || []).filter(f => String(f.type) === '5' && f.via === 'xpath');
   const cleanCand = samples.length && contentRows.length && !C.ajaxArticle && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
@@ -3444,7 +3485,8 @@ async function checkCrawlerMain(job, progress) {
       const newStart = s.spiderTypeID === '2' ? s.urlPattern : s.startUrl;
       const r = rep.find(x => x.key === 'start'); r.status = 'fixed'; r.detail += ` → ${newStart} + ${s.parsed.val}`;
       memoLines.push(`- 시작 페이지·파싱 링크: ${shortX(startNow)} + ${shortX(parsedNow)} → ${shortX(newStart)} + ${shortX(s.parsed.val)} (${r.detail.split(' → ')[0]})`);
-      fixedNames.push('시작 페이지·파싱 링크');
+      if (String(newStart).trim() !== String(startNow || '').trim()) fixedNames.push('URL 수정');
+      if (String(s.parsed.val).trim() !== String(parsedNow || '').trim()) fixedNames.push('파싱링크 변경');
     }
     for (const b of badFields) {
       const nf = R.fields.find(f => f.field === b.name && f.sel);
@@ -3458,7 +3500,7 @@ async function checkCrawlerMain(job, progress) {
       if (newCode !== b.code && b.rows.length) ch.fields.push({ code: b.code, name: FIELD_LABEL[b.code], vals: [] }); // 타입이 바뀌면(emails→cfemails) 옛 줄 삭제
       if (r) { r.status = 'fixed'; r.detail += ` → ${vals[0]}`; }
       memoLines.push(`- ${FIELD_LABEL[newCode]}: ${b.missing ? '(비어 있음)' : shortX(oldTxt)} → ${shortX(vals.join(' | '))} (${b.missing ? '필수 항목 추가' : b.why})`);
-      fixedNames.push(FIELD_LABEL[newCode]);
+      fixedNames.push(FIELD_LABEL[newCode] + (b.missing ? '(추가)' : ''));
       if (b.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
       if (b.name === 'author' && !C.allowNoTitleAuthor) ch.allowNoTitleAuthor = true;
     }
@@ -3469,7 +3511,7 @@ async function checkCrawlerMain(job, progress) {
       const want = (nf.sel.nocontent || []), have = (C.fields || []).filter(f => String(f.type) === '10').map(f => f.val);
       const add = want.filter(x => !have.includes(x)); if (!add.length) return;
       (ch.fields = ch.fields || []).push({ code: 10, name: 'nocontent', vals: [...have, ...add] });
-      memoLines.push(`- nocontent 추가: ${add.join(' , ')} (사진 설명 제외)`);
+      memoLines.push(`- nocontent 추가: ${add.join(' , ')} (사진 설명 제외)`); fixedNames.push('nocontent 추가');
     };
     const tlen = v => v.join('').replace(/\s/g, '').length;
     for (const pt of partial) {
@@ -3551,8 +3593,15 @@ async function checkCrawlerMain(job, progress) {
     }
   }
   if (memoLines.length) {
-    const okNames = rep.filter(x => x.status === 'ok' && x.key !== 'last').map(x => x.item);
-    out.memo = `${today} 도우미 점검 수정: ${fixedNames.join('·')}\n${memoLines.join('\n')}` + (okNames.length ? `\n- 이상 없음: ${okNames.join('·')}` : '');
+    // 비어 있던 크롤러를 채운 것이면 신규 등록 양식, 아니면 고친 핵심 항목만 (XPath 값은 적지 않음)
+    const wasEmpty = !(C.startUrls || []).length && !String(C.urlPattern || '').trim() && !(C.fields || []).length;
+    if (ch.ignore) fixedNames.push('비교 제외키');
+    if (ch.ajaxArticle) fixedNames.push('AJAX(Article) 체크');
+    if (wasEmpty && R && R.best) { out.memo = R.memo || `${today} 신규 크롤러 등록`; }
+    else {
+      const names = fixedNames.map(shortFix).filter((v, i, a) => a.indexOf(v) === i), notes = memoNotes(R, rep);
+      out.memo = `${today} 도우미 점검 수정: ${names.join(', ')}` + (notes.length ? `\n- 특이사항: ${notes.join(', ')}` : '');
+    }
   }
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   // 다시 분석했을 때 나온 경고(자체 기사 없음·AI 작성 등)도 📌 결과 창에 보이게
