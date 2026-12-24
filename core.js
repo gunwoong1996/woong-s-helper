@@ -1,4 +1,4 @@
-/* rules-version: 78 */
+/* rules-version: 79 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1977,7 +1977,8 @@ function tidyFields(R, samples) {
     const flat = nodes.flat();
     let why = '';
     if (flat.length && flat.every(n => !reporterBox(n) && notice(n))) why = `제보·광고 안내 상자의 메일(${addr})이라 넣지 않았습니다 (기자 이메일 아님).`;
-    else if (addr && samples.length > 1 && new Set(vals).size === 1) {
+    // 매체 이름 메일이라도 기사와 같이(기자 칸·기사 본문 영역 안에) 게재돼 있으면 그 기사의 이메일로 넣는다 (예: 남북경제신문 article.writer의 nknewsgroup@nknewsgroup.com)
+    else if (addr && samples.length > 1 && new Set(vals).size === 1 && !(flat.length && flat.every(n => n.closest && !n.closest('footer,[class*="footer" i],[id*="footer" i]') && (reporterBox(n) || n.closest('article,[class*="article-body" i],[class*="article-view" i],[id*="article-view" i],[class*="news-body" i]'))))) {
       let host = ''; try { host = new URL(samples[0].url).host.replace(/^www\./, ''); } catch (e) { }
       const label = host.split('.')[0].toLowerCase(), local = addr.split('@')[0].replace(/[._-]/g, '');
       if (label.length >= 4 && (local === label || (local.length >= 6 && label.startsWith(local)) || (label.length >= 6 && local.startsWith(label)))) why = `모든 기사가 같은 매체 이름 메일(${addr})이라 넣지 않았습니다 (매체 공용 메일, 기자 이메일 아님).`;
@@ -2630,7 +2631,7 @@ function fieldNotes(out, samples, R) {
     const all = s.per.flat().join(' ');
     const ems = [...new Set(all.match(/[\w.-]+@[\w-]+\.[\w.]+/g) || [])];
     const perEm = s.per.map(v => ((v || []).join(' ').match(/[\w.-]+@[\w-]+\.[\w.]+/g) || []).join(',')).filter(Boolean);
-    if (ems.length && (ems.every(e => /^(webmaster|admin|help|info|editor|news|press|contact|master)@/i.test(e)) || (perEm.length > 1 && new Set(perEm).size === 1))) out.notes.push(`대표 메일로 보입니다 (모든 기사에 같은 ${ems[0]}, 기자 개인 메일 아님).`);
+    if (ems.length && (ems.every(e => /^(webmaster|admin|help|info|editor|news|press|contact|master)@/i.test(e)) || (perEm.length > 1 && new Set(perEm).size === 1))) out.notes.push(`대표 메일로 보입니다 (모든 기사에 같은 ${ems[0]}). 기사와 같이 게재돼 있어 넣었습니다.`);
     if (s.type === 'cfemails') out.notes.push('Cloudflare 이메일 난독화 → XPath 타입을 cfemails로 지정 (속성 /@data-cfemail 붙이지 말 것).');
   }
   if (out.field === 'content' && !/\/(p|text\(\))(\[.*\])?$/.test(s.xpath) && !/\|/.test(s.xpath)) out.notes.push('기사마다 본문 구조가 달라 본문 영역 전체를 잡았습니다. 사진 설명·기자명 등이 섞이는지 데이터에서 확인하세요.');
@@ -2820,6 +2821,8 @@ const FILLER_SRC = String(async function () {
       }
       return Q('[name="' + name + '"]:enabled');
     }
+    // 최소 크롤링 분량은 무조건 2일 (신규 등록·점검 수정·일괄 저장 모두)
+    const fixMinDays = () => { const mcd = F('min_crawl_days'); if (mcd && String(mcd.value) !== '2') { setVal(mcd, '2'); done.push('최소 크롤링 분량 2일'); } };
     const ckOn = (n, label) => { const el = F(n); if (el && !el.checked) { el.checked = true; $(el).trigger('change'); mark(el.parentElement); done.push(label); } };
     // 관리자 메모: 뒤에 추가하되, 같은 날 도우미가 남긴 기록이 이미 있으면 그 기록(제목 줄과 아래 '- ' 줄들)만 새 내용으로 바꾼다 (사람이 쓴 메모는 그대로)
     const addMemo = t => {
@@ -2859,7 +2862,7 @@ const FILLER_SRC = String(async function () {
       setVal(F('ignoreParams'), (d.ignore || []).join(','));
       if ((d.ignore || []).length > 1) warn.push('비교 제외키 여러 개를 쉼표로 넣었어요 (' + d.ignore.join(',') + ') → 형식이 맞는지 확인하세요');
       if (d.cycle) { setVal(F('cycle'), d.cycle); done.push('크롤링 주기'); }
-      const mcd = F('min_crawl_days'); if (mcd && +mcd.value < +d.minCrawlDays) setVal(mcd, d.minCrawlDays);
+      fixMinDays();
       const vals = await rows('field', 'fieldVal[]', d.fields.length);
       const frows = vals.map(v => v.closest('div.row'));
       d.fields.forEach((f, i) => { const r = frows[i]; if (!r) return; setVal(r.querySelector('[name="fieldType[]"]'), String(f.type)); setVal(r.querySelector('[name="fieldVia[]"]'), 'xpath'); setVal(r.querySelector('[name="fieldVal[]"]'), f.val); });
@@ -2891,6 +2894,7 @@ const FILLER_SRC = String(async function () {
       if ('uniq' in c) { setVal(F('uniqInNewsUrl'), c.uniq); done.push('기사 고유키'); }
       if ('ignore' in c) { setVal(F('ignoreParams'), c.ignore.join(',')); done.push('비교 제외키'); }
       if (c.cycle) { setVal(F('cycle'), c.cycle); done.push('크롤링 주기 1시간(신규)'); }
+      fixMinDays();
       if (c.ajaxArticle) ckOn('ajaxArticle', 'AJAX(Article)');
       if (c.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
       addMemo(p.memo);
@@ -3261,7 +3265,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v78';
+const FILLER_VER = 'v79';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)

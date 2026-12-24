@@ -1294,7 +1294,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.24</b> — 규칙 v74 → v78</summary>
+<summary><b>📅 2026.12.24</b> — 규칙 v74 → v79</summary>
 
 <details>
 <summary><b>📚 v75 패치 — "여러 크롤러 일괄 점검 + 고칠 매체 대기열"</b></summary>
@@ -1377,6 +1377,23 @@
 #### 🧪 이전 수정 영향
 - 저장 매체 30곳과 기존 테스트 12개 모두 결과가 같아요.
 - 📌 즐겨찾기가 <b>v78</b>로 바뀌었어요 → 다시 끌어다 놓아 주세요.
+
+</details>
+
+<details>
+<summary><b>📧 v79 패치 — "기사와 같이 게재된 대표 메일 · 최소 크롤링 분량 2일"</b></summary>
+
+#### 🔧 바꾼 점
+- <b>대표 메일이어도 기사와 같이 게재돼 있으면 email로 넣어요</b> (예: 남북경제신문 nknewsgroup.com).
+  - 기자 칸(writer·journalist·reporter·byline 등)이나 기사 본문 영역 안에 있으면 넣어요 → `//article[contains(@class,"writer")]//a[@class="email"]`
+  - 하단(푸터)에만 있는 대표 메일, 제보·광고 안내 상자의 메일은 지금처럼 넣지 않아요.
+- <b>최소 크롤링 분량을 무조건 2일</b>로 넣어요. 📌 새 분석, 점검 수정, 일괄 저장 모두 해당해요. 전에는 2일보다 작을 때만 올렸어요.
+
+#### 🧪 이전 수정 영향
+- 저장 매체 30곳 중 2곳이 바뀌었어요 (새 기준에 맞아 정답으로 다시 저장).
+  > 거제뉴스와이드: 기자 칸(div.journalist)의 "거제뉴스와이드 (geojenewswide@naver.com)" → email 추가<br>넥스트인사이트뉴스: 본문 안 nextinsight.news@gmail.com → email 추가
+- 기존 테스트 12개는 결과가 같아요.
+- 📌 즐겨찾기가 <b>v79</b>로 바뀌었어요 → 다시 끌어다 놓아 주세요.
 
 </details>
 
