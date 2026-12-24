@@ -533,6 +533,14 @@ function dynamicCandidates(samples) {
   }
   // Cloudflare 이메일
   if (/__cf_email__/.test(raw0)) c.email.unshift('CF');
+  // 클래스 이름에 email이 든 칸에 이메일 주소만 적혀 있으면 그 칸을 먼저 쓴다 (광고·문의용 mailto 링크보다 우선)
+  //   예) 시사큐브: //div[@class="reporter-card-email"]
+  for (const el of d0.querySelectorAll('div,span,p,li,em,dd,strong')) {
+    const cls = el.getAttribute('class') || '';
+    if (el.children.length || !/e-?mail/i.test(cls) || /"/.test(cls) || !/^[\w.-]+@[\w-]+\.[\w.]+$/.test(el.textContent.trim()) || el.closest('footer,header,nav,aside')) continue;
+    const x = `//${el.tagName.toLowerCase()}[@class="${cls}"]`;
+    if (xp(d0, x).nodes.length === 1 && !c.email.includes(x)) { c.email.push(x); break; }
+  }
   c.email.push('//a[starts-with(@href,"mailto:") and not(starts-with(@href,"mailto:?"))]/@href');
   return c;
 }

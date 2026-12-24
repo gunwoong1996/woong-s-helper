@@ -1407,6 +1407,8 @@
   > category `//ul[@class="art_top_nav pt00"]/li/a`
 - <b>하단 대표 메일과 같은 주소가 기사 쪽에도 있을 때</b> (뉴스업미디어 newsupmedia.kr): 하단(푸터) 메일만 보고 비웠어요. 이제 기자명과 함께 기사 쪽에 같은 주소가 있으면 그 위치로 넣어요.
   > email `//div[@class="art_more"]/a` → "정재동 기자(newsupmedia@naver.com)"
+- <b>기자 카드의 이메일 칸</b> (시사큐브 sisacube.com): 사이드 광고의 문의용 mailto 링크를 이메일로 잡았어요 (기사마다 기자가 달라도 같은 주소). 이제 클래스 이름에 email이 든 칸에 이메일 주소만 있으면 그 칸을 먼저 써요.
+  > email `//div[@class="reporter-card-email"]` → "sugito@hanmail.net", 다른 기자 기사는 "yangsanghyun66@gmail.com"
 - <b>화순중앙신문</b> (xn--z92b19j2qa92f8vg73x.kr):
   - 본문이 굵은 글씨(`<b>`) 안에 있으면 바깥 상자로 넓히고, 끝의 "매체명·기자명·이메일" 줄은 공통 앞부분으로 빼요.
     > content `//div[@id="content"]//text()[not(contains(.,"화순중앙신문 "))]`
