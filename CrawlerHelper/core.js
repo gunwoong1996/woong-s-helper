@@ -2721,7 +2721,7 @@ function crawlerSettings(R) {
     parsed: { type: 'article', via: 'xpath', val: b.xpath },
     domains: [host, alt].filter(Boolean),
     uniq: R.uniqueKey || '', ignore: R.excludeKeys || [],
-    cycle: cycleValue(R.cycle && R.cycle.cyc), minCrawlDays: '2',
+    cycle: '1', minCrawlDays: '2', // 신규 크롤러는 무조건 1시간 (안정 확인 후 R.cycle 권장 주기로 조정)
     ajaxArticle: !!R.ajax,
     allowNoTitleAuthor: !!(author && author.sel), // 기자명을 넣으면 항상 체크 (수정기록: 직접 체크한 경우가 7건 중 6건 — 직책이 붙은 사이트도 일부 기사는 이름만 나옴)
     fields, memo: R.memo || ''
@@ -2857,6 +2857,7 @@ const FILLER_SRC = String(async function () {
       for (const f of c.fields || []) await replaceField(f.code, f.vals, f.name);
       if ('uniq' in c) { setVal(F('uniqInNewsUrl'), c.uniq); done.push('기사 고유키'); }
       if ('ignore' in c) { setVal(F('ignoreParams'), c.ignore.join(',')); done.push('비교 제외키'); }
+      if (c.cycle) { setVal(F('cycle'), c.cycle); done.push('크롤링 주기 1시간(신규)'); }
       if (c.ajaxArticle) ckOn('ajaxArticle', 'AJAX(Article)');
       if (c.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
       addMemo(p.memo);
@@ -2897,7 +2898,7 @@ const FILLER_SRC = String(async function () {
     const Q = s => [...doc.querySelectorAll('#spider-edit ' + s)], F = n => doc.querySelector('#spider-edit [name="' + n + '"]');
     const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
     const ck = n => { const e = F(n); return !!(e && e.checked); };
-    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '' };
+    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
   };
   const current = () => snap(document);
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
@@ -3006,7 +3007,7 @@ const FILLER_SRC = String(async function () {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idsFrom = t => [...new Set((String(t).match(/(?:\/edit\/)?\d{2,8}/g) || []).map(x => x.replace(/\D/g, '')))];
   const kst = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
-  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑' };
+  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', cycle: '크롤링 주기 1시간' };
   const fixNames = d => { const c = d.changes || {}; return Object.keys(c).flatMap(k => k === 'fields' ? (c.fields || []).map(f => f.name) : [FIXN[k] || k]); };
   const stOf = (d, cur) => {
     const rows = (d.report || []).filter(r => r.key !== 'last'), bad = rows.filter(r => r.status === 'bad');
@@ -3035,7 +3036,8 @@ const FILLER_SRC = String(async function () {
     }, 300);
     f.src = EDIT(cid); document.body.appendChild(f);
   });
-  const readCrawler = async cid => { const o = await openCrawler(cid); try { const a = o.doc.querySelector('#sp-media-url'); return { mediaUrl: (a && a.href) || '', current: snap(o.doc) }; } finally { o.f.remove(); } };
+  const midOf = doc => String((doc.querySelector('#spider-edit [name="mediaID"]') || {}).value || '').trim();
+  const readCrawler = async cid => { const o = await openCrawler(cid); try { const a = o.doc.querySelector('#sp-media-url'); return { mediaUrl: (a && a.href) || '', current: snap(o.doc), mid: midOf(o.doc) }; } finally { o.f.remove(); } };
   // 일괄 자동 저장 한 건: 숨은 창으로 설정 페이지를 열어 점검 결과를 채우고, 그 페이지의 저장 검사(spider.checkValid)를 통과하면 그 페이지와 같은 방식으로 저장 요청
   async function saveOne(cid, d) {
     const o = await openCrawler(cid);
@@ -3051,7 +3053,7 @@ const FILLER_SRC = String(async function () {
       if (chk !== true) throw new Error('저장 검사 실패: ' + String(chk).replace(/<br\s*\/?>/g, ' / ').replace(/<[^>]+>/g, ''));
       const data = await new Promise((res, rej) => { const x = $w.post('/admin/spider/ajax', { action: 'save', saved: w.spider.getFormData() }, res, 'json'); if (x && x.fail) x.fail(() => rej(new Error('저장 요청이 실패했습니다'))); setTimeout(() => rej(new Error('저장 응답이 30초 안에 오지 않았습니다')), 30000); });
       if (!data || data.result !== 'success') throw new Error('저장 실패: ' + ((data && data.error) || '응답 없음'));
-      return { before, after, done: fl.done };
+      return { before, after, done: fl.done, mid: midOf(o.doc) };
     } finally { o.f.remove(); }
   }
   const canAuto = it => it.st === 'fix' && it.d && !it.saved && !(it.ai || []).length && !(it.req || []).length && !(it.d.report || []).some(r => r.status === 'alert');
@@ -3062,7 +3064,7 @@ const FILLER_SRC = String(async function () {
       say('<b>💾 일괄 저장 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(it.cid) + ' ' + esc(it.media || '') + '<div style="opacity:.75;margin-top:4px">설정 페이지를 열어 고칠 값을 채우고 저장 검사 후 저장하는 중</div>');
       try {
         const r = await saveOne(it.cid, it.d);
-        it.st = 'saved'; it.saved = Date.now(); it.savedDone = r.done; delete it.saveErr; fails = 0;
+        it.st = 'saved'; it.saved = Date.now(); it.savedDone = r.done; delete it.saveErr; fails = 0; if (/^\d+$/.test(r.mid || '')) it.mid = r.mid;
         const bk = ls.get('woong_batch_backup', []); bk.push({ cid: it.cid, media: it.media, ts: it.saved, before: r.before, after: r.after }); ls.set('woong_batch_backup', bk.slice(-200));
         const b = flat(r.before), a = flat(r.after), diffs = Object.keys({ ...b, ...a }).filter(k => (b[k] || '').trim() !== (a[k] || '').trim()).map(k => ({ item: k, helper: (a[k] || '').trim(), saved: (a[k] || '').trim(), before: (b[k] || '').trim() }));
         const lg = ls.get(LOGK, []), t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
@@ -3120,7 +3122,7 @@ const FILLER_SRC = String(async function () {
       const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
       say('<b>📚 일괄 점검 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(cid) + '<div class="prog" style="opacity:.75;margin-top:4px">설정 페이지 읽는 중</div><div style="margin-top:6px">' + esc(tally) + '</div>');
       try {
-        const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl);
+        const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
         const d = await askHelper(w, c.mediaUrl, c.current);
         it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.ai = aiNeed(d);
@@ -3164,6 +3166,20 @@ const FILLER_SRC = String(async function () {
     }; upd();
     P.querySelectorAll('.pick').forEach(x => x.onchange = upd);
     P.querySelector('.all').onchange = e => { P.querySelectorAll('.pick:not(:disabled)').forEach(x => { x.checked = e.target.checked; }); upd(); };
+    // 서버 확인 명령어: 저장한 매체(없으면 체크한 매체)의 미디어 번호로 한 번에 (서버 ~/crawler 에서 붙여 넣기, 도우미가 서버에 접속하지는 않음)
+    btn('🖥️ 서버 명령어 복사', () => {
+      const saved = items.filter(it => it.st === 'saved' && it.mid), pick = picks().map(id => items.find(x => x.cid === id)).filter(it => it && it.mid);
+      const list = saved.length ? saved : pick;
+      if (!list.length) { alertLine(items.some(it => it.st === 'saved') ? '미디어 번호를 읽지 못했어요. 다시 점검한 뒤 눌러 주세요.' : '저장한 매체나 체크한 매체가 없어요.'); return; }
+      const ids = [...new Set(list.map(it => it.mid))];
+      const cmd = 'for id in ' + ids.join(' ') + '; do spdown -d 21 $id; scrapy crawl sp$id; done';
+      const box = P.querySelector('.cmdbox') || P.querySelector('.msg').appendChild(document.createElement('div')); box.className = 'cmdbox';
+      box.innerHTML = '<div style="margin-top:10px;border-top:1px solid #4b5563;padding-top:6px">🖥️ <b>서버 확인 명령어</b> <span style="opacity:.7">(' + (saved.length ? '저장한' : '체크한') + ' 매체 ' + ids.length + '개, 서버 ~/crawler 에서 한 번에 붙여 넣기 · 하나씩 차례로 돌아요)</span></div><code style="display:block;margin:4px 0;padding:6px;background:#111827;border-radius:6px;word-break:break-all;user-select:all;color:#f9fafb">' + esc(cmd) + '</code>' +
+        '<details><summary style="cursor:pointer;opacity:.8">매체별로 보기</summary><pre style="white-space:pre-wrap;margin:4px 0;font-size:12px;user-select:all">' + esc(list.map(it => '# ' + it.cid + ' ' + (it.media || '') + '\nspdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid).join('\n')) + '</pre></details>' +
+        '<div style="opacity:.75">확인: ERROR·Traceback 없는지, 기사 항목(title·content 등)이 채워지는지, \'Skip Old News\'·\'Available Link Not Found\'만 반복되지 않는지</div>';
+      const fb = () => { const x = document.createElement('textarea'); x.value = cmd; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
+      (navigator.clipboard ? navigator.clipboard.writeText(cmd).catch(fb) : Promise.resolve(fb())).then(() => alertLine('명령어를 복사했어요 (' + ids.length + '개 매체).'));
+    });
     btn('📋 결과 표 복사', () => {
       const t = ['크롤러\t매체\t결과\t내용'].concat(items.map(it => [it.cid, it.media || '', ST[it.st][1], String(whyOf(it)).replace(/\s+/g, ' ')].join('\t'))).join('\n');
       const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
@@ -3592,6 +3608,8 @@ async function checkCrawlerMain(job, progress) {
       if (R.excludeKeys && (C.ignore || '') !== R.excludeKeys.join(',')) { ch.ignore = R.excludeKeys; memoLines.push(`- 비교 제외키: ${C.ignore || '(없음)'} → ${R.excludeKeys.join(',') || '(없음)'}`); }
     }
   }
+  // 비어 있던 크롤러를 새로 채우면 신규 크롤러 → 크롤링 주기 1시간 고정 (일괄 등록 포함, 화면 기본값 3시간이 남지 않게)
+  if (memoLines.length && !(C.startUrls || []).length && !String(C.urlPattern || '').trim() && !(C.fields || []).length && String(C.cycle || '') !== '1') ch.cycle = '1';
   if (memoLines.length) {
     // 비어 있던 크롤러를 채운 것이면 신규 등록 양식, 아니면 고친 핵심 항목만 (XPath 값은 적지 않음)
     const wasEmpty = !(C.startUrls || []).length && !String(C.urlPattern || '').trim() && !(C.fields || []).length;
