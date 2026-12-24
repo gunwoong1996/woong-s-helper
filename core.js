@@ -1,4 +1,4 @@
-/* rules-version: 84 */
+/* rules-version: 85 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1443,7 +1443,7 @@ async function analyze(input, progress, hop) {
 // ---- 주간 회의용 기록 (이 PC의 도우미 화면에만 저장, 어디로도 보내지 않음) ----
 // 분석·점검 때 눈여겨볼 일(차단·접속 실패·갱신 멈춤·기사 형태 경고 등)만 남기고, [회의용 요약 복사]로 주간 기사 통계 페이지에 붙여 넣는다
 const WEEKLY_K = 'woong_weekly_log';
-const WEEKLY_T = { ua: 'User Agent 차단 (다른 값으로 통과 → 변경 승인 필요)', fail: '접속 실패·기사 링크 0건', bot: '봇 차단(브라우저 확인 화면)', stale: 'RSS·사이트맵 갱신 멈춤', shape: '기사 형태가 둘 이상 (추출정보 보완 필요)', repeat: '본문에 기사마다 반복되는 문구', fixed: '점검으로 고친 크롤러', xpath: 'XPath 입력값 오류', noown: '자체 기사가 없는 사이트', rate: '요청 제한(403·429)이 있는 사이트', ai: 'AI 작성 기사 안내가 있는 매체' };
+const WEEKLY_T = { ua: 'User Agent 차단 (다른 값으로 통과 → 변경 승인 필요)', fail: '접속 실패·기사 링크 0건', bot: '도우미 접속 봇 차단(브라우저 확인 화면 · 크롤러 매핑 확인 필요)', stale: 'RSS·사이트맵 갱신 멈춤', shape: '기사 형태가 둘 이상 (추출정보 보완 필요)', repeat: '본문에 기사마다 반복되는 문구', fixed: '점검으로 고친 크롤러', xpath: 'XPath 입력값 오류', noown: '자체 기사가 없는 사이트', rate: '요청 제한(403·429)이 있는 사이트', ai: 'AI 작성 기사 안내가 있는 매체' };
 function weeklyHost(u) { try { return new URL(/^https?:/.test(u) ? u : 'http://' + u).host.replace(/^www\./, ''); } catch (e) { return String(u || '').slice(0, 60); } }
 function weeklyLog(kind, media, flags) {
   if (typeof localStorage === 'undefined' || !flags || !flags.length) return;
@@ -1497,11 +1497,12 @@ async function analyzeMain(input, progress, hop) {
     }
   }
   const uaName = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)';
-  // 봇 차단(챌린지) 화면: 사람이 브라우저로 통과해야 하는 확인 페이지 → 크롤러도 못 들어간다
+  // 봇 차단(챌린지) 화면: 사람이 브라우저로 통과해야 하는 확인 페이지
+  //   확인 화면은 접속한 곳(IP)·방식에 따라 다르게 뜬다 → 이 PC의 도우미는 막혀도 크롤러 서버는 들어갈 수 있다 (예: 토픽트리 — 도우미 403, 크롤러는 매핑 정상)
   const CHAL = [[/Vercel Security Checkpoint|x-vercel-mitigated|vercel-challenge/i, 'Vercel 봇 차단(Security Checkpoint)'], [/Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare|cf_chl_opt/i, 'Cloudflare 봇 확인(챌린지)'], [/captcha|recaptcha|hcaptcha|turnstile/i, '캡차(CAPTCHA) 확인'], [/확인\s?중|봇이 아닙니다|자동입력 방지|WAF|Request Rejected|Access Denied|Sucuri WebSite Firewall/i, '방화벽(WAF) 차단']];
   //   Vercel·Cloudflare 문구는 작은 페이지면 상태코드와 상관없이, 캡차·WAF 문구는 오류 응답(4xx·5xx)일 때만 (일반 페이지의 "확인 중"·로그인 캡차와 구별)
   const chal = CHAL.find(([re], i) => re.test((home.text || '').slice(0, 20000)) && (home.status >= 400 || (i < 2 && (home.status === 202 || (home.text || '').length < 30000))));
-  if (chal) throw new Error(`봇 차단 미디어입니다 — ${chal[1]} (응답 ${home.status || '-'})\n\n사이트가 브라우저 확인(챌린지) 화면을 먼저 보여 줘서 도우미도 크롤러도 기사에 들어갈 수 없습니다.\n· 우회하지 말고 차단 대응 정책에 따라 담당자에게 보고하세요.\n· 크롤러 설정 시 크롤링 장애 꼬리표 '차단'을 체크하고 관리자 메모에 남기세요.`);
+  if (chal) throw new Error(`도우미 접속이 봇 차단 화면에 막혔습니다 — ${chal[1]} (응답 ${home.status || '-'})\n\n이 PC에서 접속하면 사이트가 브라우저 확인(챌린지) 화면을 먼저 보여 줘서 도우미가 기사를 볼 수 없습니다. 확인 화면은 접속한 곳(IP)마다 다르게 떠서, 크롤러 서버는 들어갈 수도 있습니다.\n· 이미 크롤러가 있으면 '뉴스 > 데이터'에서 기사가 매핑되는지 먼저 보세요. 잘 들어오면 설정을 그대로 두면 됩니다 ('차단' 꼬리표 체크하지 않음).\n· 새로 등록하는 크롤러면 설정을 넣고 매핑을 확인하세요.\n· 크롤러도 기사가 안 들어오면 우회하지 말고 차단 대응 정책대로 보고하고, 크롤링 장애 꼬리표 '차단'을 체크한 뒤 관리자 메모에 남기세요.`);
   if (!home.ok || home.status >= 400) {
     const st = home.status;
     let why = '';
@@ -3638,7 +3639,7 @@ async function checkCrawlerMain(job, progress) {
       const alt = await probeUA(su, P);
       if (alt) { uaAlt = alt; r = alt.r; add('User Agent', 'bad', alt.from, `"${alt.from}"로는 서버가 접속을 거절(${UA_DENY.join('·')})하고 "${alt.ua}"로는 접속됩니다 → 이번 점검은 "${alt.ua}"로 했습니다. 크롤러 User Agent를 "${alt.ua}"로 바꾸려면 차단 대응 정책에 따라 승인 후 변경하고, 변경 사유와 날짜를 관리자 메모에 남기세요 (자동으로 바꾸지 않습니다).`, 'ua2'); }
     }
-    if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 봇 차단 미디어 (브라우저 확인 화면·응답 ${r.status || '-'}) → 우회하지 말고 차단 대응 정책대로 보고, 장애 꼬리표 '차단'`); continue; }
+    if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 도우미 접속이 봇 차단 화면에 막혀 점검할 수 없습니다 (브라우저 확인 화면·응답 ${r.status || '-'}). 크롤러 서버는 들어갈 수도 있으니 '뉴스 > 데이터'에서 매핑을 먼저 보세요 → 잘 들어오면 그대로 두고, 크롤러도 안 들어오면 우회하지 말고 차단 대응 정책대로 보고·'차단' 꼬리표`); continue; }
     if (!r.ok || r.status !== 200) { startErr.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
     let pages = [{ doc: docOf(r), base: r.final || su }];
     if (gateRows.length) {
