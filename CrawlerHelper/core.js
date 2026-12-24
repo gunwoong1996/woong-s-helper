@@ -1,4 +1,4 @@
-/* rules-version: 87 */
+/* rules-version: 88 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -988,7 +988,8 @@ function refineContent(sel, samples, more) {
   }
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
   //   "루미팩트 홍길동 기자 | 본문…"처럼 "|"로 이어 쓴 경우도 같다. 첫 줄이 <p> 없이 상자 바로 아래 글자(text())인 기사도 있어 두 갈래 모두 본다
-  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜]/); return m && m.index < 60 ? m[0] : null; };
+  // "[매체명 홍길동 기자] 본문…"(기자]), "[호남미디어연합] 본문…"(매체명 꺾쇠)도 같다 — 첫 줄에서 그 표기 뒤 본문만 (지침 예: xal-body 기자])
+  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜\]]/); if (m && m.index < 60) return m[0]; const b = t.match(/^\s*(\[[^\[\]"]{2,30}\])/); return b && !/사진|인터뷰|단독|속보|기고|칼럼|사설|포토|영상|종합|특집|기획|오피니언|논평|해설|주장|시론|기자수첩|편집자|알림|공지|안내|정정|반론|부고|인사/.test(b[1]) ? b[1] : null; };
   const branches = [tail, ...(tail === 'p' && xpath.includes(` | ${contT}/text()`) ? ['text()'] : [])];
   const leadOf = (s, br) => tokOf(xp(s.doc, at(br)).vals.find(v => v && v.length > 15) || '');
   const perS = samples.map(s => branches.map(br => leadOf(s, br)));
@@ -1437,7 +1438,7 @@ function lxmlGuard(out, samples) {
 // 서버가 지금 User Agent를 401·403·406으로 거절하면, 뉴스와이어를 알 수 있는 다른 값으로 한 번씩 다시 접속해 본다 (브라우저 User Agent는 쓰지 않음)
 //   예) 한국산업안전뉴스·교육희망(같은 솔루션): news_wire는 403, newswire는 통과
 //   통과한 값은 이번 분석에만 쓰고, 크롤러 설정은 바꾸지 않는다 (지침: 승인 후 변경 + 관리자 메모)
-const UA_ALTS = ['KoreaNewswire (+https://www.newswire.co.kr)', 'newswire', 'news wire', 'Newswire', 'korea_newswire', 'KoreaNewswire', 'news_wire'];
+const UA_ALTS = ['KoreaNewswire (+https://www.newswire.co.kr)', 'news w i r e', 'newswire', 'news wire', 'Newswire', 'korea_newswire', 'KoreaNewswire', 'news_wire'];
 const UA_DENY = [401, 403, 406];
 async function probeUA(url, LOGF) {
   const cur = window.__UA || 'KoreaNewswire (+https://www.newswire.co.kr)', tried = [cur];
@@ -1556,6 +1557,8 @@ async function analyzeMain(input, progress, hop) {
   }
   SITE_NAME = [homeDoc.title || '', (homeDoc.querySelector('meta[property="og:site_name"]') || { getAttribute: () => '' }).getAttribute('content') || ''].join(' ');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
+  // netfu(넷퓨) 솔루션 매체는 User Agent를 "news w i r e"로 (프로젝트 지침) — 도우미는 UA를 바꾸지 않고 알린다
+  if (/netfu|넷퓨/i.test(home.text || '')) { if (!R.cms.includes('netfu')) R.cms.push('netfu'); R.warns.push('netfu(넷퓨) 솔루션 매체입니다 → 지침대로 크롤러 User Agent를 "news w i r e"로 바꾸고, 변경 사유·날짜를 관리자 메모에 남기세요 (도우미는 User Agent를 바꾸지 않습니다).'); }
   LEARNED_ART = [];
   // 다국어 사이트: 홈페이지의 hreflang 표시로 한국어판과 외국어판 경로를 찾는다
   //   한국어 주소와 같은 페이지를 가리키면서 앞에 언어 경로만 붙은 것(https://tatata.kr/ ↔ /en/)만 외국어판으로 본다 → 한국어에 /ko-kr/ 경로가 붙은 사이트도 /ko-kr/는 남는다
@@ -2864,7 +2867,7 @@ function shortFix(n) {
   let m;
   if ((m = n.match(/^(.+)\(추가\)$/))) return m[1] + ' 추가';
   if ((m = n.match(/^(.+)\((?:본문 누락 보완|본문 정리|꼬리 정리)\)$/))) return m[1] + '값 수정';
-  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
+  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크|POST 시작 해제|AJAX 해제)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
   return n + '값 수정';
 }
 
@@ -3037,7 +3040,7 @@ const FILLER_SRC = String(async function () {
       const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (!memo || !t || memo.value.includes(t)) return;
       const day = t.slice(0, 10), L = memo.value.replace(/\r/g, '').split('\n');
       // 오늘 도우미가 쓴 줄: 예전 말머리(도우미·신규 등록)가 있거나, 날짜 뒤가 고친 항목 이름만으로 된 줄 ("2026.12.24 title값 수정, 파싱링크 변경")
-      const ITEM = '[^,\\n]*(?:수정|추가|변경|체크)', FIX = new RegExp('^\\S+\\s+' + ITEM + '(?:, ' + ITEM + ')*$');
+      const ITEM = '[^,\\n]*(?:수정|추가|변경|체크|해제)', FIX = new RegExp('^\\S+\\s+' + ITEM + '(?:, ' + ITEM + ')*$');
       const i = L.findIndex(x => (x.startsWith(day) || x.startsWith(day.slice(5))) && (/도우미|신규 크롤러 등록|신규 등록/.test(x) || FIX.test(x.trim())));
       if (i >= 0) { let j = i + 1; while (j < L.length && /^- /.test(L[j])) j++; L.splice(i, j - i); }
       const v = L.join('\n').trim(); memo.value = (v ? v + '\n' : '') + t; mark(memo); done.push(i >= 0 ? '관리자 메모(오늘 도우미 기록 바꿈)' : '관리자 메모(뒤에 추가)');
@@ -3130,6 +3133,10 @@ const FILLER_SRC = String(async function () {
       }
       fixMinDays();
       if (c.ajaxArticle) ckOn('ajaxArticle', 'AJAX(Article)');
+      const ckOff = (n, label) => { const el = F(n); if (el && el.checked) { el.checked = false; $(el).trigger('change'); mark(el.parentElement); done.push(label); } };
+      if (c.startWithPost === false) ckOff('startWithPost', 'POST 시작 해제');
+      if (c.ajaxStartUrl === false) ckOff('ajaxStartUrl', 'AJAX(StartUrl) 해제');
+      if (c.ajaxGate === false) ckOff('ajaxGate', 'AJAX(Gate) 해제');
       if (c.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
       authorCk();
       tidy();
@@ -3175,7 +3182,7 @@ const FILLER_SRC = String(async function () {
     const Q = s => [...doc.querySelectorAll('#spider-edit ' + s)], F = n => doc.querySelector('#spider-edit [name="' + n + '"]');
     const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
     const ck = n => { const e = F(n); return !!(e && e.checked); };
-    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
+    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), startWithPost: ck('startWithPost'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
   };
   const current = () => snap(document);
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
@@ -3284,7 +3291,7 @@ const FILLER_SRC = String(async function () {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const idsFrom = t => [...new Set((String(t).match(/(?:\/edit\/)?\d{2,8}/g) || []).map(x => x.replace(/\D/g, '')))];
   const kst = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
-  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가' };
+  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
   const fixNames = d => { const c = d.changes || {}; return Object.keys(c).flatMap(k => k === 'fields' ? (c.fields || []).map(f => f.name) : [FIXN[k] || k]); };
   const stOf = (d, cur) => {
     const rows = (d.report || []).filter(r => r.key !== 'last'), bad = rows.filter(r => r.status === 'bad');
@@ -3517,7 +3524,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v86';
+const FILLER_VER = 'v88';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3685,7 +3692,7 @@ async function checkCrawlerMain(job, progress) {
   const artRows = (C.parsed || []).filter(p => p.type === 'article' && p.via === 'xpath');
   const gateRows = (C.parsed || []).filter(p => p.type === 'gate' && p.via === 'xpath');
   let links = []; const startErr = [];
-  let uaAlt = null;
+  let uaAlt = null, startXml = false, startText = '';
   for (const su of starts) {
     let r = await api(su);
     if (r && UA_DENY.includes(r.status) && !uaAlt) {
@@ -3695,6 +3702,8 @@ async function checkCrawlerMain(job, progress) {
     }
     if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 도우미 접속이 봇 차단 화면에 막혀 점검할 수 없습니다 (브라우저 확인 화면·응답 ${r.status || '-'}). 크롤러 서버는 들어갈 수도 있으니 '뉴스 > 데이터'에서 매핑을 먼저 보세요 → 잘 들어오면 그대로 두고, 크롤러도 안 들어오면 우회하지 말고 차단 대응 정책대로 보고·'차단' 꼬리표`); continue; }
     if (!r.ok || r.status !== 200) { startErr.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
+    if (/xml|rss|atom/i.test(r.ct || '') || /^\s*(<\?xml|<rss[\s>]|<urlset[\s>]|<feed[\s>]|<sitemapindex[\s>])/i.test((r.text || '').slice(0, 400))) startXml = true;
+    if (!startText) startText = (r.text || '').slice(0, 300000);
     let pages = [{ doc: docOf(r), base: r.final || su }];
     if (gateRows.length) {
       const g = [...new Set(gateRows.flatMap(gr => xp(pages[0].doc, gr.val).vals.map(v => abs(String(v).trim(), pages[0].base)).filter(Boolean)))].slice(0, 2);
@@ -3908,6 +3917,12 @@ async function checkCrawlerMain(job, progress) {
       if (R.excludeKeys && (C.ignore || '') !== R.excludeKeys.join(',')) { ch.ignore = R.excludeKeys; memoLines.push(`- 비교 제외키: ${C.ignore || '(없음)'} → ${R.excludeKeys.join(',') || '(없음)'}`); }
     }
   }
+  // POST 시작이 켜져 있는데 일반 접속(GET)으로 기사 링크가 나오면 해제 (지침: 새 시작 URL이 GET으로 열리면 해제 — 증평신문·IBS중앙방송)
+  if (C.startWithPost && ((links.length && !startBad) || ch.start)) { ch.startWithPost = false; memoLines.push('- POST 방식 시작 해제'); fixedNames.push('POST 시작 해제'); }
+  // RSS·사이트맵 시작 페이지에 AJAX(StartUrl·Gate)가 켜져 있으면 timeout → 해제 (지침·특이사항)
+  if ((C.ajaxStartUrl || C.ajaxGate) && ((startXml && !ch.start) || (ch.start && /xml|rss|feed|sitemap/i.test(ch.start.startUrl || ch.start.urlPattern || '') && !ch.start.ajaxStartUrl))) { ch.ajaxStartUrl = false; ch.ajaxGate = false; memoLines.push('- AJAX(StartUrl·Gate) 해제 (RSS·사이트맵은 timeout)'); fixedNames.push('AJAX 해제'); }
+  // netfu(넷퓨) 솔루션이면 User Agent "news w i r e" (프로젝트 지침) — 바꾸지 않고 알린다
+  if ((/netfu|넷퓨/i.test(startText) || samples.some(x => /netfu|넷퓨/i.test(String(x.raw || '').slice(0, 400000)))) && (C.userAgent || '').trim() !== 'news w i r e') add('User Agent', 'bad', C.userAgent || DEFAULT_UA, 'netfu(넷퓨) 솔루션 매체입니다 → 지침대로 User Agent를 "news w i r e"로 바꾸고 변경 사유·날짜를 관리자 메모에 남기세요 (도우미는 User Agent를 바꾸지 않습니다).');
   // 허용 도메인은 www 있는 주소·없는 주소를 둘 다 (수정기록: 점검 뒤 사람이 직접 추가한 경우가 8건 — almondpaper·kksm·traveli 등)
   if ((C.domains || []).length) {
     let h0 = ''; try { h0 = noWww(new URL(url).host); } catch (e) { }
