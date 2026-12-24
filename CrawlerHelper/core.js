@@ -1,4 +1,4 @@
-/* rules-version: 86 */
+/* rules-version: 87 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -304,14 +304,16 @@ function buildListXPath(doc, baseUrl, homeHost, keep) {
       if (id && /^\d|[\s"]/.test(id)) continue;
       const key = id ? `//${p.tagName.toLowerCase()}[@id="${id}"]` : `//${p.tagName.toLowerCase()}[@class="${cls}"]`;
       if (cls && /["=<>]/.test(cls)) continue; // class="class="title"처럼 깨진 값은 XPath로 못 씀 → 위 상자로
-      if (!score.has(key)) score.set(key, { set: new Set(), lv, txt: 0 });
+      if (!score.has(key)) score.set(key, { set: new Set(), lv, txt: 0, side: /(^|[\s_-])(rank|ranking|best|popular|most|top_?view)/i.test((cls || '') + ' ' + (id || '')) }); // 순위·많이 본 기사 상자 표시
       score.get(key).set.add(u); if (a.textContent.trim().length >= 5) score.get(key).txt++;
       break;
     }
   }
   let best = null;
   // 같은 기사 수면 제목 글자가 있는 링크 쪽(h2.media-heading)을 사진 링크 쪽(div.img-item)보다 먼저 (사진 없는 기사는 사진 링크가 없음)
-  for (const [key, v] of score) if (!best || v.set.size > best.n || (v.set.size === best.n && v.txt > best.txt)) best = { key, n: v.set.size, txt: v.txt };
+  // 옆 단의 많이 본 기사·순위 상자(예: 호남미디어연합 div.dan4_box > ul.top_view_photo — 목록 페이지를 넘겨도 그대로)는 본문 목록이 따로 있으면 쓰지 않는다
+  const mainOk = [...score.values()].some(v => !v.side && v.set.size >= 5);
+  for (const [key, v] of score) if (!(mainOk && v.side) && (!best || v.set.size > best.n || (v.set.size === best.n && v.txt > best.txt))) best = { key, n: v.set.size, txt: v.txt };
   // id·class가 없는 표(table) 레이아웃 구형 사이트: 기사 링크 앞에 붙은 글머리 이미지로 묶는다 (예: <td><img src="/homeimg/jung_dot.gif"> … <a href="read.php3?no=…">)
   const bullet = new Map();
   for (const a of anchors) {
@@ -380,7 +382,7 @@ function hrefPrefixList(doc, anchors, baseUrl, homeHost) {
 function sniffDate(html) {
   const m1 = html.match(/property="article:published_time"\s+content="([^"]+)"/) || html.match(/"datePublished"\s*:\s*"([^"]+)"/) || html.match(/<time[^>]+datetime="([^"]+)"/);
   if (m1) return parseDate(m1[1]);
-  const m2 = html.replace(/<[^>]+>/g, ' ').match(/(등록|입력|승인|게재|작성|발행|기사입력|글쓴날)[^0-9]{0,15}((?:20)?\d\d[-.]\d\d[-.]\d\d[ \d:]*)/);
+  const m2 = html.replace(/<[^>]+>/g, ' ').match(/(등록|입력|승인|게재|작성|발행|기사입력|글쓴날)[^0-9]{0,15}((?:20)?\d\d[-.]\s?\d{1,2}[-.]\s?\d{1,2}[^<\n]{0,20})/); // "입력 : 2026. 12.24(목) 16:10"처럼 점 뒤 공백·요일이 있어도 (예: 호남미디어연합)
   return m2 ? parseDate(m2[2]) : null;
 }
 
@@ -391,7 +393,7 @@ const FIELDS = [
 ];
 const T = {
   title: ['//h2[@id="bo_v_title"]', '//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//div[@class="kboard-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
-  author: ['//meta[@property="og:article:author"]/@content', '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//strong[@class="name"]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  author: ['//meta[@property="og:article:author"]/@content', '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//strong[@class="name"]', '//span[contains(@class,"__author")]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//*[@itemprop="datePublished"]/@content', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="art_top_nav pt00"]/li/a', '//ul[contains(@class,"art_top_nav")]/li/a', '//span[@class="entry-terms category"]/a', '//span[contains(@class,"entry-categories")]/a', '//span[contains(@class,"cat-links")]/a', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]', '//li[@class="menu-li on"]/a'],
@@ -475,6 +477,18 @@ function dynamicCandidates(samples) {
       if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
       else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
       else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
+      // 본문이 광고를 사이에 두고 같은 class 상자 여러 개로 나뉜 경우 (예: 부사관저널 article > div.kIoOHW_body ×2, 사이에 광고)
+      //   class 앞부분이 빌드 해시라 그대로 못 쓰면, 끝 이름(_body)으로 형제 상자를 모두 잡는다 (n번째 상자 하나만 잡으면 본문 앞부분이 빠짐)
+      let multi = false;
+      if (!base && el.parentElement && cl && !/"/.test(cl) && !/\s/.test(cl.trim())) {
+        const par = el.parentElement, ptag = par.tagName.toLowerCase(), pa = fbAttr(par), suf = (cl.trim().match(/[_-](body|content|text|txt|prose)$/i) || [])[0];
+        const sib = [...par.children].filter(c => c.tagName === el.tagName && (c.getAttribute('class') || '').trim() === cl.trim());
+        const pp = /^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1 ? `//${ptag}` : pa ? `//${ptag}${pa}` : null;
+        if (suf && pp && sib.length >= 2 && sib.every(x => [...x.children].some(c => c.tagName === 'P'))) {
+          const x = `${pp}/${tag}[contains(@class,"${suf}")]`, n = xp(d0, x).nodes;
+          if (n.length === sib.length && n.includes(el)) { base = x; multi = true; }
+        }
+      }
       // 본문 상자에 id·class가 하나도 없는 경우 (예: <article><div><p>…) → 부모 기준 또는 가까운 이름 있는 조상 기준으로 경로를 만든다
       if (!base && el.parentElement) {
         const par = el.parentElement, ptag = par.tagName.toLowerCase(), pa = fbAttr(par);
@@ -484,9 +498,11 @@ function dynamicCandidates(samples) {
         else if (/^(article|main|section)$/.test(ptag) && d0.querySelectorAll(ptag).length === 1) base = `//${ptag}/${tag}${nth}`;
         else base = fbPath(el);
       }
-      if (base && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) { c.content.push(u + b.tail); bare.push(u); } }
+      // class로 잡은 경로가 같은 부모 아래 같은 class 형제 상자(광고로 나뉜 본문)만 가리키면 모두 본문으로 쓴다
+      if (base && !multi) { const n = xp(d0, base).nodes; if (n.length > 1 && n.includes(el) && n.every(x => x.parentElement === el.parentElement && [...x.children].some(c => c.tagName === 'P'))) multi = true; }
+      if (base && !multi && xp(d0, base).nodes.length > 1) { const u = uniqueBase(el, d0); if (u) { c.content.push(u + b.tail); bare.push(u); } }
       // 같은 경로가 앞쪽의 다른 상자(사이드바 기사 목록 등)를 먼저 가리키면 쓰지 않는다 (예: //div[contains(@class,"min-w-0")]/div[2])
-      if (base && xp(d0, base).nodes[0] !== el) base = null;
+      if (base && !multi && xp(d0, base).nodes[0] !== el) base = null;
       if (base) { c.content.push(base + b.tail); bare.push(base); }
     }
     // 본문이 <span>·<br>·<div>가 섞여 단락 글자가 적은 상자: class·id가 본문 상자 이름인 요소 (예: 채널Q뉴스 div.article-prose)
@@ -1859,6 +1875,8 @@ async function analyzeMain(input, progress, hop) {
   const insF = R.fields.find(f => f.field === 'inserted' && f.sel && !f.sel.rendered);
   const sd = insF ? insF.sel.per.map(v => parseDate((v || [])[0] || '')).filter(d => d && d < Date.now() + DAY) : [];
   R.lastArticle = Math.max(R.best.newest || 0, ...sd) || null;
+  // 최신 기사 목록을 자바스크립트로만 그리는 사이트는 옛 사이트맵 기사로 분석하게 된다 → 최근 기사 화면이 다를 수 있다고 알린다 (예: 인천핫이슈 — 최근 기사엔 기자명·"무단 전재" 꼬리 줄이 있음)
+  if (R.csrStart && sd.length && Date.now() - Math.max(...sd) > 30 * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 (최신 목록은 자바스크립트로만 그려져 원본 소스에 없음). 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
   // 추가 확인: 다른 모양·다른 위치의 기사 2건에 같은 XPath를 돌려 본다 (기사 형태가 둘 이상인 사이트, 예: 비즈니스포스트 일반 기사/인물 기사)
   if (!R.ajax) await verifyMore(R, samples, arts, getArt);
   repeatCheck(R);
@@ -2329,6 +2347,8 @@ function feedCandidate(f, homeHost) {
   const c = { label: `${typeName} ${new URL(f.url).pathname}${new URL(f.url).search}`, type: f.kind, typeName, startUrl: f.url, ct: f.ct, notes: [], good: [], fromIndex: f.fromIndex, dblEsc: f.dblEsc };
   c.total = f.entries.length;
   const cls = f.entries.map(e => classifyUrl(e.link));
+  // RSS·Atom 항목은 글(기사)이다: 짧은 한 단어 주소(/강물/, /부사관-9/)라도 분류·태그·고정 페이지 주소가 아니면 기사로 본다 (예: 부사관저널 워드프레스 /feed/)
+  if (f.kind === 'rss' || f.kind === 'atom') f.entries.forEach((e, i) => { if (cls[i] === 'list' && e.link && !LIST_RE.test(e.link) && (() => { try { const x = new URL(e.link); return x.pathname.replace(/\/$/, '').split('/').length === 2 && x.pathname.length > 2 && noWww(x.host) === noWww(homeHost); } catch (er) { return false; } })()) cls[i] = 'article'; });
   // 사이트맵 앞쪽의 섹션 주소(예: 미디어비 /media-news/journalist → 아래에 /media-news/journalist/496 같은 기사가 있음)는 기사가 아니다
   //   같은 목록 안에서 "이 주소 + /" 로 시작하는 주소가 2개 이상이면 섹션(목록) 주소로 본다
   if (f.kind === 'urlset') {
@@ -2423,7 +2443,18 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     const r = await api(u); if (r.status !== 200) continue;
     const b = buildListXPath(parseHTML(r.text), u, homeHost);
     if (b && R.candidates.some(c => c.articleLinks && c.articleLinks.slice(0, 5).join() === b.links.slice(0, 5).join())) continue;
-    if (b) R.candidates.push(await htmlCandidate({ label: '목록 페이지 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(목록)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length }));
+    const lc = b ? await htmlCandidate({ label: '목록 페이지 ' + new URL(u).pathname + new URL(u).search, type: 'html', typeName: '일반(목록)', startUrl: u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length }) : null;
+    if (lc) R.candidates.push(lc);
+    // 목록 한 쪽이 하루치도 안 되고 아래에 쪽 번호 링크(…?page=2)가 있으면 {page}로 여러 쪽을 도는 Gate 후보도 (예: 호남미디어연합 /articles.php?total_record=73705&page=2 — 한 쪽 15건이 모두 오늘 기사)
+    if (b && b.links.length >= 5 && lc && lc.dates.filter(Boolean).length >= 2 && lc.spanDays < 1) {
+      const pd = parseHTML(r.text), path0 = new URL(u).pathname;
+      const pg = [...pd.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), u)).find(h => { try { const x = new URL(h); return x.pathname === path0 && /[?&](page|pg|p|cpage|nPage)=2(&|$)/.test(x.search); } catch (e) { return false; } });
+      if (pg) {
+        const pat = pg.replace(/([?&](?:page|pg|p|cpage|nPage)=)2(?=&|$)/, '$1{page}');
+        const c = await htmlCandidate({ label: '목록 페이지 여러 쪽 ' + path0, type: 'gate', typeName: 'Gate(목록 여러 쪽)', startUrl: pat, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: `목록 한 쪽에 ${b.links.length}건뿐이라 쪽 번호({page})로 여러 쪽을 받습니다.` });
+        c.pages = 3; R.candidates.push(c);
+      }
+    }
   }
   // 기사 게시판 메뉴 (예: 아임웹 /magazine "매거진") — RSS에 채용·행사 같은 다른 게시판이 섞일 때 기사 게시판만 받기 위한 후보
   const sameHost = u => { try { return new URL(u).host.replace(/^www\./, '') === homeHost.replace(/^www\./, ''); } catch (e) { return false; } };
