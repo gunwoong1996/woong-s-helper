@@ -3276,9 +3276,13 @@ const FILLER_SRC = String(async function () {
     const q = ls.get(QK, null); if (!q || !q.ids || !q.ids.length) return;
     const left = q.ids.filter(id => !(q.done || []).includes(id) && id !== CID);
     if (!left.length) return;
-    const a = document.createElement('div'); a.style.cssText = 'margin-bottom:8px;padding:6px 8px;background:#14532d;border-radius:6px;cursor:pointer;font-weight:700';
-    a.textContent = '▶ 고칠 매체 ' + (q.done || []).length + '/' + q.ids.length + ' 저장함 · 다음 매체 (' + left[0] + ') →';
-    a.onclick = () => { location.href = EDIT(left[0]); }; bar.appendChild(a);
+    const a = document.createElement('div'); a.style.cssText = 'margin-bottom:8px;padding:6px 8px;background:#14532d;border-radius:6px;font-weight:700;display:flex;align-items:center;gap:8px';
+    const go = document.createElement('span'); go.style.cssText = 'flex:1;cursor:pointer'; go.textContent = '▶ 고칠 매체 ' + (q.done || []).length + '/' + q.ids.length + ' 저장함 · 다음 매체 (' + left[0] + ') →';
+    go.onclick = () => { location.href = EDIT(left[0]); };
+    // 남은 매체를 안 고칠 거면 대기열을 지운다 (두 번 눌러야 지움)
+    const del = document.createElement('span'); del.textContent = '삭제'; del.title = '고칠 매체 대기열 지우기'; del.style.cssText = 'flex:none;cursor:pointer;font-weight:400;font-size:12px;text-decoration:underline;color:#bbf7d0';
+    let arm = 0; del.onclick = () => { if (Date.now() - arm > 4000) { arm = Date.now(); del.textContent = '한 번 더 누르면 삭제'; return; } ls.set(QK, null); bar.innerHTML = ''; alertLine('고칠 매체 대기열을 지웠어요.'); };
+    a.appendChild(go); a.appendChild(del); bar.appendChild(a);
   }
   async function runBatch(ids) {
     if (!ids.length) return;
@@ -3370,6 +3374,7 @@ const FILLER_SRC = String(async function () {
       if (next) btn('➡️ 다음 매체 (' + next + ')', () => { location.href = EDIT(next); }, true);
       else btn('🏁 대기열 끝내기', () => { ls.set(QK, null); alertLine('대기열을 비웠어요.'); clearBtns(); btn('닫기', () => P.remove()); }, true);
       link('일괄 점검 화면', batchHome);
+      if (next) { let arm = 0; const d = link('대기열 삭제', () => { if (Date.now() - arm > 4000) { arm = Date.now(); d.textContent = '한 번 더 누르면 대기열 삭제'; return; } ls.set(QK, null); P.querySelector('.qbar').innerHTML = ''; alertLine('고칠 매체 대기열을 지웠어요.'); clearBtns(); btn('닫기', () => P.remove()); }); }
     };
     if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); navBtns(); link('다시 점검', () => start('check')); return; }
     const d = q.patches[CID];
