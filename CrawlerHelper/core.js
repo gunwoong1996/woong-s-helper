@@ -1,4 +1,4 @@
-/* rules-version: 85 */
+/* rules-version: 86 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -391,7 +391,7 @@ const FIELDS = [
 ];
 const T = {
   title: ['//h2[@id="bo_v_title"]', '//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//div[@class="kboard-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
-  author: ['//meta[@property="og:article:author"]/@content', '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  author: ['//meta[@property="og:article:author"]/@content', '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//strong[@class="name"]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//*[@itemprop="datePublished"]/@content', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="art_top_nav pt00"]/li/a', '//ul[contains(@class,"art_top_nav")]/li/a', '//span[@class="entry-terms category"]/a', '//span[contains(@class,"entry-categories")]/a', '//span[contains(@class,"cat-links")]/a', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]', '//li[@class="menu-li on"]/a'],
@@ -504,7 +504,7 @@ function dynamicCandidates(samples) {
   // 기자명 요소 추정
   //   이름 상자를 감싼 큰 상자(사진+이름+소개 글)가 먼저 걸리면, 다른 기사에서 소개 글까지 들어오므로 가장 안쪽 요소를 쓴다
   const AUTH_RE = /^[가-힣]{2,4}\s?(기자|특파원|논설위원|객원기자|에디터|칼럼니스트)$/;
-  const authEls = [...d0.querySelectorAll('span,div,p,a,em,strong,li')].filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 25 && el.children.length <= 2 && AUTH_RE.test(t); });
+  const authEls = [...d0.querySelectorAll('span,div,p,a,em,strong,li')].filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 25 && el.children.length <= 2 && AUTH_RE.test(t) && !fbInChrome(el); }); // 메뉴의 "명예기자" 같은 링크는 빼기 (예: 통영인뉴스 a.gnb_1da)
   for (const el of authEls.filter(el => !authEls.some(o => o !== el && el.contains(o)))) {
     const cl = el.getAttribute('class');
     if (cl && !/"/.test(cl)) { c.author.push(`//${el.tagName.toLowerCase()}[@class="${cl}"]`); break; }
@@ -519,6 +519,10 @@ function dynamicCandidates(samples) {
       if (!t || t.length > 20 || /\d{4}[.\-/]|기자|입력|등록|홈\s*>|>/.test(t) || pv.querySelector('img,a[href*="http"]')) continue;
       const pa = par && par.getAttribute('id') && !/"|\d{3,}/.test(par.getAttribute('id')) ? `[@id="${par.getAttribute('id')}"]` : ''; // 제목 상자에 id가 있을 때만 (옆 목록의 같은 제목 오인 방지)
       if (pa && [...par.children].filter(x => x.tagName === pv.tagName).length === 1) { c.category.push(`//${par.tagName.toLowerCase()}${pa}/${tag}`); break tl; }
+      // 꼬리표 자체에 class가 있고 문서에 하나뿐이면 그 class로 (예: 시니어경제신문 main.public-article > span.pill "연금·복지" + h1)
+      const pc = (pv.getAttribute('class') || '').trim();
+      //   로고·매체명 칸(예: 뉴스헤드라인 div.aht-logo)은 빼고, 사이트 머리말·메뉴 안도 뺀다
+      if (pc && !/"/.test(pc) && !/logo|brand|site|header|gnb|menu|nav/i.test(pc) && !pv.closest('nav') && !(pv.closest('header') && !pv.closest('header').closest('article,main')) && !pv.querySelector('img,svg') && xp(d0, `//${tag}[@class="${pc}"]`).nodes.length === 1) { c.category.push(`//${tag}[@class="${pc}"]`); break tl; }
     }
   }
   // 본문 끝의 '매체명·기자명·이메일' 한 줄(예: 화순중앙신문 div#content > b > div "화순중앙신문 박하은 대표 hwasun…@daum.net")을 기자명 칸으로
@@ -2244,6 +2248,15 @@ function tidyFields(R, samples) {
     const x = `${m[1]}//${e.sel.xpath.slice(2)}`;
     if (samples.every(s => xp(s.doc, x).nodes.length)) { e.sel = { ...e.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals) }; e.notes = e.notes.filter(n => !/대표 메일/.test(n)); e.notes.push('본문 상자 안의 기자 이메일로 좁혔습니다 (하단 대표 메일 제외).'); }
   }
+  // author를 못 찾았는데 email 칸 글자에 "이름 기자"가 같이 있으면 그 칸을 기자명으로도 쓴다 (예: 통영인뉴스 tr "김상현 기자 <tyinnews@naver.com>")
+  { const au = R.fields.find(o => o.field === 'author'), em = R.fields.find(o => o.field === 'email' && o.sel);
+    if (au && !au.sel && em && /^\/\//.test(em.sel.xpath)) {
+      const per = samples.map(s => xp(s.doc, em.sel.xpath).vals.join(' ').replace(/\s+/g, ' '));
+      if (per.every(v => /[가-힣]{2,4}\s?(기자|특파원|에디터|논설위원)/.test(v) && v.length <= 80)) {
+        au.sel = { xpath: em.sel.xpath, type: 'author', per: samples.map(s => xp(s.doc, em.sel.xpath).vals) }; au.why = [];
+        au.notes = [`이메일 칸(${em.sel.xpath})에 기자명이 같이 적혀 있어 기자명으로도 씁니다.`];
+      }
+    } }
 }
 
 function hiddenSourceBody(R, out, samples) {
@@ -2934,6 +2947,15 @@ const FILLER_SRC = String(async function () {
     const bad = new Set(((d || {}).report || []).filter(r => r.status === 'bad' && /^f[135]$/.test(r.key || '')).map(r => r.key.slice(1)));
     return Object.keys(REQ).filter(c => (!have.has(c) || bad.has(c)) && !fixed.includes(c)).map(c => REQ[c]);
   };
+  // 권장 추출정보(author·category·email): 필수는 아니지만 가능하면 있어야 하는 값 — 설정에도 없고 도우미도 못 찾은 것
+  const OPT = { 2: 'author', 7: 'category', 6: 'email' };
+  const optMissing = (cur, d) => {
+    if (!cur || !['1', '2'].includes(String(cur.spiderTypeID))) return [];
+    const fixed = ((((d || {}).changes) || {}).fields || []).map(f => String(f.code));
+    const have = new Set((cur.fields || []).filter(f => String(f.val || f.value || '').trim() || f.val === undefined).map(f => String(f.type)));
+    return ['2', '7', '6'].filter(c => !have.has(c) && !fixed.includes(c)).map(c => OPT[c]); // author·category·email 순서
+  };
+  const optBox = m => m.length ? '<div style="margin:6px 0;padding:6px 8px;border:1px solid #64748b;border-radius:6px;background:rgba(100,116,139,.18);color:#e2e8f0">ℹ️ <b>권장 추출정보 없음: ' + esc(m.join(', ')) + '</b> — 필수는 아니지만 가능하면 넣어 주세요.</div>' : '';
   // AI 재점검 권장: 정말 추출이 안 되거나(0건, 필수값은 절반 이하) 뽑힌 값이 그 항목답지 않을 때만
   //   (일부 기사에서만 맞는 category·XPath가 복잡한 것·최종 기사 등 일반 경고는 문제 삼지 않는다)
   const ODD = {
@@ -3190,11 +3212,11 @@ const FILLER_SRC = String(async function () {
     // 바꿀 값이 없어도 ❌ 항목(접속 실패 등)이 있으면 '문제없음'처럼 보이지 않게
     const badRows = rows.filter(r => r.status === 'bad'), noConn = badRows.some(r => /접속 실패|접속하지 못|얻지 못했|분석하지 못했/.test(r.detail || ''));
     const head = noConn ? '❌ 점검 결과: 사이트에 접속하지 못해 점검을 끝내지 못했습니다' : badRows.length ? '⚠️ 점검 결과: 자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요' : '✅ 점검 결과: 바꿀 것이 없습니다';
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
-    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + aiBox(aiNeed(d)) +
+    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) +
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
@@ -3245,7 +3267,8 @@ const FILLER_SRC = String(async function () {
   };
   const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], err: ['❌', '점검 못 함'] };
   const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
-  const whyOf = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
+  const whyOf = it => whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '');
+  const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
   const openCrawler = cid => new Promise((ok, no) => {
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
@@ -3358,7 +3381,7 @@ const FILLER_SRC = String(async function () {
         const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
         const d = await askHelper(w, c.mediaUrl, c.current);
-        it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.ai = aiNeed(d);
+        it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d);
       } catch (e) {
         if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
         it.st = 'err'; it.msg = String(e.message || e).slice(0, 300);
@@ -3448,7 +3471,7 @@ const FILLER_SRC = String(async function () {
   // 도우미 창에서 '결과 복사'한 내용이 있으면 바로 적용할지 묻는다 (자동 전달이 안 되는 환경 대비)
   let clip = null;
   try { const j = JSON.parse(await navigator.clipboard.readText()); if (j && j.src === 'woong-helper' && (!j.media || !mediaHost || hostOf('http://' + j.media) === mediaHost)) clip = j; } catch (e) { }
-  say('<div>매체: <b>' + esc(mediaHost || '(주소 없음)') + '</b></div>' + (hasValues ? '<div style="opacity:.8">이미 설정이 들어 있는 크롤러입니다.</div>' + reqBox(reqMissing(current(), null)) : ''));
+  say('<div>매체: <b>' + esc(mediaHost || '(주소 없음)') + '</b></div>' + (hasValues ? '<div style="opacity:.8">이미 설정이 들어 있는 크롤러입니다.</div>' + reqBox(reqMissing(current(), null)) + optBox(optMissing(current(), null)) : ''));
   // 수정 기록 상태줄: 쌓인 건수 + 내보내기, 이 크롤러를 전에 📌로 채운 적이 있으면 이번 [저장] 때 비교
   { const n = ls.get(LOGK, []).length, b = baseOf(); const bar = P.querySelector('.logbar');
     bar.innerHTML = '<span class="logline">📝 수정 기록 ' + n + '건' + (b ? ' · ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + ' 📌 값과 [저장] 때 비교' : '') + '</span> · ';
@@ -3463,7 +3486,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v82';
+const FILLER_VER = 'v86';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
