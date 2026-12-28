@@ -1,4 +1,4 @@
-/* rules-version: 102 */
+/* rules-version: 103 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3436,7 +3436,7 @@ const FILLER_SRC = String(async function () {
     const head = noConn ? '❌ 점검 결과: 사이트에 접속하지 못해 점검을 끝내지 못했습니다' : badRows.length ? '⚠️ 점검 결과: 자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요' : '✅ 점검 결과: 바꿀 것이 없습니다';
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); aiLink(); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
@@ -3447,7 +3447,7 @@ const FILLER_SRC = String(async function () {
       '<div style="margin-top:8px">초록 테두리 칸을 확인한 뒤 <b>직접 [저장]</b>을 눌러 주세요.</div>' +
       '<div class="logline" style="margin-top:4px;opacity:.75">📝 저장하면 고친 부분이 수정 기록에 남아요 (도우미 개선용)</div>');
     keepBase(d.kind === 'patch' ? '점검' : '새 분석');
-    btn('닫기', () => P.remove()); aiLink();
+    btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink();
   }
 
   function start(mode) {
@@ -3734,7 +3734,7 @@ const FILLER_SRC = String(async function () {
       `<button class="pri" data-copy="${esc(bad.map(cmdOf).join('\n'))}">🖥️ 서버 확인 필요한 것 명령어 복사 (${bad.length})</button><button data-copy="${esc(list.filter(it => it.mid).map(cmdOf).join('\n'))}">전체 명령어 복사</button><button data-act="srv">🖥️ 서버 결과 붙여 넣기</button><button data-act="ex">${(pvEx === null ? list.length > 1 : pvEx) ? '☑' : '☐'} 예외만 보기</button>` +
       `${inTab ? '' : '<span class="win"><button data-act="tab">새 탭으로 보기</button><button data-act="min">작게</button><button data-act="close">닫기 ✕</button></span>'}</header>` +
       `<div class="paste"><textarea placeholder="서버에서 돌린 결과(spdown …; scrapy crawl sp번호)를 통째로 붙여 넣으세요. 여러 매체를 이어 붙여도 돼요."></textarea><div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="pri" data-act="srvgo">대조하기</button><span class="pmsg" style="color:#4b5563;font-size:13px"></span></div></div><main>` +
-      `<p class="note">${esc(kst(res.ts))} ${res.single ? '방금 저장한 설정' : '일괄 점검에서 자동 저장한 매체를 저장된 설정'} 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버와 다를 수 있는 매체(AJAX·tbody·접속 실패 등)는 '🖥️ 서버 확인 필요'로 표시해요. 그런 매체와 ⚠️·❌만 서버 명령어로 확인하고, 결과를 [서버 결과 붙여 넣기]에 넣으면 기사별로 자동 대조해요.</p>` +
+      `<p class="note">${esc(kst(res.ts))} ${res.single ? (res.unsaved ? '아직 저장하지 않은 지금 화면 설정' : '지금 설정') : '일괄 점검에서 자동 저장한 매체를 저장된 설정'} 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버와 다를 수 있는 매체(AJAX·tbody·접속 실패 등)는 '🖥️ 서버 확인 필요'로 표시해요. 그런 매체와 ⚠️·❌만 서버 명령어로 확인하고, 결과를 [서버 결과 붙여 넣기]에 넣으면 기사별로 자동 대조해요.</p>` +
       list.map(card).join('') + `</main></body></html>`;
   }
   // 미리보기 창: 이 페이지 안의 큰 창(📌 창은 그대로 보임, [작게]로 접기) + [새 탭으로 보기]를 누르면 새 탭도 진행 중에 같이 바뀐다
@@ -3801,42 +3801,28 @@ const FILLER_SRC = String(async function () {
     }
     pvShow(res, ids.length, ids.length); showBatch(res);
   }
-  // ---- 저장 직후 자동 미리보기 (하나씩 고칠 때): [저장]이 성공하면 그 설정 그대로 최신 기사 3건을 바로 돌려 본다 ----
-  //   저장 버튼 클릭(사람 동작) 때 도우미 창을 잡아 두고, 페이지의 저장 응답이 success일 때만 미리보기 (저장은 막거나 바꾸지 않음)
-  const AUTOK = 'woong_autopv'; let pvWin = null;
-  const autoOn = () => ls.get(AUTOK, true) !== false;
-  function hookAutoPv() {
-    if (window.__woongPvHook || !onEdit) return; window.__woongPvHook = true;
-    document.addEventListener('click', e => {
-      const t = e.target && e.target.closest && e.target.closest('[control="save-spider"]'); if (!t || !autoOn()) return;
-      let ok = true; try { ok = !window.spider || !window.spider.checkValid || window.spider.checkValid() === true; } catch (er) { }
-      if (ok) { try { pvWin = window.open(HELPER, 'woong_helper'); window.focus(); } catch (er) { pvWin = null; } }
-    }, true);
-    $(document).ajaxSuccess((ev, xhr, st, data) => {
-      try {
-        if (!/\/admin\/spider\/ajax/.test(st.url || '') || !/(^|&)action=save(&|$)/.test(String(st.data || ''))) return;
-        const r = data && typeof data === 'object' ? data : JSON.parse(xhr.responseText || '{}');
-        if (r.result === 'success' && autoOn()) setTimeout(quickPreview, 300);
-      } catch (er) { }
-    });
-  }
+  // ---- 📋 매핑 미리보기 (하나씩 고칠 때): 📌 창의 버튼을 누를 때만, 지금 화면 설정 그대로 최신 기사 3건을 돌려 본다 (저장하지 않음) ----
+  let pvWin = null;
+  // 버튼 클릭(사람 동작) 때 도우미 창을 바로 잡아 둬야 팝업이 막히지 않는다
+  const pvClick = () => { try { pvWin = window.open(HELPER, 'woong_helper'); window.focus(); } catch (e) { pvWin = null; } quickPreview(); };
   async function quickPreview() {
     if (!document.body.contains(P)) document.body.appendChild(P);
     const w = pvWin && !pvWin.closed ? pvWin : window.open(HELPER, 'woong_helper'); pvWin = null;
     clearBtns();
-    if (!w) { say('💾 저장됐어요. 팝업이 막혀 매핑 미리보기를 열지 못했어요.'); btn('📋 매핑 미리보기 열기', () => { pvWin = window.open(HELPER, 'woong_helper'); quickPreview(); }, true); return; }
+    if (!w) { say('팝업이 막혀 매핑 미리보기를 열지 못했어요.'); btn('📋 매핑 미리보기 열기', pvClick, true); return; }
     try { window.focus(); } catch (e) { }
+    let unsaved = false; try { unsaved = !!(window.spider && spider.getFormData && spider.initData !== undefined && spider.getFormData() !== spider.initData); } catch (e) { }
     const it = { cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), st: 'saved', saved: Date.now(), cur: current() };
-    const res = { ts: Date.now(), single: true, items: [it] };
-    say('<b>💾 저장됨 → 📋 매핑 미리보기 중</b><div class="prog" style="opacity:.75;margin-top:4px">저장한 설정으로 최신 기사 3건을 돌리는 중</div>');
+    const res = { ts: Date.now(), single: true, unsaved, items: [it] };
+    say('<b>📋 매핑 미리보기 중</b><div class="prog" style="opacity:.75;margin-top:4px">' + (unsaved ? '아직 저장하지 않은 화면 값으로' : '지금 설정으로') + ' 최신 기사 3건을 돌리는 중</div>');
     try { it.pv = await askHelper(w, mediaUrl, it.cur, 'preview'); }
     catch (e) { it.pv = { status: 'err', msg: e.message === 'NOHELPER' ? '도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜 주세요' : String(e.message || e).slice(0, 200), arts: [], flags: [] }; }
     metric('pv', it, it.pv.status); ls.set(PVK, res); pvShow(res, 1, 1);
     const d = it.pv, srvNeed = (d.server || []).length, st = PVST[d.status] || PVST.err;
-    say('<b>💾 저장됨 · 📋 미리보기 ' + st[0] + ' ' + st[1] + '</b><div style="margin-top:4px">' + (d.status === 'ok' && !srvNeed ? '브라우저 기준 이상 없어요. 서버 확인은 생략해도 돼요.' : srvNeed ? '🖥️ 서버 확인이 필요해요 (' + esc(d.server.join(' · ')) + '). 명령어를 돌린 뒤 결과를 미리보기의 [서버 결과 붙여 넣기]에 넣어 주세요.' : '⚠️·❌ 항목을 확인한 뒤 고쳐서 다시 저장하세요.') + '</div>');
+    say('<b>📋 미리보기 ' + st[0] + ' ' + st[1] + '</b>' + (unsaved ? ' <span style="color:#fcd34d">(저장 전 화면 값 기준 — 확인 후 [저장]을 눌러 주세요)</span>' : '') + '<div style="margin-top:4px">' + (d.status === 'ok' && !srvNeed ? '브라우저 기준 이상 없어요. 서버 확인은 생략해도 돼요.' : srvNeed ? '🖥️ 서버 확인이 필요해요 (' + esc(d.server.join(' · ')) + '). 명령어를 돌린 뒤 결과를 미리보기의 [서버 결과 붙여 넣기]에 넣어 주세요.' : '⚠️·❌ 항목을 확인한 뒤 고쳐서 다시 저장하세요.') + '</div>');
     btn('📋 미리보기 다시 보기', () => pvShow(res, 1, 1), true);
+    link('📋 다시 돌리기', pvClick);
     if (it.mid) { const cmd = cmdOf(it); const b = btn('🖥️ 서버 명령어 복사', () => copyText(cmd, () => { b.textContent = '✅ 복사됨'; })); }
-    link('저장 후 자동 미리보기 끄기', () => { ls.set(AUTOK, false); alertLine('저장 후 자동 미리보기를 껐어요. 📌 창 아래 링크로 다시 켤 수 있어요.'); });
     btn('닫기', () => P.remove());
   }
   function batchHome() {
@@ -3912,7 +3898,7 @@ const FILLER_SRC = String(async function () {
     if (!rows.length) { say('<b>📈 효과 수치</b><div style="margin-top:6px">아직 쌓인 기록이 없어요. 📌로 채우고 저장하거나 일괄 저장·미리보기를 하면 주마다 계산돼요.</div>'); btn('처음으로', batchHome); return; }
     const td = 'style="padding:4px 6px;border-bottom:1px solid #374151;text-align:right"';
     say('<b>📈 프로젝트 혁명 · 효과 수치</b> <span style="opacity:.7">(이 브라우저 기록 기준, 최근 8주)</span>' +
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th></tr></thead><tbody>' +
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th></tr></thead><tbody>' +
       rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
       '<div style="opacity:.75;margin-top:6px">· 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율</div>');
     btn('📋 회의용 요약 복사', () => {
@@ -4055,19 +4041,18 @@ const FILLER_SRC = String(async function () {
     bar.innerHTML = '<span class="logline">📝 수정 기록 ' + n + '건' + (b ? ' · ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + ' 📌 값과 [저장] 때 비교' : '') + '</span> · ';
     const ex = document.createElement('a'); ex.href = 'javascript:void(0)'; ex.textContent = '내보내기'; ex.style.cssText = 'color:#d1d5db;text-decoration:underline;cursor:pointer'; ex.onclick = e => { e.preventDefault(); exportLog(); }; bar.appendChild(ex);
     if (b) hookSave(); }
-  hookAutoPv();
   { const q = ls.get(QK, null); if (q && q.ids && q.ids.includes(CID)) { hookSave(); await queueStep(q); return; } }
   if (clip) btn('📋 복사한 결과 적용' + (clip.kind === 'patch' ? ' (점검)' : ''), () => apply(clip), true);
   // 주 버튼은 상황에 맞는 것 하나만 크게, 나머지는 아래 작은 링크로
   if (hasValues) { btn('🔍 지금 설정 점검', () => start('check'), !clip); link('새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
   link('여러 크롤러 일괄 점검', batchHome);
-  { const a = link(autoOn() ? '저장 후 자동 미리보기: 켜짐' : '저장 후 자동 미리보기: 꺼짐', () => { ls.set(AUTOK, !autoOn()); a.textContent = autoOn() ? '저장 후 자동 미리보기: 켜짐' : '저장 후 자동 미리보기: 꺼짐'; }); }
+  if (hasValues) link('📋 매핑 미리보기', pvClick);
   { const lp = ls.get(PVK, null); if (lp && lp.items && lp.items[0] && lp.items[0].cid === CID && lp.items[0].pv) link('지난 미리보기', () => pvShow(lp, 1, 1)); }
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v99';
+const FILLER_VER = 'v100';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
