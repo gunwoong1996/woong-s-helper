@@ -1,4 +1,4 @@
-/* rules-version: 104 */
+/* rules-version: 106 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -406,7 +406,8 @@ const VALID = {
     !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(web2web|creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
-  category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) && !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
+  category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) &&
+    !/^\s*(본문|본문\s?내용|기사\s?본문|작성자\s?정보|컨텐츠\s?정보|콘텐츠\s?정보|게시물\s?정보|관련\s?자료|댓글(\s?목록)?|목록|이전글|다음글|공유|SNS\s?공유)\s*$/i.test(v[0]) && /* 화면 읽기용 숨은 제목(그누보드 sr-only "본문" 등)은 카테고리 아님 */ !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
     !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]|\Sㅣ\S|\sㅣ\s/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
   email: v => v.some(x => /[\w.-]+@[\w-]+\.[\w.]+/.test(x)),
 };
@@ -1396,6 +1397,16 @@ function whyMissing(field, samples, R) {
     else why.push('원본 소스 어디에도 날짜 형식 값이 없습니다 → 목록에만 날짜가 있으면 "날짜가 리스트에만 있음" 꼬리표 대상입니다.');
   }
   if (field === 'content') {
+    // 본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐인 링크 모음 게시판
+    const ext = samples.map(s => { const doc = s.doc, t = ((doc.querySelector('meta[property="og:title"]') || {}).content || (doc.querySelector('h1') || {}).textContent || '').replace(/\s+/g, ' ').trim(); if (t.length < 6) return ''; let host = ''; try { host = new URL(s.url).host.replace(/^www\./, ''); } catch (e) { }
+      const a = [...doc.querySelectorAll('a[href^="http"]')].find(a => { let h = ''; try { h = new URL(a.getAttribute('href')).host.replace(/^www\./, ''); } catch (e) { } const at = a.textContent.replace(/\s+/g, ' ').trim(); return h && h !== host && at.length >= 6 && (t.includes(at) || at.includes(t)); });
+      try { return a ? new URL(a.getAttribute('href')).host.replace(/^www\./, '') : ''; } catch (e) { return ''; } });
+    const got = ext.filter(Boolean);
+    if (got.length && got.length * 3 >= samples.length * 2) {
+      const msg = `본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐입니다 (${[...new Set(got)].slice(0, 3).join(', ')}) → 이 수집 경로(게시판)는 링크 모음이라 content로 쓸 본문이 없습니다. 같은 사이트의 다른 게시판에 자체 글이 있으면 그 게시판을 수집 경로에 넣으세요.`;
+      why.unshift(msg);
+      if (R && R.warns && !R.warns.some(w => /자체 기사가 없는 사이트/.test(w))) R.warns.push('자체 기사가 없는 사이트일 수 있습니다: ' + msg + ' 자체 글이 없으면 비활성 또는 24시간(작업안함)으로 두세요.');
+    }
     const lds = [...samples[0].doc.querySelectorAll('script[type="application/ld+json"]')].map(x => x.textContent);
     if (lds.some(t => /"articleBody"\s*:\s*"[^"]{100}/.test(t))) why.push('ld+json의 articleBody에는 본문이 있지만, 본문 안의 따옴표 때문에 XPath로 안전하게 잘라낼 수 없습니다 → AJAX 렌더링(Article) 후 화면 구조로 잡으세요.');
     if (R.spa) why.push('자바스크립트 앱 사이트라 원본 소스와 F12 화면 구조가 다릅니다. F12에서 찾은 XPath는 AJAX 렌더링(Article)을 켜야 동작합니다.');
