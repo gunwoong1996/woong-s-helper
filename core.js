@@ -1,4 +1,4 @@
-/* rules-version: 94 */
+/* rules-version: 95 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3576,7 +3576,8 @@ const FILLER_SRC = String(async function () {
     if (/^\/admin\/crawler\/media/.test(location.pathname) && document.getElementById('srchoptSubmit')) {
       const zz = ms => new Promise(r => setTimeout(r, ms));
       const totalOf = () => { const b = [...document.querySelectorAll('button')].find(x => /Total/.test(x.textContent)); return b ? b.textContent.trim() : ''; };
-      const on = n => document.querySelectorAll('input[name="' + n + '"]').forEach(c => { if (!c.checked) c.click(); });
+      const on = (n, v) => document.querySelectorAll('input[name="' + n + '"]' + (v ? '[value="' + v + '"]' : '')).forEach(c => { if (!c.checked) c.click(); });
+      const base = () => { on('spiderValid'); on('edit', '1'); }; // 크롤링 정보 '활성' + 매체 작업 '작업'
       const sel = (n, v) => { const x = document.querySelector('select[name="' + n + '"]'); if (x) { x.value = v; x.dispatchEvent(new Event('change', { bubbles: true })); } };
       const preset = (label, fn) => btn(label, async () => {
         cnt.textContent = '필터 적용 중…';
@@ -3592,9 +3593,9 @@ const FILLER_SRC = String(async function () {
         }
         ta.value = ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + label + ' (' + totalOf() + ' 중 앞의 ' + Math.min(ids.length, 100) + '개)';
       });
-      preset('🛠️ 장애 크롤러', () => on('spiderNeedChk'));
-      preset('📉 기사 수가 크게 준 활성 크롤러', () => { on('spiderValid'); on('crawlDecrease'); on('crawlDaily'); });
-      preset('🚑 2주 동안 기사 없는 활성 크롤러', () => { on('spiderValid'); sel('noNewsPeriod', 'news2w'); });
+      preset('🛠️ 장애 크롤러 (활성·작업)', () => { base(); on('spiderNeedChk'); });
+      preset('📉 기사 수가 크게 준 크롤러 (활성·작업)', () => { base(); on('crawlDecrease'); on('crawlDaily'); });
+      preset('🚑 2주 동안 기사 없는 크롤러 (활성·작업)', () => { base(); sel('noNewsPeriod', 'news2w'); });
     }
     btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), true);
     const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
@@ -3740,7 +3741,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v94';
+const FILLER_VER = 'v95';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
