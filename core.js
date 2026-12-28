@@ -1,4 +1,4 @@
-/* rules-version: 97 */
+/* rules-version: 99 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -403,7 +403,7 @@ const T = {
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
   author: v => v[0] && new Set(v.map(x => String(x).trim()).filter(Boolean)).size <= 5 && v[0].length <= 60 && // 값이 6개 넘게 나오면 메뉴 목록 (예: 통영인뉴스 //a[@class="gnb_1da"] 12개)
-    !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
+    !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(web2web|creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) && !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
@@ -1234,7 +1234,10 @@ function fbDomCands(field, samples) {
     // class에 author가 들어간 이름 칸 (예: K-Study Times <a class="article-meta_authorLink__xqok1">이찬주</a>) — "기자" 같은 직함만 있는 칸은 뺀다
     [...d.querySelectorAll('body *')].filter(el => el.children.length === 0 && /author/i.test((el.getAttribute('class') || '') + ' ' + (el.id || '')) && /^[가-힣]{2,5}(\s?(기자|특파원|에디터|객원기자))?$/.test(el.textContent.replace(/\s+/g, ' ').trim()) && !/^(기자|특파원|에디터|편집국|작성자|관리자)$/.test(el.textContent.trim()) && !fbInChrome(el)).forEach(push); // <a>도 포함
     leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 30 && /(^|[\s\[(=|/·])[가-힣]{2,4}\s?(기자|특파원|객원기자|논설위원|에디터|통신원)(?![가-힣])/.test(t) && !/다른\s?기사|더\s?보기|구독|제보/.test(t) && !fbInChrome(el); })
-      .forEach(push);
+      .forEach(el => { const n0 = out.length; push(el); if (out.length > n0) return;
+        // class·id 없는 칸(<div class="profile_box"><div class="profile"></div><strong>김경수 기자</strong></div>)은 부모 칸 + 태그로 (예: 웹투웹 솔루션 경남25시)
+        const pa = el.parentElement, pp = pa && fbPath(pa), tg = el.tagName.toLowerCase();
+        if (pp && [...pa.children].filter(c => c.tagName === el.tagName).length === 1) { const x = `${pp}/${tg}`, n = xp(d, x).nodes; if (n.length && n[0] === el) out.push(x); } });
   }
   if (field === 'author') {
     // 태그 없이 글자로만 적힌 기자명 (요소로 감싼 기자명 후보 다음 순서) (예: 본문 <font id="content"> 바로 뒤 "파인뉴스 기자")
@@ -2325,6 +2328,18 @@ function tidyFields(R, samples) {
     const x = `${m[1]}//${e.sel.xpath.slice(2)}`;
     if (samples.every(s => xp(s.doc, x).nodes.length)) { e.sel = { ...e.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals) }; e.notes = e.notes.filter(n => !/대표 메일/.test(n)); e.notes.push('본문 상자 안의 기자 이메일로 좁혔습니다 (하단 대표 메일 제외).'); }
   }
+  // 기자명·이메일을 못 찾았는데 본문 상자 안에 "이름(기자) 이메일" 한 줄이 기사마다 딱 하나 있으면 그 줄을 쓴다 (본문에서는 빠지는 줄)
+  //   예) 경북시대 <p><b><span>윤봉금기자</span><span>bgyun3937@naver.com</span></b></p> → //div[@class="view-content"]/p[contains(.,"@")]
+  { const ct = F('content'), au = R.fields.find(o => o.field === 'author'), em = R.fields.find(o => o.field === 'email');
+    const m = ct && (ct.sel.base || ct.sel.xpath).match(/^(\/\/[a-z]+(?:\[[^\]]*\])?)\/{1,2}p(\[|$| )/);
+    if (m && ((au && !au.sel) || (em && !em.sel))) {
+      const x = `${m[1]}/p[contains(.,"@")]`, per = samples.map(s => xp(s.doc, x).vals.map(v => v.replace(/\s+/g, ' ').trim()).filter(Boolean));
+      if (per.every(v => v.length === 1 && v[0].length <= 80 && /[\w.+-]+@[\w-]+\.[\w.]+/.test(v[0]))) {
+        if (em && !em.sel) { em.sel = { xpath: x, type: 'email', per }; em.why = []; em.notes = ['본문 끝의 "기자명 이메일" 줄입니다.']; }
+        if (au && !au.sel && per.every(v => /[가-힣]{2,}/.test(v[0].replace(/[\w.+-]+@[\w.-]+/g, ''))) && VALID.author(per.map(v => v[0]))) { au.sel = { xpath: x, type: 'author', per }; au.why = []; au.notes = ['본문 끝의 "기자명 이메일" 줄에서 기자명을 씁니다.']; }
+      }
+    }
+  }
   // author를 못 찾았는데 email 칸 글자에 "이름 기자"가 같이 있으면 그 칸을 기자명으로도 쓴다 (예: 통영인뉴스 tr "김상현 기자 <tyinnews@naver.com>")
   { const au = R.fields.find(o => o.field === 'author'), em = R.fields.find(o => o.field === 'email' && o.sel);
     if (au && !au.sel && em && /^\/\//.test(em.sel.xpath)) {
@@ -3401,7 +3416,9 @@ const FILLER_SRC = String(async function () {
   //   크롤러 설정 페이지를 숨은 창으로 하나씩 열어 값만 읽고, 도우미 창에 점검을 맡긴다. 저장·수정은 하지 않는다.
   //   대기열: 고를 매체의 점검 결과를 이 브라우저에 보관 → 그 크롤러 설정 페이지에서 📌를 누르면 채워 주고, 저장은 사람이 직접
   const BK = 'woong_batch', QK = 'woong_queue', EDIT = id => '/admin/crawler/edit/' + id;
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // 기다리기: 이 탭이 뒤로 가 있어도(미리보기 새 탭을 보는 중 등) 크롬이 타이머를 1분에 한 번으로 늦추지 않게 작업자(Worker) 타이머를 쓴다
+  const WT = (() => { try { const w = new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])'], { type: 'text/javascript' }))); let n = 0; const m = new Map(); w.onmessage = e => { const f = m.get(e.data); if (f) { m.delete(e.data); f(); } }; return ms => new Promise(r => { const id = ++n; m.set(id, r); w.postMessage([id, ms]); }); } catch (e) { return null; } })();
+  const sleep = ms => WT ? WT(ms) : new Promise(r => setTimeout(r, ms));
   const idsFrom = t => [...new Set((String(t).match(/(?:\/edit\/)?\d{2,8}/g) || []).map(x => x.replace(/\D/g, '')))];
   const kst = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
   const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
@@ -3423,16 +3440,19 @@ const FILLER_SRC = String(async function () {
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
   const openCrawler = cid => new Promise((ok, no) => {
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
-    const t0 = Date.now(); let seen = 0, end = false;
-    const fin = (e, v) => { if (end) return; end = true; clearInterval(iv); if (e) { f.remove(); no(e); } else ok(v); };
-    const iv = setInterval(() => {
-      let d; try { d = f.contentDocument; } catch (e) { return fin(new Error('설정 페이지를 읽을 수 없습니다')); }
-      const ready = d && d.readyState === 'complete' && d.location.href !== 'about:blank';
-      if (ready && d.querySelector('#spider-edit')) { if (!seen) seen = Date.now(); else if (Date.now() - seen > 900) return fin(null, { f, doc: d, win: f.contentWindow }); }
-      else if (ready && Date.now() - t0 > 8000) return fin(new Error('크롤러 설정 화면이 아닙니다 (없는 번호이거나 로그인이 풀렸을 수 있음)'));
-      if (Date.now() - t0 > 30000) fin(new Error('설정 페이지가 30초 안에 열리지 않았습니다'));
-    }, 300);
+    const t0 = Date.now(); let seen = 0;
+    const fail = e => { f.remove(); no(e); };
     f.src = EDIT(cid); document.body.appendChild(f);
+    (async () => {
+      for (;;) {
+        await sleep(300);
+        let d; try { d = f.contentDocument; } catch (e) { return fail(new Error('설정 페이지를 읽을 수 없습니다')); }
+        const ready = d && d.readyState === 'complete' && d.location.href !== 'about:blank';
+        if (ready && d.querySelector('#spider-edit')) { if (!seen) seen = Date.now(); else if (Date.now() - seen > 900) return ok({ f, doc: d, win: f.contentWindow }); }
+        else if (ready && Date.now() - t0 > 8000) return fail(new Error('크롤러 설정 화면이 아닙니다 (없는 번호이거나 로그인이 풀렸을 수 있음)'));
+        if (Date.now() - t0 > 30000) return fail(new Error('설정 페이지가 30초 안에 열리지 않았습니다'));
+      }
+    })();
   });
   const midOf = doc => String((doc.querySelector('#spider-edit [name="mediaID"]') || {}).value || '').trim();
   const readCrawler = async cid => { const o = await openCrawler(cid); try { const a = o.doc.querySelector('#sp-media-url'); return { mediaUrl: (a && a.href) || '', current: snap(o.doc), mid: midOf(o.doc) }; } finally { o.f.remove(); } };
@@ -3513,48 +3533,74 @@ const FILLER_SRC = String(async function () {
   //   화면 전체를 덮는 창(이 페이지 안)으로 보여 주고, [새 탭에서 열기]로 같은 내용을 새 탭에 띄울 수 있다. 서버 매핑은 ⚠️·❌만 하면 되게.
   const PVST = { ok: ['✅', '정상'], warn: ['⚠️', '확인 필요'], fail: ['❌', '실패'], skip: ['❔', '미리보기 안 함'], err: ['❌', '미리보기 못 함'] };
   const cmdOf = it => it.mid ? 'spdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid : '';
-  function pvHTML(res, doneN, total) {
+  function pvHTML(res, doneN, total, inTab) {
     const list = res.items.filter(it => it.pv), ord = ['fail', 'err', 'warn', 'skip', 'ok'];
     list.sort((a, b) => ord.indexOf(a.pv.status) - ord.indexOf(b.pv.status));
     const cnt = k => list.filter(it => it.pv.status === k).length;
     const bad = list.filter(it => ['fail', 'err', 'warn'].includes(it.pv.status) && it.mid);
-    const row = (k, v, hot) => `<tr><th>${k}</th><td${hot ? ' class="hot"' : ''}>${esc(v || '—')}</td></tr>`;
+    const row = (k, v, hot) => `<tr${hot ? ' class="hot"' : ''}><th>${k}</th><td>${v ? esc(v) : '<span class="none">없음</span>'}</td></tr>`;
     const art = (a, i) => { const f = a.flags || [], v = a.v || {}, has = t => f.some(x => x.includes(t));
-      return `<div class="art${f.length ? ' w' : ''}"><div class="ah">기사 ${i + 1} <a href="${esc(a.url)}" target="_blank" rel="noopener">원문 ↗</a></div>` +
-        (f.length ? `<div class="fl">${f.map(esc).join('<br>')}</div>` : '') +
+      return `<div class="art${f.length ? ' w' : ''}"><div class="ah"><span>기사 ${i + 1}</span><a href="${esc(a.url)}" target="_blank" rel="noopener">원문 열기 ↗</a></div>` +
+        (f.length ? `<ul class="fl">${f.map(x => '<li>' + esc(x) + '</li>').join('')}</ul>` : '<div class="okl">이상 없음</div>') +
         `<table>${row('title', v.title, has('title'))}${row('author', v.author, has('author'))}${row('inserted', v.inserted, has('inserted'))}${row('category', v.category, has('category'))}${row('email', v.email, has('email'))}` +
-        `<tr><th>content</th><td${has('content') || has('본문') ? ' class="hot"' : ''}>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}${v.tail ? ' <span class="dim">…</span> ' + esc(v.tail) : ''}</div>` : '—'}</td></tr></table></div>`; };
+        `<tr${has('content') || has('본문') ? ' class="hot"' : ''}><th>content</th><td>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}</div>${v.tail ? `<div class="ct tail">… ${esc(v.tail)}</div>` : ''}` : '<span class="none">없음</span>'}</td></tr></table></div>`; };
     const card = it => { const d = it.pv, st = PVST[d.status] || PVST.err, open = d.status !== 'ok' && d.status !== 'skip';
-      const sum = d.status === 'err' ? d.msg : [d.links ? `링크 ${d.links}건` : '', ...(d.flags || []), d.arts && d.arts.length ? `기사 ${d.arts.filter(a => !(a.flags || []).length).length}/${d.arts.length}건 이상 없음` : '', d.note].filter(Boolean).join(' · ');
-      return `<details class="m ${d.status}"${open ? ' open' : ''}><summary><span class="st">${st[0]} ${st[1]}</span> <b>${esc(it.cid)}</b> ${esc(it.media || '')} <span class="sum">${esc(sum)}</span>${it.mid ? ` <code>${esc(cmdOf(it))}</code>` : ''}</summary>` +
+      const tags = d.status === 'err' ? [d.msg] : [d.links ? `링크 ${d.links}건` : '', d.arts && d.arts.length ? `기사 ${d.arts.filter(a => !(a.flags || []).length).length}/${d.arts.length}건 이상 없음` : '', ...(d.flags || []), d.note].filter(Boolean);
+      return `<details class="m ${d.status}"${open ? ' open' : ''}><summary><span class="st ${d.status}">${st[0]} ${st[1]}</span><span class="nm"><b>${esc(it.media || '')}</b> <span class="cid">크롤러 ${esc(it.cid)}</span></span>` +
+        `<span class="tags">${tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('')}</span>${it.mid ? `<span class="cmd"><code>${esc(cmdOf(it))}</code><button class="cp" data-copy="${esc(cmdOf(it))}">복사</button></span>` : ''}</summary>` +
         `<div class="arts">${(d.arts || []).map(art).join('')}</div></details>`; };
-    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>매핑 미리보기</title><style>
-      body{margin:0;background:#0f172a;color:#e5e7eb;font:13px/1.5 system-ui,'Malgun Gothic',sans-serif}
-      header{position:sticky;top:0;background:#111827;border-bottom:1px solid #374151;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;z-index:2}
-      header h1{font-size:16px;margin:0 8px 0 0} .cnt span{margin-right:10px} button{background:#334155;color:#f9fafb;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit} button.pri{background:#15803d}
-      main{padding:12px 16px} .note{opacity:.75;margin:0 0 10px} details.m{border:1px solid #374151;border-radius:8px;margin:0 0 8px;background:#111827}
-      details.m.warn{border-color:#a16207} details.m.fail,details.m.err{border-color:#b91c1c} summary{cursor:pointer;padding:8px 10px;list-style-position:inside}
-      .st{display:inline-block;min-width:92px} .sum{opacity:.8} code{background:#020617;border-radius:4px;padding:1px 6px;font-size:11px;opacity:.8;user-select:all}
-      .arts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px;padding:0 10px 10px} .art{background:#0b1220;border:1px solid #1f2937;border-radius:8px;padding:8px} .art.w{border-color:#854d0e}
-      .ah{font-weight:700;margin-bottom:4px} .ah a{color:#93c5fd;font-weight:400;margin-left:6px} .fl{background:#422006;color:#fde68a;border-radius:6px;padding:4px 6px;margin:4px 0}
-      table{width:100%;border-collapse:collapse} th{width:68px;text-align:left;vertical-align:top;opacity:.7;font-weight:400;padding:2px 6px 2px 0} td{padding:2px 0;word-break:break-all} td.hot{background:#3f2d0a}
-      .ct{opacity:.9;margin-top:2px} .dim{opacity:.5}
-    </style></head><body><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${doneN < total ? `<span>· 진행 ${doneN}/${total}</span>` : ''}</span>` +
+    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>매핑 미리보기${doneN < total ? ` (${doneN}/${total})` : ''}</title><style>
+      body{margin:0;background:#f3f4f6;color:#111827;font:14px/1.6 'Malgun Gothic',system-ui,sans-serif}
+      header{position:sticky;top:0;background:#fff;border-bottom:1px solid #d1d5db;padding:10px 18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:2;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+      header h1{font-size:17px;margin:0 6px 0 0} .cnt{display:flex;gap:6px} .cnt span{padding:2px 10px;border-radius:999px;background:#f3f4f6;font-weight:700}
+      .prog{color:#2563eb;font-weight:700} .win{display:flex;gap:6px;margin-left:auto} button{background:#e5e7eb;color:#111827;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit;font-size:13px} button:hover{background:#d1d5db} button.pri{background:#16a34a;color:#fff} button.pri:hover{background:#15803d}
+      main{padding:14px 18px;max-width:1500px;margin:0 auto} .note{color:#4b5563;margin:0 0 12px;font-size:13px}
+      details.m{background:#fff;border:1px solid #e5e7eb;border-left:6px solid #16a34a;border-radius:10px;margin:0 0 10px}
+      details.m.warn{border-left-color:#f59e0b} details.m.fail,details.m.err{border-left-color:#dc2626} details.m.skip{border-left-color:#9ca3af}
+      summary{cursor:pointer;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;list-style:none} summary::-webkit-details-marker{display:none}
+      .st{font-weight:700;padding:2px 10px;border-radius:999px;background:#dcfce7;color:#166534;white-space:nowrap} .st.warn{background:#fef3c7;color:#92400e} .st.fail,.st.err{background:#fee2e2;color:#991b1b} .st.skip{background:#f3f4f6;color:#4b5563}
+      .nm b{font-size:15px} .cid{color:#6b7280;font-size:12px;margin-left:4px} .tags{display:flex;flex-wrap:wrap;gap:4px;flex:1} .tag{background:#f3f4f6;border-radius:6px;padding:1px 8px;font-size:12px;color:#374151}
+      .m.warn .tag,.m.fail .tag{background:#fff7ed;color:#9a3412} .cmd{display:inline-flex;gap:4px;align-items:center} .cmd code{background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;padding:2px 8px;font-size:12px;user-select:all} .cp{font-size:12px;padding:3px 10px}
+      .arts{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:10px;padding:0 14px 14px}
+      .art{border:1px solid #e5e7eb;border-radius:8px;padding:10px 12px;background:#fafafa} .art.w{border-color:#fbbf24;background:#fffbeb}
+      .ah{display:flex;justify-content:space-between;font-weight:700;margin-bottom:6px} .ah a{color:#2563eb;font-weight:400;font-size:13px;text-decoration:none}
+      .fl{margin:0 0 8px;padding:6px 10px 6px 24px;background:#fef3c7;color:#92400e;border-radius:6px;font-size:13px} .okl{color:#16a34a;font-size:12px;margin-bottom:6px}
+      table{width:100%;border-collapse:collapse} th{width:76px;text-align:left;vertical-align:top;color:#6b7280;font-weight:400;font-size:12px;padding:4px 8px 4px 0;border-top:1px solid #f3f4f6}
+      td{padding:4px 0;word-break:break-all;border-top:1px solid #f3f4f6} tr.hot td,tr.hot th{background:#fef3c7} .none{color:#dc2626;font-size:12px}
+      .ct{color:#374151;margin-top:2px;font-size:13px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden} .ct.tail{color:#6b7280}
+    </style></head><body><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span></span>${doneN < total ? `<span class="prog">진행 중 ${doneN}/${total} (새 결과가 나오면 자동으로 바뀌어요)</span>` : ''}` +
       `<button class="pri" data-copy="${esc(bad.map(cmdOf).join('\n'))}">🖥️ ⚠️·❌ 서버 명령어 복사 (${bad.length})</button><button data-copy="${esc(list.filter(it => it.mid).map(cmdOf).join('\n'))}">전체 명령어 복사</button>` +
-      `<span style="flex:1"></span><button data-act="tab">새 탭에서 열기</button><button data-act="close">닫기 ✕</button></header><main>` +
-      `<p class="note">${esc(kst(res.ts))} 일괄 점검에서 자동 저장한 매체를, 저장된 설정 그대로 최신 기사 3건에 돌린 결과입니다. 브라우저(이 PC) 기준이라 서버 매핑과 다를 수 있어요 — 접속 차단·AJAX·lxml 차이는 서버에서만 보입니다. ⚠️·❌만 서버 매핑으로 확인하세요.</p>` +
+      `${inTab ? '' : '<span class="win"><button data-act="tab">새 탭으로 보기</button><button data-act="min">작게</button><button data-act="close">닫기 ✕</button></span>'}</header><main>` +
+      `<p class="note">${esc(kst(res.ts))} 일괄 점검에서 자동 저장한 매체를 저장된 설정 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버 매핑과 다를 수 있어요 (접속 차단·AJAX·lxml 차이는 서버에서만 보여요). ⚠️·❌만 서버 명령어로 확인하세요.</p>` +
       list.map(card).join('') + `</main></body></html>`;
   }
+  // 미리보기 창: 이 페이지 안의 큰 창(📌 창은 그대로 보임, [작게]로 접기) + [새 탭으로 보기]를 누르면 새 탭도 진행 중에 같이 바뀐다
+  let pvTab = null;
+  const pvWire = (d, closeFn) => {
+    d.querySelectorAll('button[data-copy]').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); const t = b.dataset.copy; if (!t) { b.textContent = '복사할 명령어 없음'; return; } const fb = () => { const x = d.createElement('textarea'); x.value = t; d.body.appendChild(x); x.select(); try { d.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => { b.textContent = '✅ 복사됨 (' + t.split('\n').length + '줄)'; }); });
+    if (closeFn) closeFn(d);
+  };
   function pvShow(res, doneN, total) {
     let f = document.getElementById('woong-preview');
-    if (!f) { f = document.createElement('iframe'); f.id = 'woong-preview'; f.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:2147483647;background:#0f172a'; document.body.appendChild(f); }
-    P.style.visibility = 'hidden'; // 미리보기를 보는 동안 📌 창은 숨김 (닫으면 다시 보임)
-    const html = pvHTML(res, doneN, total); f.srcdoc = html;
-    f.onload = () => { const d = f.contentDocument; if (!d) return;
-      d.querySelectorAll('button[data-copy]').forEach(b => b.onclick = () => { const t = b.dataset.copy; if (!t) { b.textContent = '복사할 명령어 없음'; return; } const fb = () => { const x = d.createElement('textarea'); x.value = t; d.body.appendChild(x); x.select(); try { d.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => { b.textContent = '✅ 복사됨 (' + t.split('\n').length + '줄)'; }); });
-      const c = d.querySelector('[data-act="close"]'); if (c) c.onclick = () => { f.remove(); P.style.visibility = ''; };
-      const tb = d.querySelector('[data-act="tab"]'); if (tb) tb.onclick = () => { const w = window.open('', '_blank'); if (!w) { tb.textContent = '팝업이 막혔어요'; return; } w.document.open(); w.document.write(html.replace('</body>', '<script>document.querySelectorAll("button[data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.copy).then(()=>b.textContent="✅ 복사됨"));document.querySelectorAll("[data-act]").forEach(b=>b.remove())<\/script></body>')); w.document.close(); };
+    if (!f) { f = document.createElement('iframe'); f.id = 'woong-preview'; document.body.appendChild(f); f.dataset.mode = 'big'; }
+    f.style.cssText = f.dataset.mode === 'min'
+      ? 'position:fixed;left:12px;bottom:12px;width:420px;height:56px;border:2px solid #16a34a;border-radius:10px;z-index:2147483646;background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.3)'
+      : 'position:fixed;left:12px;top:12px;width:' + Math.max(520, innerWidth - (P.getBoundingClientRect().width || 0) - 40) + 'px;height:calc(100vh - 24px);border:2px solid #16a34a;border-radius:10px;z-index:2147483646;background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.3)'; // 오른쪽 📌 창을 가리지 않는 너비
+    P.style.visibility = '';
+    const y = f.contentWindow ? f.contentWindow.scrollY : 0;
+    f.srcdoc = pvHTML(res, doneN, total, false);
+    f.onload = () => { const d = f.contentDocument; if (!d) return; try { f.contentWindow.scrollTo(0, y); } catch (e) { }
+      pvWire(d, dd => {
+        const c = dd.querySelector('[data-act="close"]'); if (c) c.onclick = () => f.remove();
+        const m = dd.querySelector('[data-act="min"]'); if (m) { m.textContent = f.dataset.mode === 'min' ? '크게' : '작게'; m.onclick = () => { f.dataset.mode = f.dataset.mode === 'min' ? 'big' : 'min'; pvShow(res, doneN, total); }; }
+        const tb = dd.querySelector('[data-act="tab"]'); if (tb) tb.onclick = () => { if (!pvTab || pvTab.closed) pvTab = window.open('', 'woong_preview_tab'); if (!pvTab) { tb.textContent = '팝업이 막혔어요'; return; } pvTabWrite(res, doneN, total); try { pvTab.focus(); } catch (e) { } };
+      });
     };
+    pvTabWrite(res, doneN, total);
+  }
+  function pvTabWrite(res, doneN, total) {
+    if (!pvTab || pvTab.closed) return;
+    try { const d = pvTab.document, y = pvTab.scrollY; d.open(); d.write(pvHTML(res, doneN, total, true)); d.close(); pvWire(d); pvTab.scrollTo(0, y); } catch (e) { }
   }
   async function runPreview(res) {
     const ids = res.items.filter(it => it.st === 'saved').map(it => it.cid);
@@ -3758,7 +3804,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v97';
+const FILLER_VER = 'v98';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
