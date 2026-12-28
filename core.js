@@ -1,4 +1,4 @@
-/* rules-version: 88 */
+/* rules-version: 89 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3361,8 +3361,8 @@ const FILLER_SRC = String(async function () {
     showBatch(res);
   }
   // 도우미 창에 점검 하나를 맡기고 결과를 기다린다 (주소의 # 뒤만 바꾸므로 도우미 창은 새로 열리지 않는다)
-  const askHelper = (w, url, cur) => new Promise((ok, no) => {
-    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: 'check', url, origin: location.origin, current: cur };
+  const askHelper = (w, url, cur, mode) => new Promise((ok, no) => {
+    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: mode || 'check', url, origin: location.origin, current: cur };
     let alive = false;
     const off = () => { clearTimeout(to); clearTimeout(to2); window.removeEventListener('message', on); };
     const to = setTimeout(() => { off(); no(new Error('도우미에서 4분 동안 결과가 오지 않았습니다')); }, 240000);
@@ -3377,6 +3377,76 @@ const FILLER_SRC = String(async function () {
     window.addEventListener('message', on);
     try { if (w.closed) throw 0; w.location.href = HELPER + '#woong=' + encodeURIComponent(JSON.stringify(job)); } catch (e) { off(); no(new Error('NOHELPER')); }
   });
+  // ---- 매핑 미리보기: 자동 저장한 매체를 저장된 설정 그대로 최신 기사 3건에 돌려 크롤러가 뽑을 값을 크게 보여 준다 ----
+  //   화면 전체를 덮는 창(이 페이지 안)으로 보여 주고, [새 탭에서 열기]로 같은 내용을 새 탭에 띄울 수 있다. 서버 매핑은 ⚠️·❌만 하면 되게.
+  const PVST = { ok: ['✅', '정상'], warn: ['⚠️', '확인 필요'], fail: ['❌', '실패'], skip: ['❔', '미리보기 안 함'], err: ['❌', '미리보기 못 함'] };
+  const cmdOf = it => it.mid ? 'spdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid : '';
+  function pvHTML(res, doneN, total) {
+    const list = res.items.filter(it => it.pv), ord = ['fail', 'err', 'warn', 'skip', 'ok'];
+    list.sort((a, b) => ord.indexOf(a.pv.status) - ord.indexOf(b.pv.status));
+    const cnt = k => list.filter(it => it.pv.status === k).length;
+    const bad = list.filter(it => ['fail', 'err', 'warn'].includes(it.pv.status) && it.mid);
+    const row = (k, v, hot) => `<tr><th>${k}</th><td${hot ? ' class="hot"' : ''}>${esc(v || '—')}</td></tr>`;
+    const art = (a, i) => { const f = a.flags || [], v = a.v || {}, has = t => f.some(x => x.includes(t));
+      return `<div class="art${f.length ? ' w' : ''}"><div class="ah">기사 ${i + 1} <a href="${esc(a.url)}" target="_blank" rel="noopener">원문 ↗</a></div>` +
+        (f.length ? `<div class="fl">${f.map(esc).join('<br>')}</div>` : '') +
+        `<table>${row('title', v.title, has('title'))}${row('author', v.author, has('author'))}${row('inserted', v.inserted, has('inserted'))}${row('category', v.category, has('category'))}${row('email', v.email, has('email'))}` +
+        `<tr><th>content</th><td${has('content') || has('본문') ? ' class="hot"' : ''}>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}${v.tail ? ' <span class="dim">…</span> ' + esc(v.tail) : ''}</div>` : '—'}</td></tr></table></div>`; };
+    const card = it => { const d = it.pv, st = PVST[d.status] || PVST.err, open = d.status !== 'ok' && d.status !== 'skip';
+      const sum = d.status === 'err' ? d.msg : [d.links ? `링크 ${d.links}건` : '', ...(d.flags || []), d.arts && d.arts.length ? `기사 ${d.arts.filter(a => !(a.flags || []).length).length}/${d.arts.length}건 이상 없음` : '', d.note].filter(Boolean).join(' · ');
+      return `<details class="m ${d.status}"${open ? ' open' : ''}><summary><span class="st">${st[0]} ${st[1]}</span> <b>${esc(it.cid)}</b> ${esc(it.media || '')} <span class="sum">${esc(sum)}</span>${it.mid ? ` <code>${esc(cmdOf(it))}</code>` : ''}</summary>` +
+        `<div class="arts">${(d.arts || []).map(art).join('')}</div></details>`; };
+    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>매핑 미리보기</title><style>
+      body{margin:0;background:#0f172a;color:#e5e7eb;font:13px/1.5 system-ui,'Malgun Gothic',sans-serif}
+      header{position:sticky;top:0;background:#111827;border-bottom:1px solid #374151;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;z-index:2}
+      header h1{font-size:16px;margin:0 8px 0 0} .cnt span{margin-right:10px} button{background:#334155;color:#f9fafb;border:0;border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit} button.pri{background:#15803d}
+      main{padding:12px 16px} .note{opacity:.75;margin:0 0 10px} details.m{border:1px solid #374151;border-radius:8px;margin:0 0 8px;background:#111827}
+      details.m.warn{border-color:#a16207} details.m.fail,details.m.err{border-color:#b91c1c} summary{cursor:pointer;padding:8px 10px;list-style-position:inside}
+      .st{display:inline-block;min-width:92px} .sum{opacity:.8} code{background:#020617;border-radius:4px;padding:1px 6px;font-size:11px;opacity:.8;user-select:all}
+      .arts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px;padding:0 10px 10px} .art{background:#0b1220;border:1px solid #1f2937;border-radius:8px;padding:8px} .art.w{border-color:#854d0e}
+      .ah{font-weight:700;margin-bottom:4px} .ah a{color:#93c5fd;font-weight:400;margin-left:6px} .fl{background:#422006;color:#fde68a;border-radius:6px;padding:4px 6px;margin:4px 0}
+      table{width:100%;border-collapse:collapse} th{width:68px;text-align:left;vertical-align:top;opacity:.7;font-weight:400;padding:2px 6px 2px 0} td{padding:2px 0;word-break:break-all} td.hot{background:#3f2d0a}
+      .ct{opacity:.9;margin-top:2px} .dim{opacity:.5}
+    </style></head><body><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${doneN < total ? `<span>· 진행 ${doneN}/${total}</span>` : ''}</span>` +
+      `<button class="pri" data-copy="${esc(bad.map(cmdOf).join('\n'))}">🖥️ ⚠️·❌ 서버 명령어 복사 (${bad.length})</button><button data-copy="${esc(list.filter(it => it.mid).map(cmdOf).join('\n'))}">전체 명령어 복사</button>` +
+      `<span style="flex:1"></span><button data-act="tab">새 탭에서 열기</button><button data-act="close">닫기 ✕</button></header><main>` +
+      `<p class="note">${esc(kst(res.ts))} 일괄 점검에서 자동 저장한 매체를, 저장된 설정 그대로 최신 기사 3건에 돌린 결과입니다. 브라우저(이 PC) 기준이라 서버 매핑과 다를 수 있어요 — 접속 차단·AJAX·lxml 차이는 서버에서만 보입니다. ⚠️·❌만 서버 매핑으로 확인하세요.</p>` +
+      list.map(card).join('') + `</main></body></html>`;
+  }
+  function pvShow(res, doneN, total) {
+    let f = document.getElementById('woong-preview');
+    if (!f) { f = document.createElement('iframe'); f.id = 'woong-preview'; f.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:2147483647;background:#0f172a'; document.body.appendChild(f); }
+    P.style.visibility = 'hidden'; // 미리보기를 보는 동안 📌 창은 숨김 (닫으면 다시 보임)
+    const html = pvHTML(res, doneN, total); f.srcdoc = html;
+    f.onload = () => { const d = f.contentDocument; if (!d) return;
+      d.querySelectorAll('button[data-copy]').forEach(b => b.onclick = () => { const t = b.dataset.copy; if (!t) { b.textContent = '복사할 명령어 없음'; return; } const fb = () => { const x = d.createElement('textarea'); x.value = t; d.body.appendChild(x); x.select(); try { d.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => { b.textContent = '✅ 복사됨 (' + t.split('\n').length + '줄)'; }); });
+      const c = d.querySelector('[data-act="close"]'); if (c) c.onclick = () => { f.remove(); P.style.visibility = ''; };
+      const tb = d.querySelector('[data-act="tab"]'); if (tb) tb.onclick = () => { const w = window.open('', '_blank'); if (!w) { tb.textContent = '팝업이 막혔어요'; return; } w.document.open(); w.document.write(html.replace('</body>', '<script>document.querySelectorAll("button[data-copy]").forEach(b=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.copy).then(()=>b.textContent="✅ 복사됨"));document.querySelectorAll("[data-act]").forEach(b=>b.remove())<\/script></body>')); w.document.close(); };
+    };
+  }
+  async function runPreview(res) {
+    const ids = res.items.filter(it => it.st === 'saved').map(it => it.cid);
+    if (!ids.length) { alertLine('자동 저장한 매체가 없어요.'); return; }
+    const w = window.open(HELPER, 'woong_helper');
+    if (!w) { say('팝업이 막혔어요. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.'); return; }
+    try { window.focus(); } catch (e) { }
+    clearBtns(); let stop = false; const sb = btn('■ 멈추기', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
+    res.items.forEach(it => { if (ids.includes(it.cid)) delete it.pv; });
+    for (let i = 0; i < ids.length && !stop; i++) {
+      const it = res.items.find(x => x.cid === ids[i]);
+      say('<b>📋 매핑 미리보기 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(it.cid) + ' ' + esc(it.media || '') + '<div class="prog" style="opacity:.75;margin-top:4px">저장된 설정 읽는 중</div>');
+      try {
+        const c = await readCrawler(it.cid); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
+        it.pv = await askHelper(w, c.mediaUrl || it.url, c.current, 'preview');
+      } catch (e) {
+        if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.'); break; }
+        it.pv = { status: 'err', msg: String(e.message || e).slice(0, 200), arts: [], flags: [] };
+      }
+      ls.set(BK, res); pvShow(res, i + 1, ids.length);
+      if (i < ids.length - 1 && !stop) await sleep(1200);
+    }
+    pvShow(res, ids.length, ids.length); showBatch(res);
+  }
   function batchHome() {
     clearBtns(); P.style.width = 'min(640px,94vw)';
     const pageIds = onEdit ? [] : [...new Set([...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.href.match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean))];
@@ -3476,6 +3546,11 @@ const FILLER_SRC = String(async function () {
       const all = rows.map(r => r.cmd).join('\n');
       copy(all, () => alertLine('매체 ' + rows.length + '개 명령어를 한 줄에 하나씩 복사했어요. 줄마다 [복사]로 하나씩 복사할 수도 있어요.'));
     });
+    if (items.some(it => it.st === 'saved')) {
+      const hasPv = items.some(it => it.pv);
+      btn('📋 매핑 미리보기 ' + (hasPv ? '다시 돌리기' : '열기') + ' (저장한 ' + items.filter(it => it.st === 'saved').length + '개)', () => runPreview(res), !hasPv);
+      if (hasPv) btn('📋 지난 미리보기 보기', () => { const n = items.filter(it => it.pv).length; pvShow(res, n, n); });
+    }
     btn('📋 결과 표 복사', () => {
       const t = ['크롤러\t매체\t결과\t내용\t서버 확인 명령어'].concat(items.map(it => [it.cid, it.media || '', ST[it.st][1], String(whyOf(it)).replace(/\s+/g, ' '), it.mid ? 'spdown -d 21 ' + it.mid + '; scrapy crawl sp' + it.mid : ''].join('\t'))).join('\n');
       const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); };
@@ -3524,7 +3599,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v88';
+const FILLER_VER = 'v89';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -3624,6 +3699,69 @@ function docOf(r) {
 }
 
 // 현재 크롤러 설정을 최신 기사에 돌려 보고, 깨진 항목 + 본문에 섞인 불필요한 문구를 새 값으로 바꾸는 패치를 만든다
+// ---- 매핑 미리보기: 저장된 설정 그대로 최신 기사 3건을 열어 크롤러가 뽑을 값을 미리 본다 (서버 매핑 전 확인용) ----
+//   고칠 값을 찾지 않고(새 분석 없음), 설정에 든 시작 페이지·파싱 링크·추출정보 XPath만 돌린다. 브라우저 결과라 서버(lxml·IP·AJAX)와 다를 수 있다.
+async function previewCrawler(job, progress) {
+  const C = job.current || {}, P = m => { try { progress && progress(m); } catch (e) { } };
+  const out = { src: 'woong-helper', kind: 'preview', media: '', links: 0, firstLink: '', arts: [], flags: [], status: 'ok', note: '' };
+  try { out.media = new URL(job.url).host; } catch (e) { }
+  if (!['1', '2'].includes(String(C.spiderTypeID))) { out.status = 'skip'; out.note = '포털 연동 방식이라 미리보기를 하지 않습니다'; return out; }
+  const ua0 = window.__UA; if (C.userAgent && C.userAgent.trim()) window.__UA = C.userAgent.trim();
+  try {
+    let starts = [];
+    if (String(C.spiderTypeID) === '2') { const pat = C.urlPattern || ''; if (/\{(categ|subcateg|date|prevdate|year|month|day)\}/.test(pat)) out.note = '{page} 외 변동값이 있어 시작 페이지 미리보기를 건너뜁니다'; else if (pat) starts = [pat.replace(/\{page\}/g, C.startNo || '1')]; }
+    else starts = (C.startUrls || []).slice(0, 2);
+    const artRows = (C.parsed || []).filter(p => p.type === 'article' && p.via === 'xpath'), gateRows = (C.parsed || []).filter(p => p.type === 'gate' && p.via === 'xpath');
+    let links = []; const errs = [];
+    for (const su of starts) {
+      P('시작 페이지 ' + su);
+      const r = await api(su);
+      if (!r.ok || r.status !== 200) { errs.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
+      let pages = [{ doc: docOf(r), base: r.final || su }];
+      if (gateRows.length) { const g = [...new Set(gateRows.flatMap(gr => xp(pages[0].doc, gr.val).vals.map(v => abs(String(v).trim(), pages[0].base)).filter(Boolean)))].slice(0, 1); const gp = await pool(g, 1, async u => { const rr = await api(u); return rr.ok && rr.status === 200 ? { doc: docOf(rr), base: rr.final || u } : null; }); pages = pages.concat(gp.filter(Boolean)); }
+      for (const pg of pages) for (const ar of artRows) links.push(...xp(pg.doc, ar.val).vals.map(v => abs(String(v).trim(), pg.base)).filter(Boolean));
+    }
+    links = [...new Set(links)]; out.links = links.length; out.firstLink = links[0] || '';
+    if (!links.length) { out.status = 'fail'; out.flags.push(errs.length ? errs.join(' / ') : (C.ajaxStartUrl || C.ajaxGate) ? '파싱 링크 0건 (AJAX StartUrl·Gate 사용 중이라 원본으로는 확인 불가 → 서버 매핑으로 확인)' : '파싱 링크 0건'); return out; }
+    const allowed = (C.domains || []).map(d => d.replace(/^www\./, '')), off = allowed.length ? links.filter(l => { try { return !allowed.includes(new URL(l).host.replace(/^www\./, '')); } catch (e) { return true; } }) : [];
+    if (off.length > links.length / 2) out.flags.push(`링크 ${links.length}건 중 ${off.length}건이 허용 도메인과 다름`);
+    const pick = links.slice(0, 3);
+    P(`기사 ${pick.length}건 미리보기`);
+    const samples = (await pool(pick, 3, async u => { const r = await api(u); return { url: u, raw: r.text || '', status: r.status, doc: r.ok && r.status === 200 ? parseHTML(r.text) : null }; })).filter(Boolean);
+    const rowsOf = code => (C.fields || []).filter(f => String(f.type) === String(code) && f.via === 'xpath');
+    const site = siteNameOf(samples.filter(x => x.doc)) || '';
+    const short = v => String(v || '').replace(/\s+/g, ' ').trim();
+    for (const smp of samples) {
+      const a = { url: smp.url, status: smp.status, v: {}, flags: [] };
+      if (!smp.doc) { a.flags.push(`기사 접속 실패 (${smp.status || '응답 없음'})`); out.arts.push(a); continue; }
+      const get = code => rowsOf(code).flatMap(r => xp(smp.doc, r.val).vals).map(short).filter(Boolean);
+      const title = get(1), author = get(2), ins = get(3), cont = get(5), cat = get(7), em = get(6);
+      const cf = rowsOf(14).length ? (/__cf_email__|data-cfemail/.test(smp.raw) ? ['(Cloudflare 이메일 있음)'] : []) : [];
+      const body = cont.join(' ');
+      a.v = { title: title[0] || '', author: author.join(' / ').slice(0, 80), inserted: ins[0] || '', category: cat.join(' / ').slice(0, 60), email: [...new Set((em.join(' ').match(/[\w.+-]+@[\w-]+\.[\w.]+/g) || []))].join(', ') || (em[0] || '').slice(0, 60) || cf[0] || '', len: body.length, head: body.slice(0, 120), tail: body.length > 120 ? body.slice(-120) : '' };
+      if (!a.v.title) a.flags.push('title 없음');
+      if (!body) a.flags.push('content 없음'); else if (body.length < 150) a.flags.push(`content가 짧음 (${body.length}자)`);
+      if (!a.v.inserted) a.flags.push('inserted 없음');
+      else { const t = parseDate(a.v.inserted); if (!t) a.flags.push('inserted 날짜를 읽을 수 없음'); else if (!/\d{1,2}:\d{2}/.test(a.v.inserted)) a.flags.push('inserted에 시간 없음'); }
+      if (rowsOf(2).length && !a.v.author) a.flags.push('author 없음');
+      if (a.v.author && site && (a.v.author === site || (site.includes(a.v.author) && a.v.author.length >= 3))) a.flags.push('author가 매체명');
+      if (rowsOf(6).length && !/@/.test(a.v.email)) a.flags.push('email 없음');
+      if (rowsOf(7).length && !a.v.category) a.flags.push('category 없음');
+      // 본문에 남은 군더더기 (도우미 NOISE 규칙과 같은 기준: 저작권·재배포 문구, 기자 이메일 줄, 사진 출처, 제보 안내 등)
+      const hits = new Set();
+      cont.forEach(t => NOISE.forEach(n => { if (n[1].test(t) && (!n[3] || t.length < n[3])) hits.add(n[0]); }));
+      if (site && cont.slice(0, 1).concat(cont.slice(-2)).some(t => t.length < 60 && t.includes(site) && !/저작권|무단|재배포|ⓒ|©|copyright/i.test(t))) hits.add('매체명 줄');
+      if (/^\s*\[[^\]]{2,30}\]/.test(cont[0] || '')) hits.add('첫 줄 [매체] 표기');
+      if (hits.size) a.flags.push('본문에 남음: ' + [...hits].join(', '));
+      out.arts.push(a);
+    }
+    const okArts = out.arts.filter(a => a.v && a.v.title && a.v.len);
+    if (!okArts.length) out.status = 'fail';
+    else if (out.flags.length || out.arts.some(a => a.flags.length)) out.status = 'warn';
+    if (C.ajaxArticle) out.note = (out.note ? out.note + ' · ' : '') + 'AJAX(Article) 사용 중 — 원본 기준 결과라 서버와 다를 수 있음';
+    return out;
+  } finally { window.__UA = ua0; }
+}
 async function checkCrawler(job, progress) {
   const ua0 = window.__UA;
   try {
@@ -4030,7 +4168,7 @@ function bridgeBanner(sent, d) {
     const m = location.hash.match(/^#woong=(.+)$/); if (!m) return;
     let job; try { job = JSON.parse(decodeURIComponent(m[1])); } catch (e) { return; }
     history.replaceState(null, '', location.pathname + location.search);
-    if (!job || !/^https?:\/\/[^\s]+$/.test(job.url || '') || !['new', 'check'].includes(job.mode)) return;
+    if (!job || !/^https?:\/\/[^\s]+$/.test(job.url || '') || !['new', 'check', 'preview'].includes(job.mode)) return;
     const send = msg => { try { if (window.opener && !window.opener.closed) { window.opener.postMessage(Object.assign({ src: 'woong-helper', job: job.id }, msg), BRIDGE_PAGE); return true; } } catch (e) { } return false; };
     for (let i = 0; i < 50 && (typeof window.run !== 'function' || typeof window.render !== 'function'); i++) await new Promise(r => setTimeout(r, 100));
     const tab = document.querySelector('.tab[data-tab="site"]'); if (tab) tab.click();
@@ -4039,7 +4177,11 @@ function bridgeBanner(sent, d) {
     const progress = msg => { send({ type: 'progress', message: msg }); if (list) list.insertAdjacentHTML('beforeend', `<div>• ${String(msg).replace(/</g, '&lt;')}</div>`); };
     try {
       let d;
-      if (job.mode === 'check') {
+      if (job.mode === 'preview') {
+        if (prog) prog.classList.remove('hidden'); if (list) list.innerHTML = '';
+        d = await previewCrawler(job, progress);
+        document.getElementById('out').innerHTML = `<div class="alert ${d.status === 'ok' ? 'ok' : 'warn'}"><b>매핑 미리보기</b> ${String(d.media).replace(/</g, '&lt;')} · 링크 ${d.links}건 · 기사 ${d.arts.length}건 (결과는 관리자 화면의 미리보기 탭에 표시)</div>`;
+      } else if (job.mode === 'check') {
         if (prog) prog.classList.remove('hidden'); if (list) list.innerHTML = ''; document.getElementById('out').innerHTML = '';
         const res = await checkCrawler(job, progress);
         if (res.R) { window.__lastR = res.R; window.render(res.R); }
@@ -4053,7 +4195,7 @@ function bridgeBanner(sent, d) {
       }
       d.job = job.id; d.ts = Date.now();
       const sent = send(Object.assign({ type: 'result' }, d));
-      bridgeBanner(sent, d);
+      if (job.mode !== 'preview') bridgeBanner(sent, d);
     } catch (e) {
       send({ type: 'error', message: String(e.message || e).slice(0, 500) });
       const out = document.getElementById('out'); if (out && !out.querySelector('.alert.bad')) out.insertAdjacentHTML('afterbegin', `<div class="alert bad"><b>실패</b><br>${String(e.message || e).replace(/</g, '&lt;')}</div>`);
