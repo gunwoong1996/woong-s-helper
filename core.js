@@ -1,4 +1,4 @@
-/* rules-version: 99 */
+/* rules-version: 100 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1905,6 +1905,7 @@ async function analyzeMain(input, progress, hop) {
     if (hit) R.notes.push('class 이름 뒤에 빌드 해시(__W0OB2 같은 글자)가 붙어 있어, 사이트를 다시 배포해도 맞도록 contains(@class,"이름__")로 바꿨습니다.');
   }
   const cf = R.fields.find(f => f.field === 'content');
+  if (cf && !cf.sel) await jsonBodySim(R, cf, samples);
   if (cf && !cf.sel) hiddenSourceBody(R, cf, samples);
   if (!R.ajax && R.descHidden && cf && !cf.sel) {
     R.ajax = true;
@@ -2377,6 +2378,36 @@ function hiddenPick(s) {
     }
     return null;
   }
+}
+// 본문을 기사마다 JSON 파일로 따로 받아 그리는 사이트: $.ajax({url:"…/12450.json"}) → $("#view_content_body").html(data.view_content_body)
+//   JSON을 받아 화면 상자에 넣은 문서로 추출정보를 찾는다 (크롤러는 AJAX 렌더링(Article)으로 같은 화면을 읽음) 예) sj상주시대 sjgen.com
+async function jsonBodySim(R, out, samples) {
+  const pickJ = s => {
+    const raw = s.raw || '', u = (raw.match(/url\s*:\s*["']([^"'\s]+?\.json)["']/) || [])[1]; if (!u) return null;
+    const map = [...raw.matchAll(/\$\(\s*["']#([\w-]+)["']\s*\)\.html\(\s*data\.(\w+)\s*\)/g)].map(m => ({ id: m[1], key: m[2] })).filter(m => s.doc.getElementById(m.id));
+    return map.length ? { u: abs(u, s.url), map } : null;
+  };
+  const found = samples.map(pickJ); if (found.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
+  const sim = [];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i], f = found[i], d = parseHTML(s.raw || '');
+    if (f) { try { const r = await api(f.u), j = r && r.status === 200 ? JSON.parse(r.text || 'null') : null; if (j) for (const m of f.map) { const el = d.getElementById(m.id); if (el && typeof j[m.key] === 'string') el.innerHTML = j[m.key]; } } catch (e) { } }
+    sim.push({ ...s, doc: d });
+  }
+  const ids = found.find(Boolean).map.filter(m => !/title|subject|head|copy|right|footer|comment/i.test(m.id + ' ' + m.key)).sort((a, b) => /body|content|article|text/i.test(b.id + b.key) - /body|content|article|text/i.test(a.id + a.key)).map(m => m.id); // 제목·저작권·오른쪽 칸은 본문 후보에서 뺀다
+  const cands = [...ids.flatMap(id => [`//*[@id="${id}"]//p`, `//*[@id="${id}"]`]), ...fbDomCands('content', sim)].map(x => x.replace(/^\/\/\*\[@id="([\w-]+)"\]/, (m0, id) => { const el = sim[0].doc.getElementById(id); return el ? `//${el.tagName.toLowerCase()}[@id="${id}"]` : m0; }));
+  const sel = pickField('content', [...new Set(cands)], sim); if (!sel) return;
+  const ref = refineContent(sel, sim);
+  out.sel = ref.xpath !== sel.xpath ? { ...sel, xpath: ref.xpath, per: sim.map(s => xp(s.doc, ref.xpath).vals), base: sel.xpath } : sel;
+  out.extras = ref.extras || []; delete out.why;
+  out.notes = [`본문을 기사마다 JSON 파일(${found.find(Boolean).u.replace(/^https?:\/\/[^/]+/, '')} 등)로 받아 화면에 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다. 아래 XPath는 JSON 내용을 화면 상자에 넣어 미리 확인한 값입니다.`];
+  for (const fo of R.fields) {
+    if (!['author', 'email', 'inserted'].includes(fo.field) || fo.sel) continue;
+    const s2 = fbPick(fo.field, fbDomCands(fo.field, sim), sim); if (!s2) continue;
+    fo.sel = s2; delete fo.why; fo.notes = ['AJAX 렌더링(Article) 후 화면(JSON에서 그린 칸) 기준 값입니다.'];
+  }
+  R.ajax = true; R.hiddenSim = null;
+  if (!R.warns.some(w => /AJAX/.test(w))) R.warns.push('본문을 기사마다 JSON 파일로 받아 그리는 사이트입니다 → AJAX 렌더링(Article) 체크가 필요합니다.');
 }
 function hiddenSourceBody(R, out, samples) {
   const pick = hiddenPick;
