@@ -1,4 +1,4 @@
-/* rules-version: 100 */
+/* rules-version: 101 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1203,7 +1203,9 @@ function fbDomCands(field, samples) {
     // 연도가 두 자리인 날짜(그누보드 기본 스킨 "26-12-08 15:25", 예: 기하성총회신문) → 앞에 "20"을 붙인다 concat("20", …)
     const DT2 = /^\d{2}-\d{2}-\d{2}\s\d{1,2}:\d{2}(:\d{2})?$/;
     if (!hits.length) leaves.filter(el => DT2.test(tx(el)) && !fbInChrome(el)).forEach(el => { const e = lift(el), p = fbPath(e); if (!p) return; const n = xp(d, p).nodes; if (n.length && n[0] !== e) return; out.push(`concat("20",${p})`); });
-    hits.forEach(el => { const kw = (fbOwnText(el).match(/^\s*\[?\s*((?:기사)?(?:게재|등록|입력|작성|승인|발행|송고)(?:일시|일자|일|시간)?)\s*[:：]/) || [])[1]; if (kw && !fbPath(lift(el))) { const pp = el.parentElement && fbPath(el.parentElement); out.push(`${pp || '/'}/${el.tagName.toLowerCase()}[contains(text(),"${kw}")]`); } else push(el); }); // 부모 칸에 class·id가 있으면 그 안으로 좁힌다
+    // 이름표 뒤에 두 자리 연도 날짜 (그누보드 스킨 <strong class="text-date"><span>작성일</span> 26-12-23 12:11</strong>, 예: 상주일보) → concat("20", 그 글자)
+    leaves.filter(el => !fbInChrome(el) && !DT2.test(tx(el)) && [...el.childNodes].some(c => c.nodeType === 3 && DT2.test(c.nodeValue.trim()))).forEach(el => { const p = fbPath(el); if (!p) return; const n = xp(d, p).nodes; if (n.length && n[0] !== el) return; out.push(`concat("20",normalize-space(${p}/text()[contains(.,":")]))`); });
+    hits.forEach(el => { const kw = (fbOwnText(el).match(/^\s*\[?\s*((?:기사)?(?:게재|등록|입력|작성|승인|발행|송고)(?:일시|일자|날짜|일|시간)?)\s*(?:[:：]|\[\s*20\d\d)/) || [])[1]; if (kw && !fbPath(lift(el))) { const pp = el.parentElement && fbPath(el.parentElement); out.push(`${pp || '/'}/${el.tagName.toLowerCase()}[contains(text(),"${kw}")]`); } else push(el); }); // 부모 칸에 class·id가 있으면 그 안으로 좁힌다
   }
   if (field === 'title') {
     // 제목 상자: class/id에 title·subject·headline이 들어간 요소 (구형 솔루션의 <font class="read_title"> 등)
@@ -1335,6 +1337,8 @@ function fbPick(field, cands, samples) {
     if (!s || !fbExtraOk(field, s)) continue;
     // 카테고리가 기사 3건 모두 같은 값이면 사이드바 제목(예: "화제의 포토")일 수 있어 다른 후보를 먼저 본다
     if (field === 'category' && samples.length >= 3 && new Set(s.per.map(v => (v || [])[0] || '')).size === 1) { same = same || Object.assign(s, { sameAll: true }); continue; }
+    // 게재시간이 서로 다른 기사 3건 이상에서 모두 같으면 옆 목록·사이트 갱신 시각이다 (예: IT포커스 옆 목록 //td[@class="smfont_main_01"]/font) → 쓰지 않음
+    if (field === 'inserted' && samples.length >= 3 && new Set(samples.map(x => x.url)).size >= 3 && new Set(s.per.map(v => String((v || [])[0] || '').trim())).size === 1) continue;
     return s;
   }
   return same;
@@ -1704,6 +1708,13 @@ async function analyzeMain(input, progress, hop) {
   // 점수 및 추천
   scoreCandidates(R);
   preferNewsBoard(R, homeDoc, origin);
+  // 1등 목록(홈페이지·일반 목록)에 1년 넘은 옛 기사가 섞여 있고, 최근 기사만 최신순으로 모인 다른 목록이 같은 최신 기사를 담고 있으면 그 목록을 쓴다
+  //   예) 그누보드 매체 홈 메인 33건(약 5.7년치) vs /bbs/new.php 최신글 13건(최근 7일, 모든 게시판)
+  { const ok = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score), b0 = ok[0];
+    if (b0 && ['home', 'html'].includes(b0.type) && (b0.spanDays || 0) > 365) {
+      const alt = ok.find(c => c !== b0 && (c.spanDays || 0) <= 30 && (c.articleLinks || []).length >= 7 && c.newest && b0.newest && b0.newest - c.newest < 2 * DAY);
+      if (alt) { alt.score = b0.score + 1; alt.notes.push(`${b0.label}에는 약 ${Math.round(b0.spanDays / 36.5) / 10}년 전 기사까지 섞여 있어, 최근 기사만 최신순으로 모인 이 목록을 씁니다`); }
+    } }
   let best = R.candidates.filter(c => c.usable).sort((a, b) => b.score - a.score)[0];
   // 지침: 전체기사·RSS·사이트맵이 없으면 사이트 검색에 %%를 넣은 결과 페이지를 전체기사 페이지로 활용
   if (!best || !R.candidates.some(c => c.usable && c.type !== 'home')) {
@@ -2314,6 +2325,16 @@ function tidyFields(R, samples) {
       if (x) { const old = tt.sel.xpath; tt.sel = { ...tt.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals.slice(0, 1)) }; tt.notes = [...(tt.notes || []), `${old} 값이 문서 제목(<title>)에 없어, <title>에 들어 있는 칸으로 바꿨습니다.`]; }
     }
   }
+  // 본문이 상자 통째(//div[@id="bo_v_con"])인데 상자 안 맨 끝에 저작권·기자 줄 칸(<div id="copyright">윤수연 (메일) 기자 ⓒ 상주일보 - 무단전재…)이 들어 있으면 그 칸만 뺀다
+  { const c = F('content'), X = c && c.sel.xpath, m = X && X.match(/^\/\/(\w+)\[@(id|class)="([^"]+)"\]$/);
+    if (m) {
+      const kid = s => { const box = xp(s.doc, X).nodes[0]; if (!box || !box.children) return null; const k = [...box.children].reverse().find(e => e.textContent.trim()); if (!k) return null; const t = k.textContent.replace(/\s+/g, ' ').trim(); const at = k.id ? ['id', k.id] : (k.getAttribute('class') || '').trim() ? ['class', k.getAttribute('class').trim()] : null; return at && t.length <= 200 && /무단|재배포|ⓒ|©|copyright|저작권/i.test(t) ? at : null; };
+      const ks = samples.map(kid), k0 = ks[0];
+      if (k0 && ks.every(k => k && k[0] === k0[0] && k[1] === k0[1]) && !/"/.test(k0[1])) {
+        const nx = `${X}/*[not(@${k0[0]}="${k0[1]}")] | ${X}/text()`;
+        if (samples.every(s => xp(s.doc, nx).vals.join('').length >= 100)) { c.sel = { ...c.sel, xpath: nx, per: samples.map(s => xp(s.doc, nx).vals), base: X }; c.notes = [...(c.notes || []), `본문 상자 끝의 저작권·기자 줄 칸(@${k0[0]}="${k0[1]}")을 뺐습니다.`]; }
+      }
+    } }
   // 게재시간에 시각이 없으면(meta publishdate "2026-12-28" 등) 같은 날짜에 시각까지 있는 화면 칸이 있는지 본다 (지침: 가능하면 년월일 시분초)
   //   예) 중국망 한글판 //meta[@name="publishdate"]/@content → //span[@id="pubtime_baidu"] "송고시간：2026-12-28 10:06:47"
   const it = F('inserted'), HM = /\d{1,2}:\d{2}/;
