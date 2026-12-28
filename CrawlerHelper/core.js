@@ -1,4 +1,4 @@
-/* rules-version: 92 */
+/* rules-version: 93 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2783,17 +2783,21 @@ function planRange(c) {
     //   (수정기록: 20→50, 40→50, 20→30, 34→30으로 직접 고침) 예) 34건 → 30, 59건 → 50. 100건이 넘는 큰 RSS는 100건까지 (기사량으로 계산한 값이 100보다 크면 그 값)
     else if (c.type === 'rss' || c.type === 'atom') { const fl = Math.floor(c.articleLinks.length / 10) * 10; N = N > 100 ? N : Math.min(fl, 100); }
     c.N = N;
+    // 파싱 링크 상한은 넉넉히 (수정기록: 짧은 피드 7·8건 → 30, 사이트맵 10 → 20으로 사람이 늘림). 더 적게 들어 있으면 있는 만큼만 나오므로 손해 없음
+    let NX = N;
+    if ((c.type === 'rss' || c.type === 'atom') && c.articleLinks.length <= 12) NX = 30;
+    else if (c.type === 'urlset' && N < 20 && c.articleLinks.length >= 20) NX = 20;
     const covDs = ds.slice(0, N).filter(Boolean);
     c.coverDays = covDs.length ? (c.newest - Math.min(...covDs)) / DAY : null;
     const K = c.prefix;
-    const pos = c.asc ? `position()>last()-${N}` : `position()<=${N}`;
+    const pos = c.asc ? `position()>last()-${NX}` : `position()<=${NX}`;
     // 다국어 사이트: 외국어판 항목을 먼저 빼고(not(…)) 그 다음에 순서(position)를 센다 → N건이 모두 한국어 기사
     let lhost = ''; try { lhost = new URL(c.articleLinks[0]).host; } catch (e) { }
     const LF = (c.langFilter && LANG_FOREIGN.length && lhost) ? E => `[not(${LANG_FOREIGN.map(x => `contains(${E},"${lhost}${x}")`).join(' or ')})]` : () => '';
     if (c.type === 'rss') c.xpath = `//*[local-name()="item"]${LF('*[local-name()="link"]')}[${pos}]/*[local-name()="link"]/text()`;
     else if (c.type === 'atom') c.xpath = `//*[local-name()="entry"]${LF('*[local-name()="link"]/@href')}[${pos}]/*[local-name()="link"]/@href`;
     else if (c.asc) c.xpath = `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[${pos}]/*[local-name()="loc"]/text()`;
-    else c.xpath = K ? `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()>${K} and position()<=${K + N}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()<=${N}]/*[local-name()="loc"]/text()`;
+    else c.xpath = K ? `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()>${K} and position()<=${K + NX}]/*[local-name()="loc"]/text()` : `//*[local-name()="url"]${LF('*[local-name()="loc"]')}[position()<=${NX}]/*[local-name()="loc"]/text()`;
     if (LF('x')) c.notes.push('외국어판(' + LANG_FOREIGN.join(' ') + ') 항목은 파싱 링크 조건으로 뺍니다');
     const doc = parseXML(c.xmlText);
     // RSS의 <link>는 HTML 방식으로 읽으면 빈 태그(<link>는 HTML에서 내용 없는 태그)라 0건이 될 수 있다
@@ -3405,6 +3409,9 @@ const FILLER_SRC = String(async function () {
         const b = flat(r.before), a = flat(r.after), diffs = Object.keys({ ...b, ...a }).filter(k => (b[k] || '').trim() !== (a[k] || '').trim()).map(k => ({ item: k, helper: (a[k] || '').trim(), saved: (a[k] || '').trim(), before: (b[k] || '').trim() }));
         const lg = ls.get(LOGK, []), t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
         lg.push({ crawler: it.cid, media: it.media, filled: t, saved: t, kind: '일괄 자동 저장', ver: VER, same: true, diffs, fillTs: it.saved }); ls.set(LOGK, lg.slice(-1000));
+        // 일괄 저장 값을 이 크롤러의 '도우미 값'으로 기억 → 나중에 이 설정 페이지에서 📌를 열고 사람이 고쳐 저장하면 '일괄 저장 후 수정'으로 차이가 남는다
+        //   (지금까지는 일괄 저장 기록이 늘 '같음'이라, 저장 뒤 사람이 고친 오류(예: 통영인뉴스 category //button[@class="login_btn"])가 기록에 안 보였음)
+        { const all = ls.get(BASEK, {}); all[it.cid] = { ts: it.saved + 1, kind: '일괄 저장 후 수정', media: it.media, v: a }; const ids = Object.keys(all).sort((x, y) => all[y].ts - all[x].ts); ids.slice(300).forEach(k => delete all[k]); ls.set(BASEK, all); }
       } catch (e) { it.saveErr = String(e.message || e).slice(0, 300); if (++fails >= 3) { stop = true; it.saveErr += ' (연속 3번 실패해서 멈춤)'; } }
       ls.set(BK, res);
       if (i < ids.length - 1 && !stop) await sleep(2000);
@@ -3650,7 +3657,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v89';
+const FILLER_VER = 'v93';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
@@ -4041,13 +4048,16 @@ async function checkCrawlerMain(job, progress) {
       const newPer = samples.map(s => newX.flatMap(x => xp(vdoc(s), x).vals).filter(Boolean));
       const okv = v => v.length && VALID[pt.name] && VALID[pt.name](v);
       // 본문은 새 값의 60%도 안 나오면 '일부만 나옴'으로 본다
-      const oldBad = pt.per.map((v, i) => !okv(v) || (pt.name === 'content' && okv(newPer[i]) && tlen(v) < tlen(newPer[i]) * 0.6));
+      // 옛 공통 author XPath(/html/head/meta[contains(@name, 'author') or …])는 값이 나와도 새로 찾은 화면·meta 칸이 3건 모두 정상이면 바꾼다
+      //   (수정기록: klan → //meta[@property="og:article:author"]/@content, newsworker → //li[@class="info-name"]로 사람이 바꿈)
+      const genAuth = pt.name === 'author' && /^\/html\/head\/meta\[contains\(@name,\s*'author'\)/.test(oldX[0] || '');
+      const oldBad = pt.per.map((v, i) => genAuth || !okv(v) || (pt.name === 'content' && okv(newPer[i]) && tlen(v) < tlen(newPer[i]) * 0.6));
       const newOk = newPer.filter(okv).length;
       if (!oldBad.some(Boolean) || newOk < samples.length) continue;
       const short = oldBad.filter(Boolean).length;
       const why = pt.name === 'content'
         ? `기사 ${samples.length}건 중 ${short}건에서 본문이 안 나오거나 일부만 나옴 (` + pt.per.map((v, i) => oldBad[i] ? `${tlen(v)}자→${tlen(newPer[i])}자` : '').filter(Boolean).join(', ') + ')'
-        : `기사 ${samples.length}건 중 ${short}건에서 값이 안 나옴 → 새 값은 ${newOk}건 모두 정상`;
+        : genAuth ? `옛 공통 author XPath(meta 아무거나) → 기사 칸 기준 새 값 ${newOk}건 모두 정상` : `기사 ${samples.length}건 중 ${short}건에서 값이 안 나옴 → 새 값은 ${newOk}건 모두 정상`;
       (ch.fields = ch.fields || []).push({ code: pt.code, name: pt.label, vals: newX });
       const r = rep.find(x => x.item === pt.label && x.status === 'ok');
       if (r) { r.status = 'fixed'; r.detail = `${why} → ${newX[0]}`; }
