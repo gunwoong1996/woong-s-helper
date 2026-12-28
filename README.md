@@ -1601,7 +1601,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.28</b> — 규칙 v88 → v91</summary>
+<summary><b>📅 2026.12.28</b> — 규칙 v88 → v92</summary>
 
 <details>
 <summary><b>🔎 v89 패치 — "📋 매핑 미리보기"</b></summary>
@@ -1644,6 +1644,26 @@
 
 #### 🧪 이전 수정 영향
 - 값이 6개 넘게 나오는 author만, 버튼·로그인 같은 카테고리 후보만 빠져요. 기존 테스트 12개와 회귀 허브 30곳 결과가 같아요(theweekly는 기록 안 된 기사 주소 때문에 늘 나오는 차이).
+- 📌 즐겨찾기는 바뀌지 않았어요 (v89 그대로).
+
+</details>
+
+<details>
+<summary><b>🔎 v92 패치 — "랭크업 숨은 본문 사이트·중국망·meta refresh"</b></summary>
+
+- <b>거제뉴스피플 geojenp.com / 민정뉴스</b> (랭크업: 본문이 숨은 입력칸 #__tmp_content__에 있고 스크립트가 #article_text로 옮겨 그림, AJAX(Article) 필요)
+  - 점검이 원본 소스 기준이라 기자명·이메일을 못 찾거나, 렌더링 후엔 비는 `//div[@id="article_text"]/text()[contains(.,"기자")]`를 맞다고 봤어요. 이제 AJAX(Article)를 쓰는 이런 사이트는 옮겨 그린 화면을 흉내 내서 확인해요.
+  > author `//div[@id="article_text"]/font` ("정원석 기자 potyan@naver.com"), email `//a[starts-with(@href,"mailto:") …]/@href`
+  - 본문이 &lt;p&gt; 없이 글자로만 있으면 `//div[@id="article_text"]/text()`로 잡아 뒤에 붙는 기자명·이메일 줄(&lt;font&gt;)이 본문에 안 섞여요. 점검에서도 상자 통째(`//div[@id="article_text"]`)면 이걸로 고쳐요.
+  - 민정뉴스는 첫 화면이 `<meta http-equiv="refresh" content="0;URL=/main/index.html">`라 링크가 없어 "아예 값 못 찾음"이었어요 → 넘어가는 페이지로 분석해요.
+  - "뉴스"만 나오는 탭 글자(div.tab_lon)는 카테고리로 안 잡아요.
+- <b>중국망 한글판 korean.china.org.cn</b>: 기사 주소 `/2026-12/28/content_118829932.html`(연-월/일)를 기사로 못 봐서 아무것도 못 찾았어요 → 이 주소 형식도 기사로 봐요.
+  > title `//h1`, inserted `//span[@id="pubtime_baidu"]` ("송고시간：2026-12-28 10:06:47"), content `//div[@id="fontzoom"]//p[not(.//img or (preceding-sibling::*[1][.//img] and contains(@style,"center")))]`
+  - 게재시간이 날짜뿐이면(meta publishdate) 같은 날짜에 시각까지 있는 칸이 있을 때 그 칸을 써요.
+  - 사진 바로 아래 가운데 정렬된 짧은 단락(사진 설명 "[신화사 … 촬영]")은 본문에서 빼요.
+
+#### 🧪 이전 수정 영향
+- 기존 테스트 12개와 회귀 허브 30곳 결과가 같아요(theweekly는 늘 나오는 차이).
 - 📌 즐겨찾기는 바뀌지 않았어요 (v89 그대로).
 
 </details>

@@ -1,4 +1,4 @@
-/* rules-version: 91 */
+/* rules-version: 92 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -95,7 +95,8 @@ function safeDec(s) { try { return decodeURIComponent(s); } catch (e) { return s
 function abs(href, base) { try { return new URL(href, base).href; } catch (e) { return null; } }
 
 /* ---------- URL 분류 ---------- */
-const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/articles\/\d+(?:[/?#]|$)|\/(?:19|20)\d\d\/[01]\d\/[^\/?#]+\.html?(?=$|[?#])|\/(?:19|20)\d\d\/[01]\d\/(?:[0-3]\d\/)?[^\/?#.]{12,}\/?(?=$|[?#])|\/post\/|\/a\/\d+|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+|[?&](number|num|news_no|art_no|article_no)=\d{3,}|[?&][a-z_]{1,12}=(?:19|20)\d\d[01]\d[0-3]\d\w{6,}(?:$|[&#])|[?&](articleId|article_id|newsId|news_id|nttId|contentId|cntntsId)=[A-Za-z]{2,12}[_-]?\d{5,}(?:$|[&#]))/i; // 끝: 날짜로 시작하는 영숫자 기사 번호 (예: 글로벌에픽 view.php?ud=2026122209260331217cc35ccc5c_29)
+// 중국 CMS 주소 /2026-12/28/content_118829932.html (중국망 한글판·신화망 등)도 기사
+const ART_RE = /(articleView\.html\?idxno=|article\.html\?no=|view\.php\?idx=|View\.aspx\?No=|news_view\.jsp\?|view\.do\?articleId=|wr_id=\d+|\/news\/\d+|\/article\/|\/articles\/\d+(?:[/?#]|$)|\/(?:19|20)\d\d\/[01]\d\/[^\/?#]+\.html?(?=$|[?#])|\/(?:19|20)\d\d\/[01]\d\/(?:[0-3]\d\/)?[^\/?#.]{12,}\/?(?=$|[?#])|\/post\/|\/a\/\d+|\/(?:19|20)\d\d-[01]\d\/[0-3]\d\/[^\/?#]+\.s?html?(?=$|[?#])|\/(?:content|c)_\d{6,}\.s?html?(?=$|[?#])|[?&](idxno|no|idx|nid|aid|news_id|articleId|ncd|newsid)=\d+|[?&](number|num|news_no|art_no|article_no)=\d{3,}|[?&][a-z_]{1,12}=(?:19|20)\d\d[01]\d[0-3]\d\w{6,}(?:$|[&#])|[?&](articleId|article_id|newsId|news_id|nttId|contentId|cntntsId)=[A-Za-z]{2,12}[_-]?\d{5,}(?:$|[&#]))/i; // 끝: 날짜로 시작하는 영숫자 기사 번호 (예: 글로벌에픽 view.php?ud=2026122209260331217cc35ccc5c_29)
 const LIST_RE = /(\/category\/|\/tag\/|\/tags\/|\/author\/|List\.aspx|list\.php|articleList|\/section\/|\/page\/\d+|\/search|\/login|\/signup|\/register|\/member|\/about|\/privacy|\/terms|\/policy|\/wp-content\/|\/sitemaps?\/|\/rss)/i;
 // 처음 보는 CMS용: 상세 페이지 파일명 + id·no·number 계열 숫자 파라미터 (예: /atl/view.asp?a_id=5680, detail.php?number=2576)
 const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php|asp|aspx|jsp|do|html?)\?(?:[^#]*&)?[a-z_]*(id|no|num|number|idx|seq|key|code)=\d{3,}/i;
@@ -865,6 +866,13 @@ function refineContent(sel, samples, more) {
       const nc = tag === 'figcaption' ? `${contT}//figcaption` : tok ? `${contT}//${tag}[contains(@class,"${tok}")]` : '';
       if (nc) { sel.nocontent = [...new Set([...(sel.nocontent || []), nc])]; notes.push(`사진 설명이 본문 문단 안에 같이 들어 있어(설명 뒤에 본문 문장이 이어짐) 문단째 빼지 않고 nocontent로 사진 설명만 뺍니다 → ${nc}`); }
     } else if (imgP.length && imgP.every(n => n.textContent.trim().length < 120 || (n.querySelector(CAP) && resid(n) < 40))) { conds.push('.//img'); found.push('사진·사진설명 단락'); }
+    // 사진 단락 바로 다음의 가운데 정렬된 짧은 단락 = 사진 설명 (예: 중국망 한글판 <p style="text-align: center"><span style="color…">… [신화사 천청 기자 촬영]</span></p>)
+    //   그런 단락이 모두 가운데 정렬·200자 이하일 때만 (사진 다음에 바로 본문이 오는 사이트는 왼쪽 정렬이라 해당 없음)
+    if (conds.includes('.//img')) {
+      const ctr = n => /text-align:\s*center/i.test(n.getAttribute('style') || '');
+      const after = allN.filter(n => n.tagName && !n.querySelector('img') && n.previousElementSibling && n.previousElementSibling.querySelector('img') && n.textContent.trim());
+      if (after.length && after.every(n => ctr(n) && n.textContent.trim().length <= 200)) { conds.push('(preceding-sibling::*[1][.//img] and contains(@style,"center"))'); found.push(`사진 바로 아래 가운데 정렬된 사진 설명: "${after[0].textContent.trim().slice(0, 30)}…"`); }
+    }
   }
   // 원본에 &nbsp;(줄바꿈 없는 공백)이 들어 있으면 화면 글자는 같아도 XPath contains("a b")가 안 맞는다
   //   예) <p>incheon&nbsp;guerilla&nbsp;news</p> → "incheon guerilla news"로는 안 잡힘 → 공백 없는 가장 긴 낱말("guerilla")로 바꾼다
@@ -1263,7 +1271,7 @@ function fbDomCands(field, samples) {
   if (field === 'category') {
     // ① 메뉴 이름과 똑같은 글자가 제목 근처(본문 시작 전)에 따로 표시된 요소
     const menu = new Set([...d.querySelectorAll('a')].map(a => fbNorm(a.textContent)).filter(t => t.length >= 2 && t.length <= 12));
-    const mm = leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a,button,label,form') && !/^(BUTTON|INPUT|SELECT|LABEL|OPTION)$/.test(el.tagName) && !/로그인|로그아웃|회원가입|검색|메뉴|닫기|공유|인쇄|구독|스크랩|전체기사|홈$/.test(t) && !fbInChrome(el) && fbBeforeBody(d, el); }); // 로그인 버튼 같은 조작 요소는 빼기 (예: 통영인뉴스 button.login_btn)
+    const mm = leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a,button,label,form') && !/^(BUTTON|INPUT|SELECT|LABEL|OPTION)$/.test(el.tagName) && !/로그인|로그아웃|회원가입|검색|메뉴|닫기|공유|인쇄|구독|스크랩|전체기사|홈$|^(뉴스|기사|news)$/i.test(t) && !fbInChrome(el) && fbBeforeBody(d, el); }); // 로그인 버튼 같은 조작 요소는 빼기 (예: 통영인뉴스 button.login_btn)
     mm.filter(el => !mm.some(o => o !== el && o.parentElement === el.parentElement && (el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)))
       .forEach(push);
     // ② 브레드크럼(현재 위치) 영역의 마지막 항목
@@ -1547,6 +1555,18 @@ async function analyzeMain(input, progress, hop) {
   R.origin = origin; R.homeHost = homeHost;
   if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
   let homeDoc = parseHTML(home.text);
+  // <meta http-equiv="refresh" content="0;URL=/main/index.html">로 넘기는 첫 화면(링크가 거의 없음) → 넘어간 페이지를 홈으로 본다
+  //   예) 민정뉴스(랭크업) http://www.민정뉴스.com/ → /main/index.html
+  for (let k = 0; k < 2; k++) {
+    const mr = homeDoc.querySelector('meta[http-equiv="refresh" i]'), m = mr && (mr.getAttribute('content') || '').match(/url\s*=\s*['"]?([^'";\s]+)/i);
+    if (!m || homeDoc.querySelectorAll('a[href]').length >= 10) break;
+    const to = abs(m[1], home.final || url); let toHost = ''; try { toHost = new URL(to).host; } catch (e) { break; }
+    if (noWww(toHost) !== noWww(homeHost)) break;
+    const r = await api(to); if (!r || !r.ok || r.status !== 200) break;
+    LOG('첫 화면이 meta refresh로 넘어감 → ' + to);
+    R.notes.push(`홈페이지가 ${to}로 바로 넘어가는(meta refresh) 첫 화면이라 넘어간 페이지로 분석했습니다.`);
+    home.text = r.text; home.final = r.final || to; homeDoc = parseHTML(r.text); R.homePage = to;
+  }
   // frame 구조 홈페이지(예: 남도타임즈·파인뉴스 계열 구형 솔루션): 첫 화면에 링크가 없고 frame 안 페이지에 메뉴·기사가 있다 → frame 안 페이지를 홈으로 본다
   for (let depth = 0; depth < 2; depth++) {
     const frames = [...homeDoc.querySelectorAll('frame[src],iframe[src]')].map(f => abs(f.getAttribute('src'), fin.href)).filter(u => { try { return noWww(new URL(u).host) === noWww(homeHost); } catch (e) { return false; } });
@@ -2276,6 +2296,15 @@ function tidyFields(R, samples) {
     const X = ins.sel.xpath; const nx = `concat(substring-before(${X},"KST")," ",substring-after(${X},"KST"))`; ins.sel = { ...ins.sel, xpath: nx, per: samples.map(s => xp(s.doc, nx).vals) };
     ins.notes = [...(ins.notes || []), '원래 값이 2026-12-18KST13:34:09처럼 날짜와 시간 사이에 KST가 끼어 있어 공백으로 바꿨습니다.'];
   }
+  // 게재시간에 시각이 없으면(meta publishdate "2026-12-28" 등) 같은 날짜에 시각까지 있는 화면 칸이 있는지 본다 (지침: 가능하면 년월일 시분초)
+  //   예) 중국망 한글판 //meta[@name="publishdate"]/@content → //span[@id="pubtime_baidu"] "송고시간：2026-12-28 10:06:47"
+  const it = F('inserted'), HM = /\d{1,2}:\d{2}/;
+  if (it && !/^(substring|concat)/.test(it.sel.xpath) && samples.every(s => !HM.test(xp(s.doc, it.sel.xpath).vals[0] || ''))) { // 일부러 날짜만 잘라 낸 값(오전/오후 표기 등)은 그대로
+    const cur = samples.map(s => parseDate(xp(s.doc, it.sel.xpath).vals[0] || '')); // 날짜만 있는 값 = 그날 0시
+    const cands = [...new Set([...fbDomCands('inserted', samples), ...((dynamicCandidates(samples).inserted) || [])])].filter(x => x !== it.sel.xpath);
+    const x = cur.every(Boolean) && cands.find(x => samples.every((s, i) => { const v = (xp(s.doc, x).vals[0] || '').replace(/\s+/g, ' '), t = parseDate(v); return v.length <= 60 && HM.test(v) && t && t - cur[i] >= 0 && t - cur[i] < DAY; })); // 같은 날짜 안의 시각
+    if (x) { const old = it.sel.xpath; it.sel = { ...it.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals.slice(0, 1)) }; it.notes = [...(it.notes || []), `${old}에는 날짜만 있어, 같은 날짜에 시각까지 있는 칸을 씁니다.`]; }
+  }
   const e = F('email'), c = F('content');
   const m = c && (c.sel.base || c.sel.xpath).match(/^(\/\/[^|]*?)\/{1,2}(p|text\(\)|div)(\[|$| )/);
   if (e && m && /^\/\/(a|span)\[@class="__cf_email__"\]$/.test(e.sel.xpath)) {
@@ -2293,8 +2322,16 @@ function tidyFields(R, samples) {
     } }
 }
 
-function hiddenSourceBody(R, out, samples) {
-  const pick = s => {
+// 숨은 입력칸의 본문을 화면 상자로 옮겨 그린 문서 (AJAX 렌더링(Article) 후 화면 흉내)
+function hiddenSimDoc(f, s) {
+  const d = parseHTML(s.raw || ''); if (!f) return d;
+  const tgt = d.getElementById(f.tid), src = d.getElementById(f.sid);
+  if (tgt && src) { const old = tgt.innerHTML; tgt.innerHTML = (src.value || src.textContent || '') + (f.keepOld ? `<${f.keepOld}>${old}</${f.keepOld}>` : ''); }
+  return d;
+}
+// 숨은 입력칸(textarea 등)에 본문이 있고 스크립트가 화면 상자로 옮겨 그리는지 → {src, sid, tid, tag, keepOld} 또는 null
+function hiddenPick(s) {
+  {
     const srcs = [...s.doc.querySelectorAll('textarea,script[type="text/template"],script[type="text/html"]')].filter(e => (e.value || e.textContent || '').length > 200 && /<(p|br|div)\b/i.test(e.value || e.textContent || ''));
     for (const src of srcs) {
       const sid = src.id; if (!sid) continue;
@@ -2310,17 +2347,16 @@ function hiddenSourceBody(R, out, samples) {
       }
     }
     return null;
-  };
+  }
+}
+function hiddenSourceBody(R, out, samples) {
+  const pick = hiddenPick;
   const found = samples.map(pick);
   const f0 = found.find(Boolean); if (!f0 || found.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
-  const sim = samples.map((s, i) => {
-    const d = parseHTML(s.raw), f = found[i]; if (!f) return { ...s, doc: d };
-    const tgt = d.getElementById(f.tid), src = d.getElementById(f.sid);
-    if (tgt && src) { const old = tgt.innerHTML; tgt.innerHTML = (src.value || src.textContent || '') + (f.keepOld ? `<${f.keepOld}>${old}</${f.keepOld}>` : ''); }
-    return { ...s, doc: d };
-  });
+  const sim = samples.map((s, i) => ({ ...s, doc: hiddenSimDoc(found[i], s) }));
+  R.hiddenSim = { sid: f0.sid, tid: f0.tid, keepOld: f0.keepOld }; // 점검에서 같은 방식으로 옮겨 그린 화면 기준으로 확인하려고
   const base = `//${f0.tag}[@id="${f0.tid}"]`;
-  const sel = pickField('content', [`${base}//p`, `${base}/p`, base], sim);
+  const sel = pickField('content', [`${base}//p`, `${base}/p`, ...(f0.keepOld ? [`${base}/text()`] : []), base], sim); // 옮겨 붙인 <font>(기자명·이메일)가 본문에 섞이지 않게 /text()를 상자 통째보다 먼저 (예: 민정뉴스 줄바꿈 없는 글)
   if (!sel) return;
   const ref = refineContent(sel, sim);
   out.sel = ref.xpath !== sel.xpath ? { ...sel, xpath: ref.xpath, per: sim.map(s => xp(s.doc, ref.xpath).vals), base: sel.xpath } : sel;
@@ -2329,7 +2365,9 @@ function hiddenSourceBody(R, out, samples) {
   out.notes = [`본문이 원본 소스의 숨은 입력칸(<${f0.src.tagName.toLowerCase()} id="${f0.sid}">)에 들어 있고, 페이지가 열린 뒤 스크립트가 #${f0.tid}로 옮겨 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다. 아래 XPath는 숨은 칸의 내용을 #${f0.tid}에 넣어 미리 확인한 값입니다.`, ...ref.notes];
   // 기자명·이메일도 옮겨 그린 화면 기준으로 못 찾은 것만 다시 찾는다 (예: 랭크업 <font>편집인 차화숙 이메일</font>)
   for (const fo of R.fields) {
-    if (fo.sel || !['author', 'email'].includes(fo.field)) continue;
+    if (!['author', 'email'].includes(fo.field)) continue;
+    // 원본 소스에서 찾은 값도 옮겨 그린 화면에서 안 나오면 다시 찾는다 (예: 원본 #article_text/text() "기자명"은 렌더링 후 <font> 안으로 옮겨져 크롤러에서 빔)
+    if (fo.sel) { const okN = sim.filter(s => { const v = xp(s.doc, fo.sel.xpath).vals.filter(Boolean); return v.length && (!VALID[fo.field] || VALID[fo.field](v)); }).length; if (okN >= Math.ceil(sim.length * 2 / 3)) continue; fo.sel = null; }
     const cands = [...(f0.keepOld ? [`${base}/${f0.keepOld}`] : []), ...fbDomCands(fo.field, sim)];
     const s2 = fbPick(fo.field, cands, sim); if (!s2) continue;
     fo.sel = s2; delete fo.why; fo.notes = [`AJAX 렌더링(Article) 후 화면(#${f0.tid}) 기준 값입니다.`];
@@ -3885,6 +3923,10 @@ async function checkCrawlerMain(job, progress) {
   P(`기사 ${artUrls.length}건으로 추출정보 확인`);
   const samples = (await pool(artUrls, 3, async u => { const r = await api(u); return { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }; })).filter(s => s && s.doc && s.status === 200);
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
+  // AJAX(Article)를 쓰는 숨은 입력칸 사이트(랭크업 #__tmp_content__ → #article_text)는 옮겨 그린 화면을 흉내 내서 추출정보를 확인한다
+  //   (원본 소스로는 본문이 안 나오고, 원본의 기자명 칸은 렌더링 후 <font> 안으로 옮겨져 크롤러에서 비기 때문)
+  const hsP = samples.map(s => hiddenPick(s)), hsOn = !!C.ajaxArticle && hsP.filter(Boolean).length >= need;
+  const fdoc = s => { const i = samples.indexOf(s); return hsOn && hsP[i] ? (s.__sim || (s.__sim = hiddenSimDoc(hsP[i], s))) : s.doc; };
 
   // 3) 추출정보
   const badFields = [], partial = [], optMissing = [];
@@ -3898,13 +3940,13 @@ async function checkCrawlerMain(job, progress) {
       add(label, has >= need ? 'ok' : 'unknown', rows.map(r => r.val).join(' | '), has >= need ? `기사 ${samples.length}건 중 ${has}건에 Cloudflare 이메일` : 'Cloudflare 이메일을 찾지 못했습니다 (확인 필요)', 'f' + code);
       continue;
     }
-    const per = samples.map(s => rows.flatMap(r => xp(s.doc, r.val).vals));
+    const per = samples.map(s => rows.flatMap(r => xp(fdoc(s), r.val).vals));
     const pass = per.filter(v => v.length && VALID[name] && VALID[name](v)).length;
     const v0 = (per.find(v => v.length && v.some(Boolean)) || [''])[0];
     const nowTxt = rows.map(r => r.val).join(' | ');
     if (pass >= need && code !== 14) partial.push({ code, name, label, rows, per: per.map(v => v.filter(Boolean)), pass });
     if (pass >= need) { add(label, 'ok', nowTxt, `기사 ${samples.length}건 중 ${pass}건 정상` + (name !== 'content' && v0 ? ` (예: ${String(v0).slice(0, 40)})` : '')); continue; }
-    if (C.ajaxArticle && code !== 1) { add(label, 'unknown', nowTxt, `AJAX(Article) 사용 중이라 원본 소스로는 확인할 수 없습니다 (원본 기준 ${pass}/${samples.length}건)`, 'f' + code); continue; }
+    if (C.ajaxArticle && code !== 1 && !hsOn) { add(label, 'unknown', nowTxt, `AJAX(Article) 사용 중이라 원본 소스로는 확인할 수 없습니다 (원본 기준 ${pass}/${samples.length}건)`, 'f' + code); continue; }
     const why = pass === 0 ? (per.every(v => !v.length) ? '기사에서 값이 하나도 안 나옵니다' : '값 형식이 맞지 않습니다 (예: ' + String(v0 || '').slice(0, 30) + ')') : `기사 ${samples.length}건 중 ${pass}건만 정상`;
     badFields.push({ code, name, label, rows, why });
     add(label, 'bad', nowTxt, why, 'f' + code);
@@ -3944,7 +3986,7 @@ async function checkCrawlerMain(job, progress) {
     memoLines.push('- 직책 없는 언론인 맵핑 허용 체크'); fixedNames.push('직책 없는 언론인 맵핑 체크');
   }
   const contentRows = (C.fields || []).filter(f => String(f.type) === '5' && f.via === 'xpath');
-  const cleanCand = samples.length && contentRows.length && !C.ajaxArticle && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
+  const cleanCand = samples.length && contentRows.length && (!C.ajaxArticle || hsOn) && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
   const titleRows = (C.fields || []).filter(f => String(f.type) === '1' && f.via === 'xpath');
   const titleCand = samples.length && titleRows.length && (rep.find(x => x.key === undefined && x.item === 'title') || {}).status === 'ok';
   const partialCand = samples.length && (partial.length || optMissing.length);
@@ -3990,12 +4032,13 @@ async function checkCrawlerMain(job, progress) {
       memoLines.push(`- nocontent 추가: ${add.join(' , ')} (사진 설명 제외)`); fixedNames.push('nocontent 추가');
     };
     const tlen = v => v.join('').replace(/\s/g, '').length;
+    const vdoc = hsOn ? fdoc : R.hiddenSim ? (s => s.__sim || (s.__sim = hiddenSimDoc(R.hiddenSim, s))) : (s => s.doc);
     for (const pt of partial) {
       const nf = R.fields.find(f => f.field === pt.name && f.sel); if (!nf || nf.sel.type === 'cfemails') continue;
       const newX = [nf.sel.xpath, ...(pt.name === 'content' ? (nf.extras || []) : [])];
       const oldX = pt.rows.map(r => r.val);
       if (newX.join(' | ') === oldX.join(' | ')) continue;
-      const newPer = samples.map(s => newX.flatMap(x => xp(s.doc, x).vals).filter(Boolean));
+      const newPer = samples.map(s => newX.flatMap(x => xp(vdoc(s), x).vals).filter(Boolean));
       const okv = v => v.length && VALID[pt.name] && VALID[pt.name](v);
       // 본문은 새 값의 60%도 안 나오면 '일부만 나옴'으로 본다
       const oldBad = pt.per.map((v, i) => !okv(v) || (pt.name === 'content' && okv(newPer[i]) && tlen(v) < tlen(newPer[i]) * 0.6));
@@ -4015,14 +4058,15 @@ async function checkCrawlerMain(job, progress) {
       if (pt.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
     }
     // 비어 있던 추출정보(author·category·email)를 새 분석이 찾았으면 추가한다 (기사에서 실제로 나오는지 확인한 값만)
+    //   본문을 숨은 입력칸에서 옮겨 그리는 사이트(랭크업 #__tmp_content__ → #article_text)는 옮겨 그린 화면 기준으로 확인 (예: 거제뉴스피플 //div[@id="article_text"]/font)
     for (const om of optMissing) {
       const nf = R.fields.find(f => f.field === om.name && f.sel); if (!nf) continue;
       const newCode = nf.sel.type === 'cfemails' ? 14 : om.code;
       const ok = newCode === 14
         ? samples.filter(s => xp(s.doc, nf.sel.xpath + '/@data-cfemail').vals.length || /__cf_email__/.test(s.raw || '')).length
-        : samples.filter(s => { const v = xp(s.doc, nf.sel.xpath).vals.filter(Boolean); return v.length && VALID[om.name] && VALID[om.name](v); }).length;
+        : samples.filter(s => { const v = xp(vdoc(s), nf.sel.xpath).vals.filter(Boolean); return v.length && VALID[om.name] && VALID[om.name](v); }).length;
       if (ok < need) continue;
-      const v0 = newCode === 14 ? '' : ((samples.map(s => xp(s.doc, nf.sel.xpath).vals.find(Boolean)).find(Boolean)) || '');
+      const v0 = newCode === 14 ? '' : ((samples.map(s => xp(vdoc(s), nf.sel.xpath).vals.find(Boolean)).find(Boolean)) || '');
       (ch.fields = ch.fields || []).push({ code: newCode, name: FIELD_LABEL[newCode], vals: [nf.sel.xpath] });
       add(FIELD_LABEL[newCode], 'fixed', '', `비어 있던 항목 → 새로 찾음 (기사 ${samples.length}건 중 ${ok}건${v0 ? ', 예: ' + String(v0).slice(0, 40) : ''}) → ${nf.sel.xpath}`, 'f' + newCode);
       memoLines.push(`- ${FIELD_LABEL[newCode]}: (비어 있음) → ${shortX(nf.sel.xpath)} (추출정보 추가, 기사 ${samples.length}건 중 ${ok}건에서 확인)`);
@@ -4038,7 +4082,7 @@ async function checkCrawlerMain(job, progress) {
     // 본문은 정상이어도, 지금 값에 기자명·후원 문구·저작권 문구 같은 본문 외 문구가 섞여 있으면 정리된 값으로 바꾼다
     if (cleanCand && !recovered.has('content')) {
       const nf = R.fields.find(f => f.field === 'content' && f.sel);
-      const cl = nf && contentCleanup(samples, contentRows.map(r => r.val), [nf.sel.xpath, ...(nf.extras || [])], nf.notes);
+      const cl = nf && contentCleanup(hsOn ? samples.map(s => ({ ...s, doc: fdoc(s) })) : samples, contentRows.map(r => r.val), [nf.sel.xpath, ...(nf.extras || [])], nf.notes);
       if (cl) {
         (ch.fields = ch.fields || []).push({ code: 5, name: 'content', vals: cl.vals });
         const r = rep.find(x => x.item === 'content' && x.status === 'ok');
