@@ -1,4 +1,4 @@
-/* rules-version: 106 */
+/* rules-version: 107 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1357,6 +1357,13 @@ function fallbackField(field, samples, R) {
   return null;
 }
 
+// 본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐인 기사 → 그 링크의 도메인, 아니면 '' (링크 모음 게시판 판정)
+function scrapHostOf(s) {
+  const doc = s.doc, t = ((doc.querySelector('meta[property="og:title"]') || {}).content || (doc.querySelector('h1') || {}).textContent || '').replace(/\s+/g, ' ').trim(); if (t.length < 6) return '';
+  let host = ''; try { host = new URL(s.url).host.replace(/^www\./, ''); } catch (e) { }
+  const a = [...doc.querySelectorAll('a[href^="http"]')].find(a => { let h = ''; try { h = new URL(a.getAttribute('href')).host.replace(/^www\./, ''); } catch (e) { } const at = a.textContent.replace(/\s+/g, ' ').trim(); return h && h !== host && at.length >= 6 && (t.includes(at) || at.includes(t)); });
+  try { return a ? new URL(a.getAttribute('href')).host.replace(/^www\./, '') : ''; } catch (e) { return ''; }
+}
 // 못 찾은 이유 (사람이 읽을 수 있게)
 function whyMissing(field, samples, R) {
   const why = [], need = Math.max(1, Math.ceil(samples.length * 2 / 3)), n = samples.length;
@@ -1398,9 +1405,7 @@ function whyMissing(field, samples, R) {
   }
   if (field === 'content') {
     // 본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐인 링크 모음 게시판
-    const ext = samples.map(s => { const doc = s.doc, t = ((doc.querySelector('meta[property="og:title"]') || {}).content || (doc.querySelector('h1') || {}).textContent || '').replace(/\s+/g, ' ').trim(); if (t.length < 6) return ''; let host = ''; try { host = new URL(s.url).host.replace(/^www\./, ''); } catch (e) { }
-      const a = [...doc.querySelectorAll('a[href^="http"]')].find(a => { let h = ''; try { h = new URL(a.getAttribute('href')).host.replace(/^www\./, ''); } catch (e) { } const at = a.textContent.replace(/\s+/g, ' ').trim(); return h && h !== host && at.length >= 6 && (t.includes(at) || at.includes(t)); });
-      try { return a ? new URL(a.getAttribute('href')).host.replace(/^www\./, '') : ''; } catch (e) { return ''; } });
+    const ext = samples.map(scrapHostOf);
     const got = ext.filter(Boolean);
     if (got.length && got.length * 3 >= samples.length * 2) {
       const msg = `본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐입니다 (${[...new Set(got)].slice(0, 3).join(', ')}) → 이 수집 경로(게시판)는 링크 모음이라 content로 쓸 본문이 없습니다. 같은 사이트의 다른 게시판에 자체 글이 있으면 그 게시판을 수집 경로에 넣으세요.`;
@@ -1794,6 +1799,26 @@ async function analyzeMain(input, progress, hop) {
     const AIRE = /AI의?\s?도움을\s?받아[^.。]{0,40}작성|AI가\s?(작성|생성)한|인공지능\(?AI\)?(으로|이|가)\s?(작성|생성)|생성형\s?AI(를|로)\s?(활용|이용)해?\s?작성|AI\s?(작성|생성)\s?기사/;
     const hit = samples.map(s => (s.doc.body ? s.doc.body.textContent : '').replace(/\s+/g, ' ').match(AIRE)).filter(Boolean);
     if (hit.length) { R.aiWritten = true; R.warns.push(`AI로 작성한 기사라는 안내가 있습니다 (기사 ${hit.length}/${samples.length}건, 예: "…${hit[0][0].slice(0, 40)}…"). 콘텐츠 구분 판단에 참고하세요.`); }
+  }
+  // 고른 목록의 기사가 다른 언론사 기사 링크(사진·제목)뿐이면(링크 모음 게시판), 다른 게시판 글이 섞인 목록(그누보드 최신글·전체기사 등) 중
+  //   자체 본문이 있는 기사가 나오는 목록으로 바꾼다 (예: 해피군포 뉴스 1001은 링크 모음, 정보게시판 1003에는 자체 글)
+  if (samples.length && samples.filter(scrapHostOf).length * 3 >= samples.length * 2) {
+    const inBest = new Set(best.articleLinks), own = s => { // 자체 본문: 문단(p) 2개 이상이 바로 들어 있거나, <br>로 나눈 글이 200자 넘게 바로 들어 있는 상자 (영상만 있는 글·메뉴 상자는 아님)
+      if (!s.doc.body || scrapHostOf(s)) return false;
+      return [...s.doc.body.querySelectorAll('div,td,article,section')].some(e => { if (e.closest('nav,header,footer,aside')) return false; const ps = [...e.children].filter(k => k.tagName === 'P' && k.textContent.replace(/\s/g, '').length >= 20); if (ps.length >= 2 && ps.reduce((n, k) => n + k.textContent.replace(/\s/g, '').length, 0) >= 200) return true;
+        const brs = [...e.children].filter(k => k.tagName === 'BR').length, tx = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join('').replace(/\s/g, '').length; return brs >= 3 && tx >= 200; }); };
+    const alts = R.candidates.filter(c => c.usable && c !== best && (c.articleLinks || []).some(u => !inBest.has(u))).sort((a, b) => b.score - a.score).slice(0, 3);
+    for (const c of alts) {
+      const got = (await pool(c.articleLinks.filter(u => !inBest.has(u) && classifyUrl(u) === 'article').slice(0, 8), 3, getArt)).filter(s => s && s.doc && s.status === 200);
+      const good = got.filter(own);
+      if (good.length >= 2 || (good.length === 1 && got.length <= 2)) {
+        R.warns.push(`${best.label}의 기사는 다른 언론사 기사로 가는 링크(사진·제목)뿐입니다 (${[...new Set(samples.map(scrapHostOf).filter(Boolean))].slice(0, 3).join(', ')}). 자체 글이 있는 ${c.label}로 바꿨습니다 (예: ${good[0].url}). 링크 모음 기사는 본문이 없어 수집되지 않습니다.`);
+        best.notes.push('기사가 다른 언론사 링크뿐이라 쓰지 않음'); c.score = best.score + 1; best = c; R.best = c;
+        samples.length = 0; samples.push(...good.slice(0, 3)); arts.length = 0; arts.push(...c.articleLinks);
+        LOG('링크 모음 게시판이라 ' + c.label + '로 바꿈');
+        break;
+      }
+    }
   }
   R.samples = samples.map(s => s.url);
 
