@@ -1601,7 +1601,7 @@
 </details>
 
 <details open>
-<summary><b>📅 2026.12.28</b> — 규칙 v88 → v96</summary>
+<summary><b>📅 2026.12.28</b> — 규칙 v88 → v97</summary>
 
 <details>
 <summary><b>🔎 v89 패치 — "📋 매핑 미리보기"</b></summary>
@@ -1726,6 +1726,29 @@
 #### 🧪 이전 수정 영향
 - 📌 자동 저장 조건만 바뀌었어요. 분석·점검 엔진은 그대로예요.
 - 📌 즐겨찾기가 <b>v96</b>으로 바뀌었어요 → 다시 끌어다 놓아 주세요.
+
+</details>
+
+<details>
+<summary><b>🔎 v97 패치 — "자동 최신 📌·이슈앤경남 게재시간·제목"</b></summary>
+
+- <b>자동 최신 📌</b>: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 받아 실행하는 즐겨찾기예요. <b>한 번만 등록하면 업데이트 때 다시 끌어다 놓지 않아도 돼요.</b>
+  - 도우미 화면의 초록 테두리 <b>📌 도우미 (자동 최신)</b>을 즐겨찾기 바로 끌어다 놓거나, 크롬 즐겨찾기를 새로 만들고 URL 칸에 아래를 붙여 넣으세요.
+  - GitHub에 접속이 안 되는 날에는 알림이 뜨니, 그때는 예전 방식 📌를 쓰세요 (하나 남겨 두기).
+
+```
+javascript:(async()%3D%3E%7Btry%7Bconst%20t%3Dawait(await%20fetch('https%3A%2F%2Fraw.githubusercontent.com%2Fgunwoong1996%2Fwoong-s-helper%2Fmain%2Fcore.js%3Ft%3D'%2BDate.now()%2C%7Bcache%3A'no-store'%7D)).text()%3Bconst%20a%3Dt.indexOf('const%20FILLER_SRC%20%3D%20String(')%2Cb%3Dt.indexOf('const%20FILLER_BOOKMARKLET')%3Bif(a%3C0%7C%7Cb%3C0)throw%20Error('%EC%BD%94%EB%93%9C%20%ED%98%95%EC%8B%9D%EC%9D%B4%20%EB%8B%AC%EB%9D%BC%EC%9A%94')%3Bconst%20s%3Dnew%20Function(t.slice(a%2Cb)%2B'%3Breturn%20FILLER_SRC.replace(%22__VER__%22%2CFILLER_VER)')()%3B(0%2Ceval)('('%2Bs%2B')()')%7Dcatch(e)%7Balert('%EB%8F%84%EC%9A%B0%EB%AF%B8%20%F0%9F%93%8C%EB%A5%BC%20%EB%B6%88%EB%9F%AC%EC%98%A4%EC%A7%80%20%EB%AA%BB%ED%96%88%EC%96%B4%EC%9A%94%20('%2Be.message%2B').%20%EC%98%88%EC%A0%84%20%EB%B0%A9%EC%8B%9D%20%F0%9F%93%8C%EB%A5%BC%20%EC%93%B0%EC%84%B8%EC%9A%94.')%7D%7D)()
+```
+- <b>이슈앤경남 gjbs789.com</b>: 게재시간을 못 찾았어요. 날짜가 링크 주소 없는 `<a>`(`<p class="p_info"><a>분류</a>|<a>입력 : 2026-12-26</a>`) 안에 있어서 후보에서 빠졌어요 → 이제 주소 없는 `<a>`의 날짜도 봐요.
+  > inserted `//p[@class="p_info"]/a[2]` ("입력 : 2026-12-26")
+  - "입력 :" 같은 이름표로 잡을 때 부모 칸에 class·id가 있으면 그 안으로 좁혀요 (`//p[@class="p_info"]/a[contains(text(),"입력")]` 형태).
+- <b>제목이 분류 칸으로 잡히던 문제</b>: 제목 값이 어느 기사에서도 문서 `<title>`에 없고, `<title>`에 들어 있는 다른 제목 칸이 있으면 그 칸으로 바꿔요.
+  > 이슈앤경남 `//p[contains(@class,"c_title")]`("경남 NOW") → `//p[contains(@class,"p_title")]`, 인천사이다뉴스 `//div[@class="shgroup_pc"]/h1`("인천바다경제권역") → `//h4[@class="glores-A-news-view-title"]`
+- <b>이상 크롤러 불러오기</b>: '장애'는 '활성'과 같은 묶음이라 같이 체크하면 '활성 또는 장애'(7천여 개)가 돼요 → 장애 버튼은 <b>장애 + 작업</b>만 걸어요 (161개). 나머지 두 버튼은 활성 + 작업 그대로예요. 필터를 바꾼 뒤 목록이 다 바뀔 때까지 기다렸다가 모아요.
+
+#### 🧪 이전 수정 영향
+- 기존 테스트 12개 결과가 같아요. 회귀 허브(36곳, 이슈앤경남 추가)에서는 인천사이다뉴스 제목이 분류 칸 → 기사 제목으로 바뀌어(의도한 개선) 정답을 갱신했어요.
+- 📌 즐겨찾기가 <b>v97</b>로 바뀌었어요 → 자동 최신 📌를 등록하면 이번이 마지막 끌어다 놓기예요.
 
 </details>
 

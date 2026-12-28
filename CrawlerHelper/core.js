@@ -1,4 +1,4 @@
-/* rules-version: 96 */
+/* rules-version: 97 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1196,12 +1196,14 @@ function fbDomCands(field, samples) {
   if (field === 'inserted') {
     const DT = /(20\d\d)[-.\/년]\s?\d{1,2}[-.\/월]\s?\d{1,2}/;
     const hits = leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 60 && DT.test(t) && parseDate(t) && !fbInChrome(el); });
+    // 링크 주소가 없는 <a>에 적힌 날짜도 본다 (예: 이슈앤경남 <p class="p_info"><a>분류</a>|<a>입력 : 2026-12-26</a>)
+    hits.push(...[...d.querySelectorAll('a:not([href])')].filter(el => !el.children.length && tx(el).length <= 60 && DT.test(tx(el)) && parseDate(tx(el)) && !fbInChrome(el)));
     hits.sort((a, b) => (/(등록|입력|작성|게재|승인|발행|기사입력)/.test(b.textContent) - /(등록|입력|작성|게재|승인|발행|기사입력)/.test(a.textContent)));
     // id·class가 없는 칸(<td style=…>기사게재일: [2026-11-20]</td>)은 앞에 붙은 이름표 글자로 고른다 → //td[contains(text(),"기사게재일")]
     // 연도가 두 자리인 날짜(그누보드 기본 스킨 "26-12-08 15:25", 예: 기하성총회신문) → 앞에 "20"을 붙인다 concat("20", …)
     const DT2 = /^\d{2}-\d{2}-\d{2}\s\d{1,2}:\d{2}(:\d{2})?$/;
     if (!hits.length) leaves.filter(el => DT2.test(tx(el)) && !fbInChrome(el)).forEach(el => { const e = lift(el), p = fbPath(e); if (!p) return; const n = xp(d, p).nodes; if (n.length && n[0] !== e) return; out.push(`concat("20",${p})`); });
-    hits.forEach(el => { const kw = (fbOwnText(el).match(/^\s*\[?\s*((?:기사)?(?:게재|등록|입력|작성|승인|발행|송고)(?:일시|일자|일|시간)?)\s*[:：]/) || [])[1]; if (kw && !fbPath(lift(el))) out.push(`//${el.tagName.toLowerCase()}[contains(text(),"${kw}")]`); else push(el); });
+    hits.forEach(el => { const kw = (fbOwnText(el).match(/^\s*\[?\s*((?:기사)?(?:게재|등록|입력|작성|승인|발행|송고)(?:일시|일자|일|시간)?)\s*[:：]/) || [])[1]; if (kw && !fbPath(lift(el))) { const pp = el.parentElement && fbPath(el.parentElement); out.push(`${pp || '/'}/${el.tagName.toLowerCase()}[contains(text(),"${kw}")]`); } else push(el); }); // 부모 칸에 class·id가 있으면 그 안으로 좁힌다
   }
   if (field === 'title') {
     // 제목 상자: class/id에 title·subject·headline이 들어간 요소 (구형 솔루션의 <font class="read_title"> 등)
@@ -2296,6 +2298,17 @@ function tidyFields(R, samples) {
   if (ins && !/^(concat|substring)/.test(ins.sel.xpath) && samples.every(s => /^\d{4}-\d\d-\d\dKST\d\d:\d\d/.test(xp(s.doc, ins.sel.xpath).vals[0] || ''))) {
     const X = ins.sel.xpath; const nx = `concat(substring-before(${X},"KST")," ",substring-after(${X},"KST"))`; ins.sel = { ...ins.sel, xpath: nx, per: samples.map(s => xp(s.doc, nx).vals) };
     ins.notes = [...(ins.notes || []), '원래 값이 2026-12-18KST13:34:09처럼 날짜와 시간 사이에 KST가 끼어 있어 공백으로 바꿨습니다.'];
+  }
+  // 제목 값이 어느 기사에서도 문서 <title>에 없는데(예: 분류 칸 "경남 NOW"), <title>에 들어 있는 다른 제목 칸이 있으면 그 칸으로
+  //   예) 이슈앤경남 //p[contains(@class,"c_title")](분류) → //p[contains(@class,"p_title")] (<title>이슈앤경남 :: 기사 제목</title>)
+  const tt = F('title');
+  if (tt && samples.every(s => (s.doc.title || '').trim().length >= 10)) {
+    const nz = v => String(v || '').replace(/\s+/g, ' ').trim();
+    const inT = (s, v) => { const t = nz(v); return t.length >= 5 && nz(s.doc.title).includes(t.slice(0, 20)); };
+    if (samples.every(s => !inT(s, xp(s.doc, tt.sel.xpath).vals[0]))) {
+      const x = [...new Set(fbDomCands('title', samples))].find(x => x !== tt.sel.xpath && samples.every(s => inT(s, xp(s.doc, x).vals[0])));
+      if (x) { const old = tt.sel.xpath; tt.sel = { ...tt.sel, xpath: x, per: samples.map(s => xp(s.doc, x).vals.slice(0, 1)) }; tt.notes = [...(tt.notes || []), `${old} 값이 문서 제목(<title>)에 없어, <title>에 들어 있는 칸으로 바꿨습니다.`]; }
+    }
   }
   // 게재시간에 시각이 없으면(meta publishdate "2026-12-28" 등) 같은 날짜에 시각까지 있는 화면 칸이 있는지 본다 (지침: 가능하면 년월일 시분초)
   //   예) 중국망 한글판 //meta[@name="publishdate"]/@content → //span[@id="pubtime_baidu"] "송고시간：2026-12-28 10:06:47"
@@ -3587,6 +3600,7 @@ const FILLER_SRC = String(async function () {
         const pub = document.querySelector('input[name="cease"][value="0"]'); if (pub && !pub.checked) pub.click(); // 매체 상태 '발행'
         fn(); const t0 = totalOf(); document.getElementById('srchoptSubmit').click();
         for (let i = 0; i < 30 && totalOf() === t0; i++) await zz(500);
+        await zz(800);
         const ids = [];
         for (let p = 1; p <= 5 && ids.length < 100; p++) {
           const d = new DOMParser().parseFromString(await (await fetch('/admin/crawler/media/' + p, { credentials: 'same-origin' })).text(), 'text/html');
@@ -3595,7 +3609,8 @@ const FILLER_SRC = String(async function () {
         }
         ta.value = ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + label + ' (' + totalOf() + ' 중 앞의 ' + Math.min(ids.length, 100) + '개)';
       });
-      preset('🛠️ 장애 크롤러 (활성·작업)', () => { base(); on('spiderNeedChk'); });
+      // '장애'는 '활성'과 같은 묶음(크롤링 정보)이라 같이 체크하면 '활성 또는 장애'가 된다 → 장애 + 작업만
+      preset('🛠️ 장애 크롤러 (작업)', () => { on('spiderNeedChk'); on('edit', '1'); });
       preset('📉 기사 수가 크게 준 크롤러 (활성·작업)', () => { base(); on('crawlDecrease'); on('crawlDaily'); });
       preset('🚑 2주 동안 기사 없는 크롤러 (활성·작업)', () => { base(); sel('noNewsPeriod', 'news2w'); });
     }
@@ -3743,8 +3758,11 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v96';
+const FILLER_VER = 'v97';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
+// 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
+//   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
+const FILLER_LOADER = 'javascript:' + encodeURIComponent("(async()=>{try{const t=await(await fetch('https://raw.githubusercontent.com/gunwoong1996/woong-s-helper/main/core.js?t='+Date.now(),{cache:'no-store'})).text();const a=t.indexOf('const FILLER_SRC = String('),b=t.indexOf('const FILLER_BOOKMARKLET');if(a<0||b<0)throw Error('코드 형식이 달라요');const s=new Function(t.slice(a,b)+';return FILLER_SRC.replace(\"__VER__\",FILLER_VER)')();(0,eval)('('+s+')()')}catch(e){alert('도우미 📌를 불러오지 못했어요 ('+e.message+'). 예전 방식 📌를 쓰세요.')}})()");
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
 (function attachAutofillPanel() {
@@ -3759,11 +3777,15 @@ const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replac
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
       '<button class="btn" id="af-copy" type="button">📋 크롤러 설정 복사</button>' +
       '<a id="af-bm" title="즐겨찾기 바로 끌어다 놓으세요" style="padding:8px 12px;border:1px dashed #8aa;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 크롤러 도우미 ' + FILLER_VER + '</a>' +
+      '<a id="af-bm2" title="즐겨찾기 바로 끌어다 놓으세요 (한 번만)" style="padding:8px 12px;border:1px dashed #4ade80;border-radius:8px;text-decoration:none;font-weight:700;cursor:grab">📌 도우미 (자동 최신)</a>' +
+      '<span style="font-size:12px;opacity:.8">자동 최신 📌는 누를 때마다 최신 버전을 받아 와서, 업데이트 때 다시 끌어다 놓지 않아도 돼요.</span>' +
       '<span style="font-size:13px;opacity:.8">처음 한 번: 📌를 크롬 즐겨찾기 바로 끌어다 놓기 (예전 📌는 지우기).<br>그다음부터는 <b>미디어패스 크롤러 설정 페이지에서 📌만 누르면</b> 이 도우미가 열려 분석·점검하고 결과를 바로 채웁니다 → 초록 테두리 칸 확인 후 직접 [저장]</span></div>' +
       '<div id="af-msg" style="font-size:13px;margin-top:8px"></div>';
     if (R.lastArticle) box.insertAdjacentHTML('afterbegin', `<div class="alert ${Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'}" style="margin-bottom:10px">📅 <b>사이트 최종 기사</b>: ${lastArticleText(R.lastArticle).replace(/</g, '&lt;')}</div>`);
     out.insertBefore(box, out.firstChild);
     box.querySelector('#af-bm').setAttribute('href', FILLER_BOOKMARKLET);
+    box.querySelector('#af-bm2').setAttribute('href', FILLER_LOADER);
+    box.querySelector('#af-bm2').addEventListener('click', e => { e.preventDefault(); box.querySelector('#af-msg').textContent = '이 버튼은 누르는 게 아니라 즐겨찾기 바로 끌어다 놓는 거예요 (한 번만).'; });
     box.querySelector('#af-bm').addEventListener('click', e => { e.preventDefault(); box.querySelector('#af-msg').textContent = '이 버튼은 누르는 게 아니라 즐겨찾기 바로 끌어다 놓는 거예요.'; });
     box.querySelector('#af-copy').onclick = async () => {
       const s = crawlerSettings(R), txt = JSON.stringify(s);
