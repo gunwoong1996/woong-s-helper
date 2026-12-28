@@ -1,4 +1,4 @@
-/* rules-version: 90 */
+/* rules-version: 91 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -401,7 +401,8 @@ const T = {
 };
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
-  author: v => v[0] && v[0].length <= 60 && !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
+  author: v => v[0] && new Set(v.map(x => String(x).trim()).filter(Boolean)).size <= 5 && v[0].length <= 60 && // 값이 6개 넘게 나오면 메뉴 목록 (예: 통영인뉴스 //a[@class="gnb_1da"] 12개)
+    !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) && !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
@@ -533,6 +534,8 @@ function dynamicCandidates(samples) {
     tl: for (const tEl of tEls) for (let pv = tEl.previousElementSibling, k = 0; pv && k < 2; pv = pv.previousElementSibling, k++) {
       const t = pv.textContent.replace(/\s+/g, ' ').trim(), par = pv.parentElement, tag = pv.tagName.toLowerCase();
       if (!t || t.length > 20 || /\d{4}[.\-/]|기자|입력|등록|홈\s*>|>/.test(t) || pv.querySelector('img,a[href*="http"]')) continue;
+      // 버튼·입력칸·로그인·검색 같은 화면 조작 요소는 분류명이 아니다 (예: 통영인뉴스 button.login_btn "로그인")
+      if (/^(button|input|select|label|form|script|style|svg)$/.test(tag) || pv.querySelector('button,input,select,form') || /btn|button|login|search|util|share|lang|sns|print|font/i.test(pv.getAttribute('class') || '') || /로그인|로그아웃|회원|검색|메뉴|닫기|공유|인쇄|구독|글자|스크랩/.test(t)) continue;
       const pa = par && par.getAttribute('id') && !/"|\d{3,}/.test(par.getAttribute('id')) ? `[@id="${par.getAttribute('id')}"]` : ''; // 제목 상자에 id가 있을 때만 (옆 목록의 같은 제목 오인 방지)
       if (pa && [...par.children].filter(x => x.tagName === pv.tagName).length === 1) { c.category.push(`//${par.tagName.toLowerCase()}${pa}/${tag}`); break tl; }
       // 꼬리표 자체에 class가 있고 문서에 하나뿐이면 그 class로 (예: 시니어경제신문 main.public-article > span.pill "연금·복지" + h1)
@@ -1260,7 +1263,7 @@ function fbDomCands(field, samples) {
   if (field === 'category') {
     // ① 메뉴 이름과 똑같은 글자가 제목 근처(본문 시작 전)에 따로 표시된 요소
     const menu = new Set([...d.querySelectorAll('a')].map(a => fbNorm(a.textContent)).filter(t => t.length >= 2 && t.length <= 12));
-    const mm = leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a') && !fbInChrome(el) && fbBeforeBody(d, el); });
+    const mm = leaves.filter(el => { const t = fbNorm(el.textContent); return menu.has(t) && !el.closest('a,button,label,form') && !/^(BUTTON|INPUT|SELECT|LABEL|OPTION)$/.test(el.tagName) && !/로그인|로그아웃|회원가입|검색|메뉴|닫기|공유|인쇄|구독|스크랩|전체기사|홈$/.test(t) && !fbInChrome(el) && fbBeforeBody(d, el); }); // 로그인 버튼 같은 조작 요소는 빼기 (예: 통영인뉴스 button.login_btn)
     mm.filter(el => !mm.some(o => o !== el && o.parentElement === el.parentElement && (el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING)))
       .forEach(push);
     // ② 브레드크럼(현재 위치) 영역의 마지막 항목
