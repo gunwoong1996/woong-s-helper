@@ -1,4 +1,4 @@
-/* rules-version: 89 */
+/* rules-version: 90 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1720,6 +1720,16 @@ async function analyzeMain(input, progress, hop) {
       if (good.length) { samples.length = 0; samples.push(...good.slice(0, Math.max(3, idxs.length))); R.notes.push(`테스트·빈 기사 ${junk.length}건은 추출정보 확인에서 뺐습니다 (예: ${junk[0].url})`); }
     }
   }
+  // 입력한 주소가 기사이고, 목록에서 고른 나머지 표본이 그보다 30일 넘게 오래됐으면(갱신 멈춘 사이트맵 등) 입력한 기사로만 추출정보를 찾는다
+  //   최근 기사에만 있는 기자명 칸·꼬리 문구를 옛 기사 표본 때문에 못 찾는 문제 (예: 인천핫이슈 kyungkm.org — 최신 목록이 자바스크립트로만 그려져 옛 사이트맵 기사로 분석됨)
+  if (classifyUrl(url) === 'article') {
+    const inS = samples.find(x => x.url === url), di = inS && sniffDate(inS.raw || '');
+    const olds = di ? samples.filter(x => x !== inS && (() => { const d = sniffDate(x.raw || ''); return d && di - d > 30 * DAY; })()) : [];
+    if (inS && olds.length && olds.length === samples.length - 1) {
+      samples.length = 0; samples.push(inS); R.freshInput = true;
+      R.warns.push(`목록에서 고른 기사 ${olds.length}건이 입력한 기사보다 30일 넘게 오래돼, 입력한 기사(${url}) 기준으로 추출정보를 찾았습니다. 기사 1건 기준이라 다른 최근 기사 하나로 한 번 더 확인하세요.`);
+    }
+  }
   // 자체 기사가 없는 사이트(채널 안내·회사 소개): 고른 목록이 공지사항이고, 첫 화면 뉴스 링크는 다른 사이트로 연결 (예: YTN DMB → www.ytn.co.kr)
   {
     // 같은 회사의 다른 사이트(dmb.ytn.co.kr → www.ytn.co.kr)로 가는 뉴스 링크만 센다 (호스팅 관리자·포털 링크는 제외, 예: 기하성총회신문 admin.yesonlove.net)
@@ -1879,7 +1889,7 @@ async function analyzeMain(input, progress, hop) {
   const sd = insF ? insF.sel.per.map(v => parseDate((v || [])[0] || '')).filter(d => d && d < Date.now() + DAY) : [];
   R.lastArticle = Math.max(R.best.newest || 0, ...sd) || null;
   // 최신 기사 목록을 자바스크립트로만 그리는 사이트는 옛 사이트맵 기사로 분석하게 된다 → 최근 기사 화면이 다를 수 있다고 알린다 (예: 인천핫이슈 — 최근 기사엔 기자명·"무단 전재" 꼬리 줄이 있음)
-  if (R.csrStart && sd.length && Date.now() - Math.max(...sd) > 30 * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 (최신 목록은 자바스크립트로만 그려져 원본 소스에 없음). 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
+  if (R.csrStart && !R.freshInput && sd.length && Date.now() - Math.max(...sd) > 30 * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 (최신 목록은 자바스크립트로만 그려져 원본 소스에 없음). 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
   // 추가 확인: 다른 모양·다른 위치의 기사 2건에 같은 XPath를 돌려 본다 (기사 형태가 둘 이상인 사이트, 예: 비즈니스포스트 일반 기사/인물 기사)
   if (!R.ajax) await verifyMore(R, samples, arts, getArt);
   repeatCheck(R);
