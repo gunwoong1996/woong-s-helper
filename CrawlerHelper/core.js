@@ -1,4 +1,4 @@
-/* rules-version: 103 */
+/* rules-version: 104 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3354,7 +3354,7 @@ const FILLER_SRC = String(async function () {
       box.appendChild(cb); P.querySelector('.foot').appendChild(box);
     }
   }
-  const say = h => { P.querySelector('.msg').innerHTML = h; };
+  const say = h => { P.querySelector('.msg').innerHTML = h; const L = P.querySelector('.pvline'); if (L) L.remove(); }; // 새 결과가 나오면 지난 미리보기 상태 줄은 지운다
   const clearBtns = () => { P.querySelector('.btns').innerHTML = ''; P.querySelector('.links').innerHTML = ''; };
   // 버튼: 주 버튼은 한 줄 전체 폭, 나머지는 같은 높이 / 덜 쓰는 동작은 작은 글자 링크(link)
   const btn = (label, fn, primary) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'min-height:34px;padding:6px 12px;border-radius:7px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (primary ? 'flex:1 1 100%;font-size:14px;background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); b.onclick = fn; P.querySelector('.btns').appendChild(b); return b; };
@@ -3807,23 +3807,24 @@ const FILLER_SRC = String(async function () {
   const pvClick = () => { try { pvWin = window.open(HELPER, 'woong_helper'); window.focus(); } catch (e) { pvWin = null; } quickPreview(); };
   async function quickPreview() {
     if (!document.body.contains(P)) document.body.appendChild(P);
+    // 점검·채우기 결과(경고·고친 내용)와 버튼은 그대로 두고, 맨 위 한 칸에만 미리보기 상태를 쓴다
+    let L = P.querySelector('.pvline');
+    if (!L) { L = document.createElement('div'); L.className = 'pvline'; L.style.cssText = 'margin:0 0 8px;padding:6px 8px;border:1px solid #16a34a;border-radius:6px;background:rgba(22,163,74,.15)'; P.querySelector('.msg').before(L); }
+    const mini = (label, fn) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'margin:6px 6px 0 0;padding:4px 10px;border:0;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;background:#374151;color:#f9fafb'; b.onclick = fn; L.appendChild(b); return b; };
     const w = pvWin && !pvWin.closed ? pvWin : window.open(HELPER, 'woong_helper'); pvWin = null;
-    clearBtns();
-    if (!w) { say('팝업이 막혀 매핑 미리보기를 열지 못했어요.'); btn('📋 매핑 미리보기 열기', pvClick, true); return; }
+    if (!w) { L.innerHTML = '팝업이 막혀 매핑 미리보기를 열지 못했어요.'; mini('📋 매핑 미리보기 열기', pvClick); return; }
     try { window.focus(); } catch (e) { }
     let unsaved = false; try { unsaved = !!(window.spider && spider.getFormData && spider.initData !== undefined && spider.getFormData() !== spider.initData); } catch (e) { }
     const it = { cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), st: 'saved', saved: Date.now(), cur: current() };
     const res = { ts: Date.now(), single: true, unsaved, items: [it] };
-    say('<b>📋 매핑 미리보기 중</b><div class="prog" style="opacity:.75;margin-top:4px">' + (unsaved ? '아직 저장하지 않은 화면 값으로' : '지금 설정으로') + ' 최신 기사 3건을 돌리는 중</div>');
+    L.innerHTML = '<b>📋 매핑 미리보기 중</b><div class="prog" style="opacity:.75;margin-top:2px">' + (unsaved ? '아직 저장하지 않은 화면 값으로' : '지금 설정으로') + ' 최신 기사 3건을 돌리는 중</div>';
     try { it.pv = await askHelper(w, mediaUrl, it.cur, 'preview'); }
     catch (e) { it.pv = { status: 'err', msg: e.message === 'NOHELPER' ? '도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜 주세요' : String(e.message || e).slice(0, 200), arts: [], flags: [] }; }
     metric('pv', it, it.pv.status); ls.set(PVK, res); pvShow(res, 1, 1);
     const d = it.pv, srvNeed = (d.server || []).length, st = PVST[d.status] || PVST.err;
-    say('<b>📋 미리보기 ' + st[0] + ' ' + st[1] + '</b>' + (unsaved ? ' <span style="color:#fcd34d">(저장 전 화면 값 기준 — 확인 후 [저장]을 눌러 주세요)</span>' : '') + '<div style="margin-top:4px">' + (d.status === 'ok' && !srvNeed ? '브라우저 기준 이상 없어요. 서버 확인은 생략해도 돼요.' : srvNeed ? '🖥️ 서버 확인이 필요해요 (' + esc(d.server.join(' · ')) + '). 명령어를 돌린 뒤 결과를 미리보기의 [서버 결과 붙여 넣기]에 넣어 주세요.' : '⚠️·❌ 항목을 확인한 뒤 고쳐서 다시 저장하세요.') + '</div>');
-    btn('📋 미리보기 다시 보기', () => pvShow(res, 1, 1), true);
-    link('📋 다시 돌리기', pvClick);
-    if (it.mid) { const cmd = cmdOf(it); const b = btn('🖥️ 서버 명령어 복사', () => copyText(cmd, () => { b.textContent = '✅ 복사됨'; })); }
-    btn('닫기', () => P.remove());
+    L.innerHTML = '<b>📋 미리보기 ' + st[0] + ' ' + st[1] + '</b>' + (unsaved ? ' <span style="color:#fcd34d">(저장 전 화면 값 기준)</span>' : '') + '<div style="margin-top:2px;opacity:.9">' + (d.status === 'ok' && !srvNeed ? '브라우저 기준 이상 없어요.' : srvNeed ? '🖥️ 서버 확인 필요 (' + esc(d.server.join(' · ')) + ')' : '⚠️·❌ 항목은 미리보기 창에서 확인하세요.') + '</div>';
+    mini('미리보기 다시 보기', () => pvShow(res, 1, 1)); mini('다시 돌리기', pvClick);
+    if (it.mid) { const cmd = cmdOf(it); const b = mini('🖥️ 서버 명령어 복사', () => copyText(cmd, () => { b.textContent = '✅ 복사됨'; })); }
   }
   function batchHome() {
     clearBtns(); P.style.width = 'min(640px,94vw)';
@@ -4052,7 +4053,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v100';
+const FILLER_VER = 'v101';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
@@ -4182,7 +4183,7 @@ async function previewCrawler(job, progress) {
       for (const pg of pages) for (const ar of artRows) links.push(...xp(pg.doc, ar.val).vals.map(v => abs(String(v).trim(), pg.base)).filter(Boolean));
     }
     links = [...new Set(links)]; out.links = links.length; out.firstLink = links[0] || '';
-    if (!links.length) { out.status = 'fail'; out.flags.push(errs.length ? errs.join(' / ') : (C.ajaxStartUrl || C.ajaxGate) ? '파싱 링크 0건 (AJAX StartUrl·Gate 사용 중이라 원본으로는 확인 불가 → 서버 매핑으로 확인)' : '파싱 링크 0건'); return out; }
+    if (!links.length) { out.status = 'fail'; if (errs.length) out.server.push('이 PC에서 접속 실패 (서버 IP에서는 될 수 있음)'); out.flags.push(errs.length ? errs.join(' / ') : (C.ajaxStartUrl || C.ajaxGate) ? '파싱 링크 0건 (AJAX StartUrl·Gate 사용 중이라 원본으로는 확인 불가 → 서버 매핑으로 확인)' : '파싱 링크 0건'); return out; }
     const allowed = (C.domains || []).map(d => d.replace(/^www\./, '')), off = allowed.length ? links.filter(l => { try { return !allowed.includes(new URL(l).host.replace(/^www\./, '')); } catch (e) { return true; } }) : [];
     if (off.length > links.length / 2) out.flags.push(`링크 ${links.length}건 중 ${off.length}건이 허용 도메인과 다름`);
     const pick = links.slice(0, 3);
