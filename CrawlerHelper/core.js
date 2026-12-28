@@ -1,4 +1,4 @@
-/* rules-version: 95 */
+/* rules-version: 96 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3455,7 +3455,9 @@ const FILLER_SRC = String(async function () {
     const part = rp.filter(r => r.status === 'fixed' && (m => m && +m[2] < +m[1])(String(r.detail || '').match(/새로 찾음 \(기사 (\d+)건 중 (\d+)건/))).length; if (part) { s -= 10 * part; why.push('일부 기사에서만 나온 새 값 ' + part + '개'); }
     return { s: Math.max(0, s), why };
   };
-  const canAuto = it => it.st === 'fix' && it.d && !it.saved && !(it.ai || []).length && !(it.req || []).length && !(it.d.report || []).some(r => r.status === 'alert') && trustOf(it).s >= 70;
+  // 알림 중 저장을 막지 않는 것: 요청 간격 알림(잠시 쉬었다 다시 받아 분석은 끝남), AJAX(Article) 필요 알림인데 이번에 체크하거나 이미 체크된 경우
+  const softAlert = (r, it) => /요청을 짧은 시간에 여러 번/.test(r.detail || '') || (/AJAX 렌더링\(Article\)/.test(r.detail || '') && ((it.d.changes || {}).ajaxArticle || it.ajaxOn));
+  const canAuto = it => it.st === 'fix' && it.d && !it.saved && !(it.ai || []).length && !(it.req || []).length && !(it.d.report || []).some(r => r.status === 'alert' && !softAlert(r, it)) && trustOf(it).s >= 70;
   async function runSave(res, ids) {
     clearBtns(); let stop = false, fails = 0; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
     for (let i = 0; i < ids.length && !stop; i++) {
@@ -3631,7 +3633,7 @@ const FILLER_SRC = String(async function () {
         const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
         const d = await askHelper(w, c.mediaUrl, c.current);
-        it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
+        it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
       } catch (e) {
         if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
         it.st = 'err'; it.msg = String(e.message || e).slice(0, 300);
@@ -3741,7 +3743,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v95';
+const FILLER_VER = 'v96';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
