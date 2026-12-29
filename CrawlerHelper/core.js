@@ -1,4 +1,4 @@
-/* rules-version: 113 */
+/* rules-version: 114 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -44,6 +44,24 @@ api = async function (url) {
   }
   return r;
 };
+// 같은 주소를 짧은 시간 안에 다시 받지 않는다 (점검의 기존 설정 확인과 새 분석, 저장 뒤 미리보기가 같은 홈·기사를 받음)
+//   정상 응답(200)만 3분 동안 기억, 받는 중인 주소는 그 요청을 같이 기다림. 글자 수 합 3천만 자를 넘으면 오래된 것부터 버림
+const PAGE_CACHE = new Map(); let PAGE_CHARS = 0;
+const __apiRetry = api;
+api = function (url) {
+  const k = (window.__UA || '') + '\n' + url, hit = PAGE_CACHE.get(k);
+  const cp = r => (r && typeof r === 'object' ? { ...r } : r); // 받은 쪽이 응답을 고쳐도(meta refresh 등) 기억한 원본은 그대로
+  if (hit && Date.now() - hit.t < 180000) return hit.p.then(cp);
+  if (hit) { PAGE_CACHE.delete(k); PAGE_CHARS -= hit.n; }
+  const e = { t: Date.now(), n: 0, p: null };
+  e.p = __apiRetry(url).then(r => {
+    if (!r || r.status !== 200 || r.err) { if (PAGE_CACHE.get(k) === e) PAGE_CACHE.delete(k); return r; }
+    e.n = (r.text || '').length + (r.b64 || '').length; PAGE_CHARS += e.n;
+    for (const [k2, v] of PAGE_CACHE) { if (PAGE_CHARS <= 3e7 || k2 === k) break; PAGE_CACHE.delete(k2); PAGE_CHARS -= v.n; }
+    return r;
+  }, err => { if (PAGE_CACHE.get(k) === e) PAGE_CACHE.delete(k); throw err; });
+  PAGE_CACHE.set(k, e); return e.p.then(cp);
+};
 
 /* ---------- 파싱 유틸 ---------- */
 const parseHTML = t => new DOMParser().parseFromString(t, 'text/html');
@@ -51,7 +69,16 @@ function parseXML(t) {
   const d = new DOMParser().parseFromString(t, 'text/xml');
   return d.getElementsByTagName('parsererror').length ? null : d;
 }
+// 같은 문서에 같은 XPath를 여러 번 돌리지 않는다 (후보 고르기·검증·채점기가 같은 식을 반복). 문서는 받은 뒤 고치지 않으므로 문서별로 기억
+//   결과 배열은 복사해서 돌려준다 (호출한 쪽이 고쳐도 기억한 값은 그대로)
+const XP_CACHE = new WeakMap();
 function xp(doc, expr) {
+  let m = doc && XP_CACHE.get(doc); if (!m && doc) { m = new Map(); XP_CACHE.set(doc, m); }
+  let r = m && m.get(expr);
+  if (!r) { r = xpRaw(doc, expr); if (m && m.size < 5000) m.set(expr, r); }
+  return { ...r, vals: r.vals.slice(), nodes: r.nodes.slice() };
+}
+function xpRaw(doc, expr) {
   try {
     let r = doc.evaluate(expr, doc, null, XPathResult.ANY_TYPE, null);
     if (r.resultType === XPathResult.STRING_TYPE) return { ok: true, vals: r.stringValue.trim() ? [r.stringValue.replace(/\s+/g, ' ').trim()] : [], nodes: [], str: true };
@@ -3564,7 +3591,13 @@ const FILLER_SRC = String(async function () {
   //   📌로 채운 직후의 값을 크롤러 번호별로 이 브라우저에 보관하고, [저장]을 누르는 순간 화면 값과 비교해 달라진 항목만 쌓는다
   //   (저장은 막거나 늦추지 않음 · 매체 사이트·서버로 보내는 것 없음 · 최근 1000건만 보관 · [기록 내보내기]로 파일 저장)
   const LOGK = 'woong_edit_log', BASEK = 'woong_edit_base', CID = (location.pathname.match(/\/edit\/(\d+)/) || [])[1] || location.pathname;
-  const ls = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } } };
+  // 브라우저 저장소(사이트당 약 5MB)가 차면 기록이 조용히 안 남는다 → 실패하면 오래된 기록부터 줄이고 한 번 더 저장
+  //   줄이는 순서: 일괄 저장 전 백업 → 효과 수치 원자료 → 지난 일괄 결과의 ✅ 줄 → 수정 기록 → 정답 사례 (최근 것은 남김)
+  const LS_TRIM = [['woong_batch_backup', 100], ['woong_metrics', 1500], ['woong_edit_log', 500], ['woong_golden', 300], ['woong_batch_backup', 30], ['woong_metrics', 600], ['woong_edit_log', 250]];
+  const lsRaw = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }, put: (k, v) => { try { localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); return true; } catch (e) { return false; } } };
+  const lsSqueeze = skip => { for (const [k, n] of LS_TRIM) { if (k === skip) continue; const a = lsRaw.get(k, null); if (Array.isArray(a) && a.length > n) { lsRaw.put(k, a.slice(-n)); return true; } } return false; };
+  const ls = { get: lsRaw.get, set: (k, v) => { const t = JSON.stringify(v); for (let i = 0; i < LS_TRIM.length + 1; i++) { if (lsRaw.put(k, t)) return true; if (!lsSqueeze(k)) break; } return false; } };
+  const lsUsage = () => { let n = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (/^woong_/.test(k)) n += (k.length + (localStorage.getItem(k) || '').length) * 2; } } catch (e) { } return n; };
   const CODE = { 1: 'title', 2: 'author', 3: 'inserted', 5: 'content', 6: 'email', 7: 'category', 10: 'nocontent', 14: 'email(cf)' };
   const flat = c => {
     const o = { '필드 입력방식': c.spiderTypeID, '시작 페이지': c.startUrls.join(' | '), 'Gate URL': c.urlPattern, 'Gate 페이지': c.startNo + '~' + c.endNo, '{categ}': Q('[name="categ[]"]').map(i => i.value.trim()).filter(Boolean).join(','),
@@ -3918,6 +3951,24 @@ const FILLER_SRC = String(async function () {
     }
     showBatch(res);
   }
+  // ---- 일괄 작업 동시 실행: 도우미 창을 2개 열어 서로 다른 사이트를 동시에 맡긴다 (같은 사이트는 한 번에 하나만 → 사이트 쪽 요청은 늘지 않음) ----
+  //   두 번째 창이 팝업 차단으로 안 열리면 예전처럼 창 하나로 차례대로
+  const LANES = 2;
+  function laneWins(w0) {
+    if (Array.isArray(w0)) { const ok = w0.filter(w => w && !w.closed); if (ok.length) return ok; w0 = null; }
+    const w1 = w0 && !w0.closed ? w0 : window.open(HELPER, 'woong_helper'); if (!w1) return null;
+    const ws = [w1]; for (let k = 2; k <= LANES; k++) { let w = null; try { w = window.open(HELPER, 'woong_helper' + k); } catch (e) { } if (w) ws.push(w); }
+    try { window.focus(); } catch (e) { } return ws;
+  }
+  const laneClose = ws => ws.slice(1).forEach(w => { try { w.close(); } catch (e) { } });
+  async function lanes(ws, n, stopped, work) {
+    let next = 0; const busy = new Set();
+    const hold = async (host, fn) => { const h = String(host || '').replace(/^www\./, ''); while (h && busy.has(h)) await sleep(500); if (h) busy.add(h); try { return await fn(); } finally { if (h) busy.delete(h); } };
+    await Promise.all(ws.map(async (w, li) => {
+      if (li) await sleep(800 * li); // 창이 뜰 시간
+      while (!stopped() && next < n) { const i = next++; await work(i, w, hold); if (!stopped() && next < n) await sleep(1500); }
+    }));
+  }
   // 도우미 창에 점검 하나를 맡기고 결과를 기다린다 (주소의 # 뒤만 바꾸므로 도우미 창은 새로 열리지 않는다)
   const askHelper = (w, url, cur, mode) => new Promise((ok, no) => {
     const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: mode || 'check', url, origin: location.origin, current: cur, learned: learnedOf(), scl: scLabelsOf(), golden: goldenOf() };
@@ -4065,25 +4116,24 @@ const FILLER_SRC = String(async function () {
   async function runPreview(res) {
     const ids = res.items.filter(it => it.st === 'saved').map(it => it.cid);
     if (!ids.length) { alertLine('자동 저장한 매체가 없어요.'); return; }
-    const w = window.open(HELPER, 'woong_helper');
-    if (!w) { say('팝업이 막혔어요. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.'); return; }
-    try { window.focus(); } catch (e) { }
-    clearBtns(); let stop = false; const sb = btn('■ 멈추기', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
+    const ws = laneWins(null);
+    if (!ws) { say('팝업이 막혔어요. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.'); return; }
+    clearBtns(); let stop = false, dead = false, done = 0; const sb = btn('■ 멈추기', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
     res.items.forEach(it => { if (ids.includes(it.cid)) delete it.pv; });
-    for (let i = 0; i < ids.length && !stop; i++) {
+    await lanes(ws, ids.length, () => stop || dead, async (i, w, hold) => {
       const it = res.items.find(x => x.cid === ids[i]);
-      say('<b>📋 매핑 미리보기 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(it.cid) + ' ' + esc(it.media || '') + '<div class="prog" style="opacity:.75;margin-top:4px">저장된 설정 읽는 중</div>');
+      say('<b>📋 매핑 미리보기 ' + done + '/' + ids.length + ' 끝</b> · 크롤러 ' + esc(it.cid) + ' ' + esc(it.media || '') + '<div class="prog" style="opacity:.75;margin-top:4px">저장된 설정 읽는 중</div>');
       try {
         const c = await readCrawler(it.cid); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         it.cur = c.current; it.url = c.mediaUrl || it.url; delete it.srv;
-        it.pv = await askHelper(w, c.mediaUrl || it.url, c.current, 'preview'); metric('pv', it, it.pv.status);
+        it.pv = await hold(hostOf(it.url), () => askHelper(w, c.mediaUrl || it.url, c.current, 'preview')); metric('pv', it, it.pv.status);
       } catch (e) {
-        if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.'); break; }
+        if (e.message === 'NOHELPER') { dead = true; say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.'); return; }
         it.pv = { status: 'err', msg: String(e.message || e).slice(0, 200), arts: [], flags: [] };
       }
-      ls.set(BK, res); pvShow(res, i + 1, ids.length);
-      if (i < ids.length - 1 && !stop) await sleep(1200);
-    }
+      done++; ls.set(BK, res); pvShow(res, done, ids.length);
+    });
+    laneClose(ws);
     pvShow(res, ids.length, ids.length); showBatch(res);
   }
   // ---- 📋 매핑 미리보기 (하나씩 고칠 때): 📌 창의 버튼을 누를 때만, 지금 화면 설정 그대로 최신 기사 3건을 돌려 본다 (저장하지 않음) ----
@@ -4145,7 +4195,7 @@ const FILLER_SRC = String(async function () {
       const P3 = [['장애', () => { on('spiderNeedChk'); on('edit', '1'); }], ['기사 수 감소', () => { base(); on('crawlDecrease'); on('crawlDaily'); }], ['2주 기사 없음', () => { base(); sel('noNewsPeriod', 'news2w'); }]];
       // ☀️ 하루 예외 처리: 세 필터를 차례로 모아(겹치면 한 번만, 100개까지) 바로 일괄 점검 → 결과는 '예외만 보기'로
       btn('☀️ 오늘 점검 한 번에 (장애 + 감소 + 2주 → 바로 점검)', async () => {
-        const w = window.open(HELPER, 'woong_helper'); try { window.focus(); } catch (e) { }
+        const w = laneWins(null); // 버튼을 누른 순간에 창을 잡아 둬야 팝업이 안 막힌다
         const all = [], src = {};
         for (const [lb, fn] of P3) { const r = await collect(lb, fn); r.ids.forEach(id => { if (!all.includes(id)) all.push(id); (src[id] = src[id] || []).push(lb); }); await zz(600); }
         const rs = document.getElementById('media-filter-reset'); if (rs) rs.click();
@@ -4186,7 +4236,8 @@ const FILLER_SRC = String(async function () {
     const rows = statsRows(), pc = v => v === null ? '-' : v + '%', nv = v => v === null ? '-' : v;
     if (!rows.length) { say('<b>📈 효과 수치</b><div style="margin-top:6px">아직 쌓인 기록이 없어요. 📌로 채우고 저장하거나 일괄 저장·미리보기를 하면 주마다 계산돼요.</div>'); btn('처음으로', batchHome); return; }
     const td = 'style="padding:4px 6px;border-bottom:1px solid #374151;text-align:right"';
-    say('<b>📈 프로젝트 혁명 · 효과 수치</b> <span style="opacity:.7">(이 브라우저 기록 기준, 최근 8주)</span>' +
+    const used = lsUsage(), usedTxt = '<div style="margin-top:4px;opacity:.75">💾 도우미 기록 저장 공간: ' + Math.round(used / 1024) + 'KB / 약 5,000KB' + (used > 4e6 ? ' — 거의 찼어요. 차면 오래된 기록부터 자동으로 줄여요.' : '') + '</div>';
+    say('<b>📈 프로젝트 혁명 · 효과 수치</b> <span style="opacity:.7">(이 브라우저 기록 기준, 최근 8주)</span>' + usedTxt +
       '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th><th>채점기·규칙 일치</th></tr></thead><tbody>' +
       rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td><td ' + td + '>' + pc(r.scPct) + (r.sc ? ' (' + r.sc + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
       '<div style="opacity:.75;margin-top:6px">· 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율 · 채점기·규칙 일치: 새 분석에서 채점기 1등 후보가 규칙이 고른 값과 같은 비율 (높아지면 2단계 검토)</div>');
@@ -4213,29 +4264,31 @@ const FILLER_SRC = String(async function () {
   }
   async function runBatch(ids, w0, opts) {
     if (!ids.length) return;
-    const w = w0 && !w0.closed ? w0 : window.open(HELPER, 'woong_helper');
-    if (!w) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
-    try { window.focus(); } catch (e) { }
-    clearBtns(); let stop = false; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
-    const res = { ts: Date.now(), items: [], golden: !!(opts && opts.golden) };
-    for (let i = 0; i < ids.length && !stop; i++) {
-      const cid = ids[i], it = { cid };
-      const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
-      say('<b>📚 일괄 점검 ' + (i + 1) + '/' + ids.length + '</b> · 크롤러 ' + esc(cid) + '<div class="prog" style="opacity:.75;margin-top:4px">설정 페이지 읽는 중</div><div style="margin-top:6px">' + esc(tally) + '</div>');
+    const ws = laneWins(w0);
+    if (!ws) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
+    clearBtns(); let stop = false, dead = false; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 점검 중인 매체까지만 하고 멈춰요…'; });
+    const res = { ts: Date.now(), items: [], golden: !!(opts && opts.golden) }, doing = new Map();
+    const show = () => { const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
+      say('<b>📚 일괄 점검 ' + res.items.length + '/' + ids.length + ' 끝</b>' + (ws.length > 1 ? ' · 도우미 창 ' + ws.length + '개로 동시에' : '') + '<div style="opacity:.8;margin-top:4px">점검 중: ' + esc([...doing.values()].join(', ') || '-') + '</div><div class="prog" style="opacity:.75;margin-top:4px">설정 페이지 읽는 중</div><div style="margin-top:6px">' + esc(tally) + '</div>'); };
+    await lanes(ws, ids.length, () => stop || dead, async (i, w, hold) => {
+      const cid = ids[i], it = { cid }; doing.set(i, cid); show();
       try {
         const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
-        const d = await askHelper(w, c.mediaUrl, c.current);
+        doing.set(i, cid + ' ' + it.media); show();
+        const d = await hold(it.media, () => askHelper(w, c.mediaUrl, c.current));
         it.cur = c.current; // 못 찾은 매체 묶음 내보내기(도우미 학습용)에 지금 설정을 같이 싣는다
         it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
       } catch (e) {
-        if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
+        if (e.message === 'NOHELPER') { dead = true; doing.delete(i); return; }
         it.st = 'err'; it.msg = String(e.message || e).slice(0, 300);
       }
-      res.items.push(it);
+      doing.delete(i); it.ord = i; res.items.push(it); res.items.sort((a, b) => a.ord - b.ord);
       if (!ls.set(BK, res)) { res.items.forEach(x => { if (x.d) x.d.report = x.d.report.filter(r => r.status !== 'ok'); }); ls.set(BK, res); }
-      if (i < ids.length - 1 && !stop) await sleep(1500);
-    }
+      show();
+    });
+    laneClose(ws);
+    if (dead) { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
     showBatch(res);
   }
   function showBatch(res) {
@@ -4359,11 +4412,12 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v105';
+const FILLER_VER = 'v106';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
-const FILLER_LOADER = 'javascript:' + encodeURIComponent("(async()=>{try{const t=await(await fetch('https://raw.githubusercontent.com/gunwoong1996/woong-s-helper/main/core.js?t='+Date.now(),{cache:'no-store'})).text();const a=t.indexOf('const FILLER_SRC = String('),b=t.indexOf('const FILLER_BOOKMARKLET');if(a<0||b<0)throw Error('코드 형식이 달라요');const s=new Function(t.slice(a,b)+';return FILLER_SRC.replace(\"__VER__\",FILLER_VER)')();(0,eval)('('+s+')()')}catch(e){alert('도우미 📌를 불러오지 못했어요 ('+e.message+'). 예전 방식 📌를 쓰세요.')}})()");
+// 자동 최신 📌: 📌 코드만 든 filler.js(약 130KB)를 먼저 받고, 없거나 형식이 다르면 예전처럼 core.js(약 520KB)에서 잘라 쓴다
+const FILLER_LOADER = 'javascript:' + encodeURIComponent("(async()=>{const G='https://raw.githubusercontent.com/gunwoong1996/woong-s-helper/main/',get=async f=>{const r=await fetch(G+f+'?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error(f+' '+r.status);return r.text()},cut=t=>{const a=t.indexOf('const FILLER_SRC = String('),b=t.indexOf('const FILLER_BOOKMARKLET');if(a<0||b<0)throw Error('코드 형식이 달라요');return new Function(t.slice(a,b)+';return FILLER_SRC.replace(\"__VER__\",FILLER_VER)')()};try{let s;try{s=cut(await get('filler.js'))}catch(e){s=cut(await get('core.js'))}(0,eval)('('+s+')()')}catch(e){alert('도우미 📌를 불러오지 못했어요 ('+e.message+'). 예전 방식 📌를 쓰세요.')}})()");
 
 // 결과 화면 위에 "크롤러 설정 복사" + 북마클릿 링크를 붙인다 (exe 교체 없이 core.js만으로)
 (function attachAutofillPanel() {
