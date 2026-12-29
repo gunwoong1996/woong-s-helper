@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 117 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 118 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -107,7 +107,12 @@ const FILLER_SRC = String(async function () {
       });
     }
     // ---- 채우기: 전체 (새로 분석) ----
+    // 지금 화면 값 요약 (새로 분석 전·후 비교로 관리자 메모를 고른다)
+    const look = () => { const fv = {}; Q('[name="fieldVal[]"]').filter(i => !i.disabled && i.value.trim()).forEach(i => { const r = i.closest('div.row'), t = ((r && r.querySelector('[name="fieldType[]"]')) || {}).value || ''; (fv[t] = fv[t] || []).push(i.value.trim()); });
+      return { fv, start: [(F('spiderTypeID') || {}).value || '', (F('urlPattern') || {}).value || '', ...Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean)].join('|'), parsed: Q('[name="parsedVal[]"]').filter(i => !i.disabled).map(i => i.value.trim()).filter(Boolean).join('|'), ajax: !!(F('ajaxArticle') || {}).checked }; };
     async function fillFull(d) {
+      // 값이 있던 크롤러를 새로 분석해 채우면 '신규 크롤러 등록'이 아니라 수정 메모(날짜 항목1, 항목2) — 신규 등록 메모는 빈 크롤러일 때만
+      const b0 = look(), wasEmpty = !Object.keys(b0.fv).length && !b0.start.replace(/\|/g, '').replace(/^\d+/, '').trim() && !b0.parsed;
       await fillStart(d);
       setVal(F('uniqInNewsUrl'), d.uniq);
       setVal(F('ignoreParams'), (d.ignore || []).join(','));
@@ -122,7 +127,15 @@ const FILLER_SRC = String(async function () {
       if (d.ajaxArticle) ckOn('ajaxArticle', 'AJAX(Article)');
       if (d.allowNoTitleAuthor) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
       authorCk();
-      addMemo(d.memo);
+      if (wasEmpty) addMemo(d.memo);
+      else {
+        const a0 = look(), NM = { 1: 'title', 2: 'author', 3: 'inserted', 4: 'updated', 5: 'content', 6: 'email', 7: 'category', 10: 'nocontent', 14: 'email' }, items = [];
+        if (a0.start !== b0.start) items.push('URL 수정');
+        if (a0.parsed !== b0.parsed) items.push('파싱링크 변경');
+        [1, 2, 3, 5, 7, 6, 14, 10, 4].forEach(k => { const x = (b0.fv[k] || []).join('\n'), y = (a0.fv[k] || []).join('\n'); if (x === y || !NM[k]) return; const n = NM[k] + (!x ? ' 추가' : '값 수정'); if (!items.includes(n)) items.push(n); });
+        if (a0.ajax && !b0.ajax) items.push('AJAX(Article) 체크');
+        if (items.length) addMemo(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.') + ' ' + items.join(', '));
+      }
     }
     // ---- 채우기: 점검에서 고칠 항목만 ----
     async function replaceField(code, vals, name) {
@@ -1055,5 +1068,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v108';
+const FILLER_VER = 'v109';
 const FILLER_BOOKMARKLET = 0;
