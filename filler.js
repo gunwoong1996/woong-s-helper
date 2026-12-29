@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 122 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 123 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -828,17 +828,38 @@ const FILLER_SRC = String(async function () {
   const solOptions = d => { const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null; let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
     const L = sel ? [...sel.querySelectorAll('option')].filter(o => o.value).map(o => o.textContent.trim()).filter(Boolean) : []; return L.length ? L : null; };
   const solCache = {};
+  // 화면 값 읽기: 솔루션 라디오가 켜져 있으면 옆 칸의 이름, 다른 것이 켜져 있으면 '솔루션 아님', 칸이 없으면 null
+  const solRead = (d, live) => {
+    const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null;
+    const isOn = x => live ? x.checked : x.hasAttribute('checked');
+    const grp = r.name ? [...d.querySelectorAll('input[type="radio"]')].filter(x => x.name === r.name) : [r], on = grp.find(isOn);
+    let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
+    const o = sel && (live ? sel.options[sel.selectedIndex] : sel.querySelector('option[selected]')), nm = o && o.value ? o.textContent.trim() : '';
+    if (on && on.value === 'solution') return nm || null;
+    return on ? NOSOL : null;
+  };
+  // 미디어 화면을 숨은 창으로 실제로 띄워 선택된 값을 읽는다 (원본 소스에는 선택 표시가 없고 화면이 뜬 뒤 채워질 수 있음 — 환경이슈신문 6787이 '인스 빼기'를 빠져나간 원인 후보)
+  const solLive = mid => new Promise(ok => {
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
+    const t0 = Date.now(); let seen = 0; const end = v => { f.remove(); ok(v); };
+    f.src = '/admin/media/edit/' + mid; document.body.appendChild(f);
+    (async () => { for (;;) {
+      await sleep(300); let d; try { d = f.contentDocument; } catch (e) { return end(null); }
+      if (d && d.readyState === 'complete' && d.location.href !== 'about:blank' && d.querySelector('input[type="radio"][value="solution"]')) {
+        if (!seen) seen = Date.now(); const v = solRead(d, true), t = Date.now() - seen;
+        if (v && v !== NOSOL) return end(v); if (t > 1500) return end(v); // 솔루션 이름이 보이면 바로, '솔루션 아님'은 화면이 다 채워질 때까지 기다린 뒤 확정
+      }
+      if (Date.now() - t0 > 20000) return end(null);
+    } })();
+  });
   const mediaSol = async mid => {
-    if (!mid) return null; if (solCache[mid] !== undefined) return solCache[mid];
+    if (!mid) return null; if (solCache[mid]) return solCache[mid];
+    let v = null;
     try { const d = new DOMParser().parseFromString(await (await fetch('/admin/media/edit/' + mid, { credentials: 'same-origin' })).text(), 'text/html');
-      const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return (solCache[mid] = null);
-      { const L = solOptions(d); if (L && L.join('|') !== msol().join('|')) ls.set(SLK, L); }
-      // 같은 묶음(미입력·URL·솔루션·URL 작동 안함)에서 체크된 것이 솔루션이 아니면 솔루션 아님. 체크 표시가 원본에 없으면 솔루션 칸 선택값으로 판단
-      const grp = r.name ? [...d.querySelectorAll('input[type="radio"]')].filter(x => x.name === r.name) : [r], on = grp.find(x => x.hasAttribute('checked'));
-      if (on && on.value !== 'solution') return (solCache[mid] = NOSOL);
-      let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
-      const o = sel && sel.querySelector('option[selected]'); return (solCache[mid] = o && o.value ? o.textContent.trim() : NOSOL);
-    } catch (e) { return (solCache[mid] = null); }
+      const L = solOptions(d); if (L && L.join('|') !== msol().join('|')) ls.set(SLK, L);
+      v = solRead(d, false); } catch (e) { }
+    if (!v || v === NOSOL) v = await solLive(mid); // 원본에서 솔루션 이름이 바로 나올 때만 그대로 믿는다
+    if (v) solCache[mid] = v; return v;
   };
   // 최종 기사 거르기: 도우미가 사이트에서 확인한 최종 기사 날짜가 고른 기간보다 오래되면 거름 (점검은 하고 결과를 '거름'으로)
   const PERIODS = [['1주', 7], ['2주', 14], ['한달', 30], ['3개월', 90], ['6개월', 180], ['1년', 365]];
@@ -848,7 +869,7 @@ const FILLER_SRC = String(async function () {
   const fltWhy = async (c, f, cid, mid) => {
     if ((f.cyc || []).length && !f.cyc.includes(String(c.cycle || ''))) return '거름: 주기 ' + ((CYC.find(x => x[0] === String(c.cycle)) || [0, c.cycle || '모름'])[1]);
     const mt = memoTerms(f).find(t => String(c.memo || '').includes(t)); if (mt) return '거름: 메모에 "' + mt + '"';
-    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; }
+    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; if (!so) return '거름: 솔루션 확인 못 함 (미디어 화면의 기자뉴스 검색 칸을 읽지 못함 → 직접 확인)'; }
     return '';
   };
   function batchHome() {
@@ -1068,13 +1089,18 @@ const FILLER_SRC = String(async function () {
     { const quiet = items.filter(it => it.st === 'ok' || it.st === 'saved').length; if (quiet) { let on = false; const a = link('예외만 보기 (' + (items.length - quiet) + '개)', () => { on = !on; P.querySelectorAll('tr[data-st="ok"],tr[data-st="saved"]').forEach(r => { r.style.display = on ? 'none' : ''; }); a.textContent = on ? '전체 보기 (' + items.length + '개)' : '예외만 보기 (' + (items.length - quiet) + '개)'; }); } }
     // 🤖 못 찾은 매체 묶음: 필수값 없음·AI 재점검 권장·❌ 항목이 있는 매체를 한 파일로 → Claude에 주면 도우미 규칙을 고치는 데 씀
     { const miss = items.filter(it => it.d && ((it.req || []).length || (it.ai || []).length || ((it.d.report || []).some(r => r.status === 'bad'))));
-      if (miss.length) link('🤖 못 찾은 매체 묶음 내보내기 (' + miss.length + ')', () => {
+      // 한 번 내보낸 묶음은 [🧹 묶음 초기화]로 비운다 (결과 표는 그대로, 묶음 대상에서만 뺌 · 새로 점검하면 다시 잡힘)
+      const left = miss.filter(it => !it.sent), gone = miss.filter(it => it.sent), redo = () => { ls.set(BK, res); showBatch(res); };
+      const wipe = () => { left.forEach(it => { it.sent = Date.now(); }); redo(); };
+      if (left.length) link('🧹 묶음 초기화 (' + left.length + ')', () => { if (confirm('못 찾은 매체 ' + left.length + '개를 묶음에서 비울까요? 결과 표는 그대로 남고, 되돌릴 수 있어요.')) wipe(); });
+      if (gone.length) link('↩️ 초기화한 묶음 되돌리기 (' + gone.length + ')', () => { gone.forEach(it => { delete it.sent; }); redo(); });
+      if (left.length) link('🤖 못 찾은 매체 묶음 내보내기 (' + left.length + ')', () => { const miss = left;
         const t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
         const head = ['[도우미 학습 묶음] ' + t + ' · 일괄 점검에서 도우미가 값을 확실히 못 찾은 매체 ' + miss.length + '개 (📌 ' + VER + ')', '', '요청: 매체마다 확인용 기사를 직접 열어 문제 항목의 맞는 XPath를 찾고, 도우미(core.js)가 왜 못 찾았는지 원인을 묶어 특정 매체 땜질이 아닌 일반 규칙으로 고쳐 주세요. 지침(추출정보 순서 title, author, inserted, content, category, email · 단순한 XPath · 실제 기사에 돌려 확인)을 따르고, 고친 뒤 회귀 허브로 이전 결과가 깨지지 않는지 확인해 주세요.', ''];
         const body = miss.map((it, i) => '==================== ' + (i + 1) + '/' + miss.length + ' ====================\n' + claudeBundle({ cid: it.cid, mid: it.mid, media: it.media, url: it.url, cur: it.cur, problems: [...new Set([...(it.req || []).map(x => '필수 추출정보 없음: ' + x), ...(it.ai || []), ...((it.d.report || []).filter(r => r.status === 'bad').map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 160)))])].slice(0, 12), arts: it.d.samples || [] }).split('\n').filter(l => !/^요청: 위 기사들을/.test(l)).join('\n'));
         const txt = head.concat(body).join('\n');
         try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' })); a.download = '도우미 학습 묶음 ' + t.replace(/[-: ]/g, '').slice(4, 12) + '.txt'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); } catch (e) { }
-        copyText(txt, () => alertLine('못 찾은 매체 ' + miss.length + '개를 파일로 받고 클립보드에도 복사했어요. Claude에 파일을 올리거나 붙여 넣으면 도우미를 고쳐요.'));
+        copyText(txt, () => alertLine('못 찾은 매체 ' + miss.length + '개를 파일로 받고 클립보드에도 복사했어요. Claude에 파일을 올리거나 붙여 넣으면 도우미를 고쳐요. 다 보냈으면 [🧹 묶음 초기화]를 누르세요.'));
       }); }
     link('📈 효과 수치', showStats);
     if (!P.querySelector('.logline')) P.querySelector('.logbar').innerHTML = '<span class="logline" style="opacity:.8"></span>';
@@ -1122,5 +1148,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v113';
+const FILLER_VER = 'v114';
 const FILLER_BOOKMARKLET = 0;

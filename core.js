@@ -1,4 +1,4 @@
-/* rules-version: 122 */
+/* rules-version: 123 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -451,7 +451,7 @@ const VALID = {
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) &&
-    !/^\s*(본문|본문\s?내용|기사\s?본문|작성자\s?정보|컨텐츠\s?정보|콘텐츠\s?정보|게시물\s?정보|관련\s?자료|댓글(\s?목록)?|목록|이전글|다음글|공유|SNS\s?공유)\s*$/i.test(v[0]) && /* 화면 읽기용 숨은 제목(그누보드 sr-only "본문" 등)은 카테고리 아님 */ !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
+    !/^\s*(본문|본문\s?내용|기사\s?본문|작성자\s?정보|컨텐츠\s?정보|콘텐츠\s?정보|게시물\s?정보|관련\s?자료|댓글(\s?목록)?|목록|이전글|다음글|공유|SNS\s?공유|(이?메일|기사|글)\s?(보내기|전송)|인쇄(하기)?|프린트|스크랩|글자\s?(크기|크게|작게))\s*$/i.test(v[0]) && /* 화면 읽기용 숨은 제목(그누보드 sr-only "본문" 등)은 카테고리 아님 */ !/(기자|특파원|통신원|에디터|논설위원)(\s|$)|@[\w-]+\./.test(v[0]) && // 기자명·이메일 칸(예: li.re_text strong "정승호 기자")은 카테고리 아님
     !/(^|\s)(홈|home)\s*[›>»\/]|[›>»].*[›>»]|\Sㅣ\S|\sㅣ\s/i.test(v[0]) && new Set(v.filter(Boolean)).size <= 3, // 값이 4개 이상이면 메뉴 목록
   email: v => v.some(x => /[\w.-]+@[\w-]+\.[\w.]+/.test(x)),
 };
@@ -647,6 +647,22 @@ function dynamicCandidates(samples) {
     const b0 = fbPath(el) || fbPathStyle(el); if (!b0) continue; const X = b0 + '[contains(.,"@")]'; if (xp(d0, X).nodes[0] !== el) continue;
     c.author.push(`normalize-space(substring-before(substring-after(${X},"("),","))`); c.email.push(`normalize-space(substring-before(substring-after(${X},","),")"))`); break;
   }
+  // 게시판 표의 '이름표 칸 + 값 칸' (예: 육아방송 <th>작성자</th><td>미국 통신원</td>, <th>E-mail</th><td>…</td>)
+  { const LB = { author: /^(작성자|글쓴이|기자명?|기고자)$/, email: /^(e-?mail|이메일|메일)$/i, inserted: /^(등록일시?|작성일시?|게재일시?|입력일시?)$/ };
+    for (const { doc: d } of samples) for (const f of ['author', 'email', 'inserted']) for (const el of d.querySelectorAll('th,dt')) {
+      const t = el.textContent.replace(/\s+/g, ' ').replace(/[:：]/g, '').trim(), nx = el.nextElementSibling;
+      if (!LB[f].test(t) || !nx || !/^(TD|DD)$/.test(nx.tagName) || el.closest('footer,header,nav,aside')) continue;
+      const x = `//${el.tagName.toLowerCase()}[contains(.,"${t}")]/following-sibling::${nx.tagName.toLowerCase()}[1]`;
+      if (xp(d, x).nodes[0] === nx) { if (!c[f].includes(x)) c[f].push(x); break; }
+    } }
+  // 제목 바로 아래 한 줄에 날짜·기자·이메일이 같이 적힌 경우 (예: 빌보드코리아 <span><time>2026.12.15</time> | by 김수경 | ksk@…</span>)
+  //   첫 기사에 이메일이 없을 수 있어 기사마다 본다
+  for (const { doc: d } of samples) { const h = [...d.querySelectorAll('h1,h2,h3')].find(e => e.textContent.trim().length > 5 && !e.closest('footer,header nav,aside')), box = h && h.parentElement;
+    for (const el of box ? box.querySelectorAll('span,p,div,em,li') : []) {
+      const own = [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' ');
+      if (!/[\w.+-]+@[\w-]+\.[\w.]+/.test(own) || el.textContent.replace(/\s+/g, ' ').trim().length > 120 || fbInChrome(el)) continue;
+      const x = uniqueBase(el, d); if (x && !c.email.includes(x)) c.email.push(x); break;
+    } }
   c.email.push('//a[starts-with(@href,"mailto:") and not(starts-with(@href,"mailto:?"))]/@href');
   return c;
 }
@@ -676,6 +692,17 @@ function authorDup(vals) {
   if (v.length > 1 && new Set(v).size < v.length) return true;
   const toks = (v[0] || '').split(/[^가-힣]+/).filter(t => t.length >= 2 && t.length <= 4 && !/^(기자|특파원|에디터|위원|객원기자|통신원)$/.test(t));
   return new Set(toks).size < toks.length;
+}
+// '기사입력'·'입력'·'등록' 같은 이름표 바로 뒤 칸의 날짜 (예: <span class="sm_tit">기사입력</span> <span class="sm_num">2026.11.17 14:06</span>)
+function dateCellCands(samples) {
+  const out = [], d = samples[0].doc;
+  for (const e of d.querySelectorAll('span,td,dd,li,p,em,time,div')) {
+    if (e.children.length || !/20\d\d\s*[-.\/년]\s*\d{1,2}\s*[-.\/월]\s*\d{1,2}\D{0,4}\d{1,2}:\d{2}/.test(e.textContent)) continue;
+    const pv = e.previousElementSibling; if (!pv || !/^\s*(기사)?\s*(입력|등록|작성|승인|게재)(일시?|시간)?\s*[:：]?\s*$/.test(pv.textContent)) continue;
+    const c = (e.getAttribute('class') || '').trim(); if (!c) continue;
+    const x = `//${e.tagName.toLowerCase()}[@class="${c}"]`; out.push(xp(d, x).nodes.length > 1 ? `(${x})[1]` : x);
+  }
+  return [...new Set(out)];
 }
 function pickField(field, cands, samples) {
   cands = [...new Set(cands.map(x => noTbody(x, samples)))];
@@ -710,7 +737,8 @@ function pickField(field, cands, samples) {
     }
     // 기사(제목)는 서로 다른데 '본문'만 모든 기사에서 똑같으면 푸터 같은 공통 영역 (같은 페이지를 여러 번 받은 경우는 판단하지 않음)
     const heads = samples.map(s => { const h = s.doc.querySelector('h1,h2,title'); return (s.doc.title || '') + '|' + (h ? h.textContent.trim() : ''); });
-    if (field === 'content' && samples.length > 1 && new Set(heads).size > 1) {
+    const diffPages = new Set(samples.map(s => s.url)).size > 1 && new Set(samples.map(s => (s.raw || '').length)).size > 1; // <title>·h1이 모두 사이트 이름뿐인 솔루션(킴스큐 계열 josun.kr·yltopnews.kr)은 주소·원본 길이로 다른 기사인지 본다
+    if (field === 'content' && samples.length > 1 && (new Set(heads).size > 1 || diffPages)) {
       const txt = per.map(r => r.vals.join('').replace(/\s/g, '')).filter(Boolean);
       if (txt.length > 1 && new Set(txt).size === 1) { tried.push(x + ' (모든 기사에서 글이 똑같음 → 푸터 같은 사이트 공통 영역)'); continue; }
     }
@@ -1494,7 +1522,10 @@ function whyMissing(field, samples, R) {
   if (field === 'content') {
     // 본문 상자(워드프레스 entry-content 등)가 있는데 글이 비어 있고 한 줄 소개(og:description)만 있는 사진 갤러리 글 (예: 스타일조선)
     { const BOX = '//div[contains(@class,"entry-content") or contains(@class,"post-content") or contains(@class,"article-body") or @itemprop="articleBody"]';
-      const empty = samples.filter(s => { const b = s.doc.evaluate(BOX, s.doc, null, 9, null).singleNodeValue; if (!b) return false; const c = b.cloneNode(true); c.querySelectorAll('script,style,noscript,[class*="sns"],[class*="share"]').forEach(x => x.remove()); return c.textContent.replace(/\s/g, '').length < 30 && !!s.doc.querySelector('meta[property="og:description"][content]'); });
+      const empty = samples.filter(s => { const b = s.doc.evaluate(BOX, s.doc, null, 9, null).singleNodeValue; if (!b) return false; const c = b.cloneNode(true); c.querySelectorAll('script,style,noscript,[class*="sns"],[class*="share"]').forEach(x => x.remove());
+        // 사진 밑에 "무단전재 금지"·"- 책임은 작성자에게 … -" 같은 안내 줄만 있는 기사도 글이 없는 것으로 본다 (예: koreaissuetimes.org)
+        [...c.querySelectorAll('p,div,span')].forEach(x => { const t = x.textContent.replace(/\s+/g, ' ').trim(); if (!x.querySelector('p,div') && t.length < 90 && (/무단\s?전재|재배포|저작권자/.test(t) || /^-.+-$/.test(t))) x.remove(); });
+        return c.textContent.replace(/\s/g, '').length < 30 && !!(b.querySelector('img') || s.doc.querySelector('meta[property="og:description"][content]')); });
       if (samples.length && empty.length * 3 >= samples.length * 2) {
         const msg = `기사 ${samples.length}건 중 ${empty.length}건의 본문 상자에 글이 없습니다 (사진·갤러리뿐, 한 줄 소개는 og:description에만) → 이미지 형식 기사입니다. 수집할 본문이 없어 "이미지 형식 기사" 장애 꼬리표 대상입니다.`;
         why.unshift(msg); if (R && R.warns && !R.warns.some(w => /이미지 형식 기사/.test(w))) R.warns.push(msg);
@@ -1683,7 +1714,14 @@ async function analyzeMain(input, progress, hop) {
     const mr = homeDoc.querySelector('meta[http-equiv="refresh" i]'), m = mr && (mr.getAttribute('content') || '').match(/url\s*=\s*['"]?([^'";\s]+)/i);
     if (!m || homeDoc.querySelectorAll('a[href]').length >= 10) break;
     const to = abs(m[1], home.final || url); let toHost = ''; try { toHost = new URL(to).host; } catch (e) { break; }
-    if (noWww(toHost) !== noWww(homeHost)) break;
+    if (noWww(toHost) !== noWww(homeHost)) {
+      // 다른 도메인으로 넘기는 첫 화면(예: gdib.kr → gdib.dkbsoft.com)은 도메인 이동으로 보고, 넘어간 주소로 한 번만 다시 분석한다
+      if (hop || !/^https?:$/.test(new URL(to).protocol)) break;
+      LOG('첫 화면이 다른 도메인으로 넘어감 → ' + to);
+      const R2 = await analyzeMain(to, progress, 1);
+      R2.warns.unshift(`홈페이지가 다른 도메인(${toHost})으로 바로 넘어갑니다 → 사이트가 정식으로 옮긴 주소인지(임시 주소·다른 사이트인지) 먼저 확인하고, 맞으면 미디어 정보의 홈페이지 URL과 허용 도메인도 함께 바꾸세요.`);
+      return R2;
+    }
     const r = await api(to); if (!r || !r.ok || r.status !== 200) break;
     LOG('첫 화면이 meta refresh로 넘어감 → ' + to);
     R.notes.push(`홈페이지가 ${to}로 바로 넘어가는(meta refresh) 첫 화면이라 넘어간 페이지로 분석했습니다.`);
@@ -1869,7 +1907,7 @@ async function analyzeMain(input, progress, hop) {
       const all = samples.concat(got); junk = junkOf(all);
       const good = all.filter(s => !junk.includes(s));
       R.junkUrls = junk.map(j => j.url);
-      if (good.length) { samples.length = 0; samples.push(...good.slice(0, Math.max(3, idxs.length))); R.notes.push(`테스트·빈 기사 ${junk.length}건은 추출정보 확인에서 뺐습니다 (예: ${junk[0].url})`); }
+      if (junk.length && good.length) { samples.length = 0; samples.push(...good.slice(0, Math.max(3, idxs.length))); /* 기사를 더 받아 다시 재면 빈 기사가 0건일 수 있다 (예: 안양희망신문) */ R.notes.push(`테스트·빈 기사 ${junk.length}건은 추출정보 확인에서 뺐습니다 (예: ${junk[0].url})`); }
     }
   }
   // 입력한 주소가 기사이고, 목록에서 고른 나머지 표본이 그보다 30일 넘게 오래됐으면(갱신 멈춘 사이트맵 등) 입력한 기사로만 추출정보를 찾는다
@@ -1917,6 +1955,19 @@ async function analyzeMain(input, progress, hop) {
       }
     }
   }
+  // 사이트맵 lastmod는 오늘인데 실제 기사는 몇 년 전인 경우(빌드 때마다 lastmod를 새로 찍고 옛 글이 앞에 있음, 예: ubiresearchnet.com) → 더 최근 기사가 나오는 목록으로 바꾼다
+  if (best.type === 'urlset' && samples.length && best.newest && Date.now() - best.newest < 7 * DAY) {
+    const dOf = s => sniffDate(s.raw || ''), mx = Math.max(0, ...samples.map(dOf).filter(Boolean));
+    if (mx && Date.now() - mx > 180 * DAY) for (const c of R.candidates.filter(c => c.usable && c !== best && c.type !== 'urlset' && (c.articleLinks || []).length >= 5).sort((a, b) => b.score - a.score).slice(0, 3)) {
+      const got = (await pool(c.articleLinks.slice(0, 3), 3, getArt)).filter(s => s && s.doc && s.status === 200);
+      const good = got.filter(s => { const d = dOf(s); return d && d > mx + 30 * DAY && d < Date.now() + DAY; });
+      if (good.length < 2) continue;
+      R.warns.push(`사이트맵의 날짜(lastmod)는 최근이지만 앞쪽 기사는 실제로 ${fmt(mx)} 이전 글입니다 → 최근 기사가 나오는 ${c.label || c.startUrl}로 바꿨습니다.`);
+      best.newest = mx; best.stale = true; best.notes.push('앞쪽 기사가 옛 글이라 쓰지 않음'); c.score = best.score + 1; best = c; R.best = c;
+      samples.length = 0; samples.push(...good); arts.length = 0; arts.push(...c.articleLinks);
+      break;
+    }
+  }
   R.samples = samples.map(s => s.url);
   R.cmsAll = [...new Set(R.cms.concat(detectCMSAll(samples.map(s => s.raw))))]; // 기사 원본까지 본 솔루션 (학습·기본 후보용, 메모는 R.cms)
 
@@ -1947,6 +1998,19 @@ async function analyzeMain(input, progress, hop) {
   for (const [f, label] of FIELDS) {
     const cands = [...(f === 'email' && dyn.email[0] === 'CF' ? ['CF'] : []), ...T[f], ...dyn[f].filter(x => x !== 'CF'), ...(R.cmsAll || []).flatMap(c => (CMS_DEFAULTS[c] || {})[f] || [])];
     let sel = pickField(f, [...new Set(cands)], samples);
+    // 게재시간 자리가 '접속한 오늘 날짜'만 찍는 사이트: 모든 기사가 똑같이 오늘(시각 없음)인데, 시각까지 있고 오늘이 아닌 다른 날짜 칸이 있으면 그 칸을 쓴다
+    let todayNote = '';
+    if (sel && f === 'inserted' && samples.length > 1) {
+      const v0 = (sel.per || []).map(v => String((v || [])[0] || '').trim()).filter(Boolean), kday = t => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
+      if (v0.length > 1 && new Set(v0).size === 1 && !/\d{1,2}:\d{2}/.test(v0[0]) && parseDate(v0[0]) && kday(parseDate(v0[0])) === kday(Date.now())) {
+        for (const x of [...new Set(cands)].concat(dateCellCands(samples))) {
+          if (x === sel.xpath || x === 'CF') continue;
+          const s2 = pickField(f, [x], samples); if (!s2) continue;
+          const v2 = s2.per.map(v => String((v || [])[0] || '')), d2 = v2.map(v => parseDate(v));
+          if (d2.every(d => d && d < Date.now() + DAY) && v2.every(v => /\d{1,2}:\d{2}/.test(v)) && d2.some(d => kday(d) !== kday(Date.now()))) { todayNote = `${sel.xpath}는 기사 날짜가 아니라 접속한 날짜(${v0[0].slice(0, 20)})라서 실제 게재시간 칸으로 바꿨습니다.`; sel = s2; break; }
+        }
+      }
+    }
     // inserted는 가능하면 년/월/일/시간/초까지 (지침): 처음 맞은 위치가 날짜만·분까지면, 같은 날짜에 시간·초까지 있는 다른 위치를 찾는다
     let insNote = '';
     if (sel && f === 'inserted') {
@@ -1965,7 +2029,7 @@ async function analyzeMain(input, progress, hop) {
         if (p2 > bp && d2.every((d, i) => !d || !d0[i] || Math.abs(d - d0[i]) <= 1.5 * DAY)) { insNote = `${sel.xpath}는 ${bp === 1 ? '날짜만' : '분까지만'} 나와서 시간${p2 === 3 ? '·초' : ''}까지 나오는 위치로 바꿨습니다.`; sel = s2; bp = p2; if (bp === 3) break; }
       }
     }
-    const out = { field: f, label, sel, notes: insNote ? [insNote] : [] };
+    const out = { field: f, label, sel, notes: [todayNote, insNote].filter(Boolean) };
     Object.defineProperty(out, 'cands', { value: [...new Set(cands)], enumerable: false }); // 채점기 의견용 (결과로 내보내지 않음)
     // 기자명·이메일 칸(알려진 CMS 위치)은 모든 기사에 있는데 값을 안 적은 기사가 많은 사이트: 칸이 있고 적힌 값이 모두 이름이면 그 칸을 쓴다
     //   예) 전주일보 jj1news.com ul.art_info 의 첫 칸 a — 5건 중 1건만 "오경환 ohkhwan@daum.net", 나머지는 빈 칸
@@ -4253,17 +4317,38 @@ const FILLER_SRC = String(async function () {
   const solOptions = d => { const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null; let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
     const L = sel ? [...sel.querySelectorAll('option')].filter(o => o.value).map(o => o.textContent.trim()).filter(Boolean) : []; return L.length ? L : null; };
   const solCache = {};
+  // 화면 값 읽기: 솔루션 라디오가 켜져 있으면 옆 칸의 이름, 다른 것이 켜져 있으면 '솔루션 아님', 칸이 없으면 null
+  const solRead = (d, live) => {
+    const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null;
+    const isOn = x => live ? x.checked : x.hasAttribute('checked');
+    const grp = r.name ? [...d.querySelectorAll('input[type="radio"]')].filter(x => x.name === r.name) : [r], on = grp.find(isOn);
+    let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
+    const o = sel && (live ? sel.options[sel.selectedIndex] : sel.querySelector('option[selected]')), nm = o && o.value ? o.textContent.trim() : '';
+    if (on && on.value === 'solution') return nm || null;
+    return on ? NOSOL : null;
+  };
+  // 미디어 화면을 숨은 창으로 실제로 띄워 선택된 값을 읽는다 (원본 소스에는 선택 표시가 없고 화면이 뜬 뒤 채워질 수 있음 — 환경이슈신문 6787이 '인스 빼기'를 빠져나간 원인 후보)
+  const solLive = mid => new Promise(ok => {
+    const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
+    const t0 = Date.now(); let seen = 0; const end = v => { f.remove(); ok(v); };
+    f.src = '/admin/media/edit/' + mid; document.body.appendChild(f);
+    (async () => { for (;;) {
+      await sleep(300); let d; try { d = f.contentDocument; } catch (e) { return end(null); }
+      if (d && d.readyState === 'complete' && d.location.href !== 'about:blank' && d.querySelector('input[type="radio"][value="solution"]')) {
+        if (!seen) seen = Date.now(); const v = solRead(d, true), t = Date.now() - seen;
+        if (v && v !== NOSOL) return end(v); if (t > 1500) return end(v); // 솔루션 이름이 보이면 바로, '솔루션 아님'은 화면이 다 채워질 때까지 기다린 뒤 확정
+      }
+      if (Date.now() - t0 > 20000) return end(null);
+    } })();
+  });
   const mediaSol = async mid => {
-    if (!mid) return null; if (solCache[mid] !== undefined) return solCache[mid];
+    if (!mid) return null; if (solCache[mid]) return solCache[mid];
+    let v = null;
     try { const d = new DOMParser().parseFromString(await (await fetch('/admin/media/edit/' + mid, { credentials: 'same-origin' })).text(), 'text/html');
-      const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return (solCache[mid] = null);
-      { const L = solOptions(d); if (L && L.join('|') !== msol().join('|')) ls.set(SLK, L); }
-      // 같은 묶음(미입력·URL·솔루션·URL 작동 안함)에서 체크된 것이 솔루션이 아니면 솔루션 아님. 체크 표시가 원본에 없으면 솔루션 칸 선택값으로 판단
-      const grp = r.name ? [...d.querySelectorAll('input[type="radio"]')].filter(x => x.name === r.name) : [r], on = grp.find(x => x.hasAttribute('checked'));
-      if (on && on.value !== 'solution') return (solCache[mid] = NOSOL);
-      let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
-      const o = sel && sel.querySelector('option[selected]'); return (solCache[mid] = o && o.value ? o.textContent.trim() : NOSOL);
-    } catch (e) { return (solCache[mid] = null); }
+      const L = solOptions(d); if (L && L.join('|') !== msol().join('|')) ls.set(SLK, L);
+      v = solRead(d, false); } catch (e) { }
+    if (!v || v === NOSOL) v = await solLive(mid); // 원본에서 솔루션 이름이 바로 나올 때만 그대로 믿는다
+    if (v) solCache[mid] = v; return v;
   };
   // 최종 기사 거르기: 도우미가 사이트에서 확인한 최종 기사 날짜가 고른 기간보다 오래되면 거름 (점검은 하고 결과를 '거름'으로)
   const PERIODS = [['1주', 7], ['2주', 14], ['한달', 30], ['3개월', 90], ['6개월', 180], ['1년', 365]];
@@ -4273,7 +4358,7 @@ const FILLER_SRC = String(async function () {
   const fltWhy = async (c, f, cid, mid) => {
     if ((f.cyc || []).length && !f.cyc.includes(String(c.cycle || ''))) return '거름: 주기 ' + ((CYC.find(x => x[0] === String(c.cycle)) || [0, c.cycle || '모름'])[1]);
     const mt = memoTerms(f).find(t => String(c.memo || '').includes(t)); if (mt) return '거름: 메모에 "' + mt + '"';
-    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; }
+    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; if (!so) return '거름: 솔루션 확인 못 함 (미디어 화면의 기자뉴스 검색 칸을 읽지 못함 → 직접 확인)'; }
     return '';
   };
   function batchHome() {
@@ -4493,13 +4578,18 @@ const FILLER_SRC = String(async function () {
     { const quiet = items.filter(it => it.st === 'ok' || it.st === 'saved').length; if (quiet) { let on = false; const a = link('예외만 보기 (' + (items.length - quiet) + '개)', () => { on = !on; P.querySelectorAll('tr[data-st="ok"],tr[data-st="saved"]').forEach(r => { r.style.display = on ? 'none' : ''; }); a.textContent = on ? '전체 보기 (' + items.length + '개)' : '예외만 보기 (' + (items.length - quiet) + '개)'; }); } }
     // 🤖 못 찾은 매체 묶음: 필수값 없음·AI 재점검 권장·❌ 항목이 있는 매체를 한 파일로 → Claude에 주면 도우미 규칙을 고치는 데 씀
     { const miss = items.filter(it => it.d && ((it.req || []).length || (it.ai || []).length || ((it.d.report || []).some(r => r.status === 'bad'))));
-      if (miss.length) link('🤖 못 찾은 매체 묶음 내보내기 (' + miss.length + ')', () => {
+      // 한 번 내보낸 묶음은 [🧹 묶음 초기화]로 비운다 (결과 표는 그대로, 묶음 대상에서만 뺌 · 새로 점검하면 다시 잡힘)
+      const left = miss.filter(it => !it.sent), gone = miss.filter(it => it.sent), redo = () => { ls.set(BK, res); showBatch(res); };
+      const wipe = () => { left.forEach(it => { it.sent = Date.now(); }); redo(); };
+      if (left.length) link('🧹 묶음 초기화 (' + left.length + ')', () => { if (confirm('못 찾은 매체 ' + left.length + '개를 묶음에서 비울까요? 결과 표는 그대로 남고, 되돌릴 수 있어요.')) wipe(); });
+      if (gone.length) link('↩️ 초기화한 묶음 되돌리기 (' + gone.length + ')', () => { gone.forEach(it => { delete it.sent; }); redo(); });
+      if (left.length) link('🤖 못 찾은 매체 묶음 내보내기 (' + left.length + ')', () => { const miss = left;
         const t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
         const head = ['[도우미 학습 묶음] ' + t + ' · 일괄 점검에서 도우미가 값을 확실히 못 찾은 매체 ' + miss.length + '개 (📌 ' + VER + ')', '', '요청: 매체마다 확인용 기사를 직접 열어 문제 항목의 맞는 XPath를 찾고, 도우미(core.js)가 왜 못 찾았는지 원인을 묶어 특정 매체 땜질이 아닌 일반 규칙으로 고쳐 주세요. 지침(추출정보 순서 title, author, inserted, content, category, email · 단순한 XPath · 실제 기사에 돌려 확인)을 따르고, 고친 뒤 회귀 허브로 이전 결과가 깨지지 않는지 확인해 주세요.', ''];
         const body = miss.map((it, i) => '==================== ' + (i + 1) + '/' + miss.length + ' ====================\n' + claudeBundle({ cid: it.cid, mid: it.mid, media: it.media, url: it.url, cur: it.cur, problems: [...new Set([...(it.req || []).map(x => '필수 추출정보 없음: ' + x), ...(it.ai || []), ...((it.d.report || []).filter(r => r.status === 'bad').map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 160)))])].slice(0, 12), arts: it.d.samples || [] }).split('\n').filter(l => !/^요청: 위 기사들을/.test(l)).join('\n'));
         const txt = head.concat(body).join('\n');
         try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' })); a.download = '도우미 학습 묶음 ' + t.replace(/[-: ]/g, '').slice(4, 12) + '.txt'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); } catch (e) { }
-        copyText(txt, () => alertLine('못 찾은 매체 ' + miss.length + '개를 파일로 받고 클립보드에도 복사했어요. Claude에 파일을 올리거나 붙여 넣으면 도우미를 고쳐요.'));
+        copyText(txt, () => alertLine('못 찾은 매체 ' + miss.length + '개를 파일로 받고 클립보드에도 복사했어요. Claude에 파일을 올리거나 붙여 넣으면 도우미를 고쳐요. 다 보냈으면 [🧹 묶음 초기화]를 누르세요.'));
       }); }
     link('📈 효과 수치', showStats);
     if (!P.querySelector('.logline')) P.querySelector('.logbar').innerHTML = '<span class="logline" style="opacity:.8"></span>';
@@ -4547,7 +4637,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v113';
+const FILLER_VER = 'v114';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
