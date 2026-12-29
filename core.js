@@ -1,4 +1,4 @@
-/* rules-version: 110 */
+/* rules-version: 111 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -855,7 +855,8 @@ function refineContent(sel, samples, more) {
     for (const t of ok ? rep : []) {
       // "[매체 = 홍길동 기자]"만 있는 줄은 기자 이름이 바뀌어도 빠지게 매체명 + "기자]"로 (예: 프랜사이트)
       const bl = t.match(/^\[\s*([^\]=]{2,20}?)\s*=\s*[가-힣A-Za-z·\s]{2,15}(기자|특파원|객원기자)\s*\]$/);
-      const tok = bl ? `[${bl[1]}` : t.replace(/["\u201c\u201d]/g, ' ').slice(0, 20).trim(); if (!bl && tok.length < 10) continue;
+      // 크롤러는 XPath를 "|"로 나눠 읽으므로, 글자 안의 "|"는 쓰지 않는다 → "|" 없는 첫 조각(10자 이상)으로 (예: 메가포네 "… www.youtube.com | …" → Unfinished literal)
+      const tok = bl ? `[${bl[1]}` : ((t.replace(/["\u201c\u201d]/g, ' ').split(/[|｜]/).map(x => x.trim()).find(x => x.length >= 10) || '').slice(0, 20).trim()); if (!bl && tok.length < 10) continue;
       const c = bl ? `(contains(.,"${tok}") and contains(.,"${bl[2]}]") and string-length(.)<40)` : `(contains(.,"${tok}") and string-length(.)<${t.length + 10})`;
       if (!conds.includes(c)) { conds.push(c); covered.add(t); found.push(`기사마다 똑같은 문단: "${t.slice(0, 30)}${t.length > 30 ? '…' : ''}"`); }
     }
@@ -1015,7 +1016,8 @@ function refineContent(sel, samples, more) {
   // 지침: "(매체) 홍길동 기자 = 본문…"처럼 첫 줄에 기자 표기가 붙어 있으면 그 줄만 빼고, 기자 표기 뒤 본문은 substring-after로 따로 살린다
   //   "루미팩트 홍길동 기자 | 본문…"처럼 "|"로 이어 쓴 경우도 같다. 첫 줄이 <p> 없이 상자 바로 아래 글자(text())인 기사도 있어 두 갈래 모두 본다
   // "[매체명 홍길동 기자] 본문…"(기자]), "[호남미디어연합] 본문…"(매체명 꺾쇠)도 같다 — 첫 줄에서 그 표기 뒤 본문만 (지침 예: xal-body 기자])
-  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜\]]/); if (m && m.index < 60) return m[0]; const b = t.match(/^\s*(\[[^\[\]"]{2,30}\])/); return b && !/사진|인터뷰|단독|속보|기고|칼럼|사설|포토|영상|종합|특집|기획|오피니언|논평|해설|주장|시론|기자수첩|편집자|알림|공지|안내|정정|반론|부고|인사/.test(b[1]) ? b[1] : null; };
+  // "(동남권24뉴스=이정희 기자) 본문…"처럼 괄호로 닫는 표기(기자))도 같다 (예: 동남권24뉴스 esznews.com)
+  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜\])]/); if (m && m.index < 60) return m[0]; const b = t.match(/^\s*(\[[^\[\]"]{2,30}\])/); return b && !/사진|인터뷰|단독|속보|기고|칼럼|사설|포토|영상|종합|특집|기획|오피니언|논평|해설|주장|시론|기자수첩|편집자|알림|공지|안내|정정|반론|부고|인사/.test(b[1]) ? b[1] : null; };
   const branches = [tail, ...(tail === 'p' && xpath.includes(` | ${contT}/text()`) ? ['text()'] : [])];
   const leadOf = (s, br) => tokOf(xp(s.doc, at(br)).vals.find(v => v && v.length > 15) || '');
   const perS = samples.map(s => branches.map(br => leadOf(s, br)));
@@ -1032,7 +1034,7 @@ function refineContent(sel, samples, more) {
       extras.unshift(ex); extra = extra || ex;
     }
     notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 ${useBr.length > 1 ? '세 줄로' : '두 줄로'} 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extras.slice(0, useBr.length).join(' , ')} (그 줄에서 "${tok}" 뒤 본문만)`);
-  } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
+  } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]|기자\)/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
   // 본문 상자 바로 아래 목록(<ul>·<ol>)도 기사 내용이면 함께 잡는다 (예: K-Study Times "지금 확인할 것" 번호 목록)
   //   메뉴·관련기사·태그·공유 같은 이름의 목록은 뺀다. 같은 제외 조건(구분선 아래 등)을 그대로 붙인다
   if (tail === 'p' && !/\/(ul|ol)(\[|$| )/.test(xpath)) {
@@ -3264,6 +3266,14 @@ function cycleValue(txt) {
   const opts = [24, 12, 8, 6, 4, 3, 2, 1.5, 1, 0.5, 0.2];
   return String(opts.reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a));
 }
+// 안전장치: XPath 글자("…") 안에 "|"가 있으면 크롤러가 거기서 XPath를 잘라 "Unfinished literal" 오류가 난다
+//   → contains(…,"…|…")는 "|" 없는 가장 긴 조각으로 바꾼다 (조각이 없으면 그대로 두고 경고는 점검에서)
+function pipeSafe(x) {
+  return String(x || '').replace(/contains\(([^,()]*(?:\([^()]*\))?[^,()]*),\s*"([^"]*[|｜][^"]*)"\)/g, (m, a, lit) => {
+    const seg = lit.split(/[|｜]/).map(v => v.trim()).sort((p, q) => q.length - p.length)[0] || '';
+    return seg.length >= 4 ? `contains(${a},"${seg}")` : m;
+  });
+}
 function crawlerSettings(R) {
   const cs = R.csrStart, b = cs ? Object.assign({}, R.best, { type: 'home', startUrl: cs.url, xpath: cs.xpath }) : R.best, gate = b.type === 'gate';
   const host = R.homeHost || '';
@@ -3271,10 +3281,10 @@ function crawlerSettings(R) {
   const fields = [];
   for (const f of R.fields || []) {
     if (!f.sel) continue;
-    fields.push({ type: f.sel.type === 'cfemails' ? 14 : FIELD_CODE[f.field], name: f.field, val: f.sel.xpath });
+    fields.push({ type: f.sel.type === 'cfemails' ? 14 : FIELD_CODE[f.field], name: f.field, val: pipeSafe(f.sel.xpath) });
     if (f.field === 'content') {
-      (f.extras || []).forEach(x => fields.push({ type: 5, name: 'content(추가 줄)', val: x }));
-      (f.sel.nocontent || []).forEach(x => fields.push({ type: 10, name: 'nocontent', val: x }));
+      (f.extras || []).forEach(x => fields.push({ type: 5, name: 'content(추가 줄)', val: pipeSafe(x) }));
+      (f.sel.nocontent || []).forEach(x => fields.push({ type: 10, name: 'nocontent', val: pipeSafe(x) }));
     }
   }
   const author = (R.fields || []).find(f => f.field === 'author');
@@ -4129,6 +4139,7 @@ const FILLER_SRC = String(async function () {
         const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
         const d = await askHelper(w, c.mediaUrl, c.current);
+        it.cur = c.current; // 못 찾은 매체 묶음 내보내기(도우미 학습용)에 지금 설정을 같이 싣는다
         it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
       } catch (e) {
         if (e.message === 'NOHELPER') { say('❌ 도우미 창이 응답하지 않아요. CrawlerHelper.exe를 켜고 다시 눌러 주세요.' + (res.items.length ? '<br>여기까지 ' + res.items.length + '개 결과는 [지난 결과 보기]에 남아 있어요.' : '')); clearBtns(); btn('처음으로', batchHome, true); btn('닫기', () => P.remove()); return; }
@@ -4201,6 +4212,16 @@ const FILLER_SRC = String(async function () {
     btn('처음으로', batchHome);
     // 예외만 보기: ✅ 문제없음·💾 저장함 줄은 숨기고 사람이 볼 것만
     { const quiet = items.filter(it => it.st === 'ok' || it.st === 'saved').length; if (quiet) { let on = false; const a = link('예외만 보기 (' + (items.length - quiet) + '개)', () => { on = !on; P.querySelectorAll('tr[data-st="ok"],tr[data-st="saved"]').forEach(r => { r.style.display = on ? 'none' : ''; }); a.textContent = on ? '전체 보기 (' + items.length + '개)' : '예외만 보기 (' + (items.length - quiet) + '개)'; }); } }
+    // 🤖 못 찾은 매체 묶음: 필수값 없음·AI 재점검 권장·❌ 항목이 있는 매체를 한 파일로 → Claude에 주면 도우미 규칙을 고치는 데 씀
+    { const miss = items.filter(it => it.d && ((it.req || []).length || (it.ai || []).length || ((it.d.report || []).some(r => r.status === 'bad'))));
+      if (miss.length) link('🤖 못 찾은 매체 묶음 내보내기 (' + miss.length + ')', () => {
+        const t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+        const head = ['[도우미 학습 묶음] ' + t + ' · 일괄 점검에서 도우미가 값을 확실히 못 찾은 매체 ' + miss.length + '개 (📌 ' + VER + ')', '', '요청: 매체마다 확인용 기사를 직접 열어 문제 항목의 맞는 XPath를 찾고, 도우미(core.js)가 왜 못 찾았는지 원인을 묶어 특정 매체 땜질이 아닌 일반 규칙으로 고쳐 주세요. 지침(추출정보 순서 title, author, inserted, content, category, email · 단순한 XPath · 실제 기사에 돌려 확인)을 따르고, 고친 뒤 회귀 허브로 이전 결과가 깨지지 않는지 확인해 주세요.', ''];
+        const body = miss.map((it, i) => '==================== ' + (i + 1) + '/' + miss.length + ' ====================\n' + claudeBundle({ cid: it.cid, mid: it.mid, media: it.media, url: it.url, cur: it.cur, problems: [...new Set([...(it.req || []).map(x => '필수 추출정보 없음: ' + x), ...(it.ai || []), ...((it.d.report || []).filter(r => r.status === 'bad').map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 160)))])].slice(0, 12), arts: it.d.samples || [] }).split('\n').filter(l => !/^요청: 위 기사들을/.test(l)).join('\n'));
+        const txt = head.concat(body).join('\n');
+        try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + txt], { type: 'text/plain;charset=utf-8' })); a.download = '도우미 학습 묶음 ' + t.replace(/[-: ]/g, '').slice(4, 12) + '.txt'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); } catch (e) { }
+        copyText(txt, () => alertLine('못 찾은 매체 ' + miss.length + '개를 파일로 받고 클립보드에도 복사했어요. Claude에 파일을 올리거나 붙여 넣으면 도우미를 고쳐요.'));
+      }); }
     link('📈 효과 수치', showStats);
     if (!P.querySelector('.logline')) P.querySelector('.logbar').innerHTML = '<span class="logline" style="opacity:.8"></span>';
   }
@@ -4244,7 +4265,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v103';
+const FILLER_VER = 'v104';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
@@ -4763,6 +4784,15 @@ async function checkCrawlerMain(job, progress) {
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   // 다시 분석했을 때 나온 경고(자체 기사 없음·AI 작성 등)도 📌 결과 창에 보이게
   if (R && R.warns) R.warns.forEach(w => { if (!rep.some(x => x.detail === w)) add('🚨 주의', 'alert', '', w, 'warn'); });
+  ((out.changes || {}).fields || []).forEach(f => { if (Array.isArray(f.vals)) f.vals = f.vals.map(pipeSafe); }); // 글자 안 "|" 안전장치
+  // 지금 저장된 추출정보에 글자 안 "|"가 있으면 서버에서 "Unfinished literal" 오류 → 고친 값을 제안 (브라우저에서는 정상이라 다른 점검으로는 안 보임)
+  { const by = {}; (C.fields || []).forEach(f => { (by[f.type] = by[f.type] || []).push(f.val || ''); });
+    for (const [code, vals] of Object.entries(by)) {
+      const fixed = vals.map(pipeSafe); if (fixed.every((v, i) => v === vals[i])) continue;
+      const ch = out.changes = out.changes || {}; ch.fields = ch.fields || [];
+      if (!ch.fields.some(f => String(f.code) === String(code))) ch.fields.push({ code: +code, name: FIELD_LABEL[code] || ('추출정보 ' + code), vals: fixed });
+      add(FIELD_LABEL[code] || ('추출정보 ' + code), 'bad', vals.find((v, i) => v !== fixed[i]).slice(0, 120), 'XPath 글자("…") 안에 "|"가 있어 크롤러 서버에서 "XPath error: Unfinished literal"이 납니다 (크롤러는 XPath를 "|"로 나눠 읽음). "|" 앞뒤 중 긴 조각만 남긴 값으로 고쳤습니다.');
+    } }
   out.R = R;
   return out;
 }
