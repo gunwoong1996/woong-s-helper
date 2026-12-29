@@ -4,7 +4,7 @@
 
 <b>크롤러 설정을 사람이 하던 일에서, 사람은 예외만 보는 일로.</b>
 
-`규칙 v115` · `📌 v107` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 43곳`
+`규칙 v116` · `📌 v108` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 43곳`
 
 </div>
 
@@ -2098,7 +2098,7 @@ javascript:(async()%3D%3E%7Btry%7Bconst%20t%3Dawait(await%20fetch('https%3A%2F%2
 </details>
 
 <details open>
-<summary><b>📅 2026.12.29</b> — 규칙 v107 → v115</summary>
+<summary><b>📅 2026.12.29</b> — 규칙 v107 → v116</summary>
 
 <details>
 <summary><b>🎯 v108 패치 — "솔루션별 학습·기본 후보·후보 채점기 1단계"</b></summary>
@@ -2237,6 +2237,26 @@ javascript:(async()%3D%3E%7Btry%7Bconst%20t%3Dawait(await%20fetch('https%3A%2F%2
 #### 🧪 이전 수정 영향
 - 기존 테스트 12개 결과가 같아요. 📌 모의 시험: 대기열 화면에 다음 매체·새로 분석·Claude 요청·미리보기·다시 점검이 모두 있고 '닫기'는 없음, 고친 항목의 옛 값으로는 재점검 권장 안 함(확인 항목의 이상한 값은 그대로 권장), 일괄 자동 저장·서버 문법 검사·미리보기 이전과 같음. 스타일조선은 실제 사이트에서 경고가 뜨는 것까지 확인.
 - 📌가 v107로 바뀌었어요. 자동 최신 📌는 그대로 쓰면 되고, 예전 방식 📌는 다시 끌어다 놓으세요.
+
+</details>
+
+<details>
+<summary><b>🔎 v116 패치 — "서버 문법 검사 괄호 오탐 · SNS 계정 기자명 · PostX 기자명"</b></summary>
+
+- <b>컨슈머뉴스 (크롤러 6823) 저장 막힘</b>: 서버 문법 검사가 따옴표 안 글자 `"기자]"`의 `]`까지 괄호로 세서 "따옴표·괄호 짝이 안 맞아요"로 저장을 막았어요. 이제 따옴표 안 글자의 괄호는 세지 않아요.
+  > email `//div[@class="acb-footer-author-email"]/a` (기사 3건: bjkim@ceomagazine.co.kr, bjkim@…, rosier21@naver.com)
+- <b>hgnet.co.kr</b>: 기자명을 `//meta[@name="twitter:creator"]/@content`로 줬는데, 값이 기사마다 같은 사이트 SNS 계정(`@hgnet_korea`)이었어요.
+  - "@"로 시작하는 계정 값은 기자명으로 쓰지 않아요.
+  - 워드프레스 PostX(ultp) 기자명 칸 `//a[@class="ultp-authMeta-name"]`을 알려진 위치에 넣었어요 (기사 5건: 신종식·박원진).
+- 그 밖에 재점검 요청 매체 (XPath는 실제 기사 3건 이상에 돌려 확인)
+  - <b>문경포커스뉴스 focusinews.com</b>: 닫히지 않은 `<font>` 때문에 옛 경로가 깨짐 → author `substring-before(substring-after(//td[@align="right"]/font[contains(.,"@")],"( "),",")` · content `//td[@width="615"]//div` · email `substring-before(substring-after(//td[@align="right"]/font[contains(.,"@")],", "),")")`
+  - <b>오피니언타임즈 theopiniontimes.news</b>: 429는 도우미(이 PC) 접속이 잠시 제한된 것, 사이트·설정은 정상. category만 비어 있음 → `//nav[@class="brxe-div text-sm text-gray-500"]//a[contains(@href,"/category/")]`
+  - <b>로봇교육신문 robotimes.co.kr</b>: 원본 소스에 기사가 다 있어 AJAX(Article) 불필요. title `//h1` · inserted `//h1/following-sibling::p[b][1]/text()[last()]` · content `//h1/following-sibling::div[1]/p[not(starts-with(.,"[참고 출처]") or starts-with(.,"사진 출처"))]` · category `(//main//h2)[1]` (기자명 칸 없음, "로봇교육신문"만 있음)
+  - <b>진도신문 jindosinmun.co.kr</b>: 제목이 이미지(happy_imgmaker) → 본문 첫 굵은 제목 `(//div[@id="ct"]//strong)[1]` · inserted `//font[contains(.,"등록날짜")]` (옛 값은 tbody 포함)
+
+#### 🧪 이전 수정 영향
+- 기존 테스트 12개 결과가 같아요. 📌 모의 시험: 서버 문법 검사(글자 안 /@ 막기·고친 값 넣기), 대기열 화면 버튼 이전과 같음. hgnet은 실제 사이트에서 새 분석이 PostX 기자명을 고르는 것까지 확인.
+- 📌가 v108로 바뀌었어요. 자동 최신 📌는 그대로 쓰면 되고, 예전 방식 📌는 다시 끌어다 놓으세요. push 뒤에는 열려 있는 도우미 창을 닫거나 새로 고침하세요.
 
 </details>
 

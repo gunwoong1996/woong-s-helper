@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 115 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 116 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -293,7 +293,8 @@ const FILLER_SRC = String(async function () {
       const v = r.val || '', lits = [...v.matchAll(/"([^"]*)"/g)].map(m => m[1]);
       if (lits.some(l => LIT_BAD.test(l))) out.push({ r, hard: true, msg: '글자("…") 안에 "|"·"/@"·"//"가 있어 서버가 XPath를 중간에 잘라요 (Unfinished literal)', fix: litFix(v) });
       if (X2.test(v)) out.push({ r, hard: true, msg: 'XPath 2.0 함수(' + v.match(X2)[1] + ')는 서버(lxml)에서 안 돼요', fix: null });
-      if ((v.match(/"/g) || []).length % 2 || (v.split('[').length !== v.split(']').length) || (v.split('(').length !== v.split(')').length)) out.push({ r, hard: true, msg: '따옴표·괄호 짝이 안 맞아요', fix: null });
+      const bare = v.replace(/"[^"]*"|'[^']*'/g, '""'); // 따옴표 안 글자(예: "기자]")의 괄호는 세지 않는다
+      if ((v.match(/"/g) || []).length % 2 || (bare.split('[').length !== bare.split(']').length) || (bare.split('(').length !== bare.split(')').length)) out.push({ r, hard: true, msg: '따옴표·괄호 짝이 안 맞아요', fix: null });
       else if (r.via !== 'regex' && !/^\s*$/.test(v)) { try { document.evaluate(v.trim(), document, null, 0, null); } catch (e) { if (!/namespace/i.test(String(e))) out.push({ r, hard: true, msg: 'XPath 문법 오류: ' + String(e.message || e).slice(0, 80), fix: null }); } }
       if (/\/tbody\b/.test(v)) out.push({ r, hard: false, msg: 'tbody는 브라우저가 넣는 태그일 수 있어요 (소스 보기에 있으면 괜찮음)', fix: null });
     }
@@ -1054,5 +1055,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v107';
+const FILLER_VER = 'v108';
 const FILLER_BOOKMARKLET = 0;

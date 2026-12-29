@@ -1,4 +1,4 @@
-/* rules-version: 115 */
+/* rules-version: 116 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -435,7 +435,7 @@ const FIELDS = [
 ];
 const T = {
   title: ['//h2[@id="bo_v_title"]', '//h1[@class="heading"]', '//h3[@class="heading"]', '//div[@class="art_top"]/h1', '//div[@class="titleWrap"]/strong', '//h1[@class="article-head-title"]', '//div[@class="article-head-title"]', '//h4[@class="article-title"]', '//div[@class="kboard-title"]', '//h1[contains(@class,"entry-title")]', '//h1[@class="tdb-title-text"]', '//div[@id="newsView"]/h2', '//span[@class="bo_v_tit"]', '//h1[@id="bo_v_title"]'],
-  author: ['//meta[@property="og:article:author"]/@content', '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//strong[@class="name"]', '//span[contains(@class,"__author")]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
+  author: ['//meta[@property="og:article:author"]/@content', '//a[@class="ultp-authMeta-name"]' /* 워드프레스 PostX(ultp) 기자명 (예: hgnet) */, '//div[@class="art_etc"]/span[1]', '//div[@class="account-cont"]/a[1]', '//ul[@class="art_info"]/li[1]/a', '//ul[@class="art_info"]/li[1]', '//div[@class="else-area"]/p', '//ul[@class="info-text clearfix"]/li[1]', '//span[@class="author-name"]', '//span[@class="author vcard"]/a', '//strong[@class="name"]', '//span[contains(@class,"__author")]', '//a[@class="tdb-author-name"]', '//div[contains(@class,"detail-writer")]/div[@class="detail-value"]', '//section[@id="bo_v_info"]//span[@class="sv_member"]', '//div[@id="bo_v_info"]//span[@class="sv_member"]', '//meta[@property="article:author"]/@content', '//meta[@name="author"]/@content'],
   inserted: ['//span[@class="publish-date"]', '//*[@itemprop="datePublished"]/@content', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="art_top_nav pt00"]/li/a', '//ul[contains(@class,"art_top_nav")]/li/a', '//span[@class="entry-terms category"]/a', '//span[contains(@class,"entry-categories")]/a', '//span[contains(@class,"cat-links")]/a', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]', '//li[@class="menu-li on"]/a'],
@@ -444,7 +444,7 @@ const T = {
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
   author: v => v[0] && new Set(v.map(x => String(x).trim()).filter(Boolean)).size <= 5 && v[0].length <= 60 && // 값이 6개 넘게 나오면 메뉴 목록 (예: 통영인뉴스 //a[@class="gnb_1da"] 12개)
-    !/https?:|\/\//.test(v[0]) && /[가-힣A-Za-z]/.test(v[0]) && !/^(web2web|creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
+    !/https?:|\/\//.test(v[0]) && !/^@\w/.test(v[0].trim()) && /[가-힣A-Za-z]/.test(v[0]) /* "@hgnet_korea" 같은 SNS 계정(twitter:creator)은 기자명이 아님 */ && !/^(web2web|creatorlink|imweb|아임웹|wix|wordpress|cafe24|카페24|godomall|고도몰|xpressengine|gnuboard|그누보드)$/i.test(v[0].trim()) && !/\\u[0-9a-f]{4}/i.test(v[0]) && !/(니다|습니다|한다|했다|이다|있다)\.?\s*$/.test(v[0].trim()) && !/^(관리자|운영자|최고관리자|admin|administrator)(\s?기자)?$/i.test(v[0].trim()), // 사이트 빌더 이름·기자 소개 글(…담당합니다.)은 기자명 아님
   inserted: v => v[0] && /(20\d\d|\d\d[-.]\d\d[-.]\d\d)/.test(v[0]),
   content: v => v.filter(Boolean).join('').length >= 100,
   category: v => v[0] && v[0].length <= 40 && !/^\s*(홈|home|메인|main|처음으로)\s*$/i.test(v[0]) &&
@@ -3666,7 +3666,8 @@ const FILLER_SRC = String(async function () {
       const v = r.val || '', lits = [...v.matchAll(/"([^"]*)"/g)].map(m => m[1]);
       if (lits.some(l => LIT_BAD.test(l))) out.push({ r, hard: true, msg: '글자("…") 안에 "|"·"/@"·"//"가 있어 서버가 XPath를 중간에 잘라요 (Unfinished literal)', fix: litFix(v) });
       if (X2.test(v)) out.push({ r, hard: true, msg: 'XPath 2.0 함수(' + v.match(X2)[1] + ')는 서버(lxml)에서 안 돼요', fix: null });
-      if ((v.match(/"/g) || []).length % 2 || (v.split('[').length !== v.split(']').length) || (v.split('(').length !== v.split(')').length)) out.push({ r, hard: true, msg: '따옴표·괄호 짝이 안 맞아요', fix: null });
+      const bare = v.replace(/"[^"]*"|'[^']*'/g, '""'); // 따옴표 안 글자(예: "기자]")의 괄호는 세지 않는다
+      if ((v.match(/"/g) || []).length % 2 || (bare.split('[').length !== bare.split(']').length) || (bare.split('(').length !== bare.split(')').length)) out.push({ r, hard: true, msg: '따옴표·괄호 짝이 안 맞아요', fix: null });
       else if (r.via !== 'regex' && !/^\s*$/.test(v)) { try { document.evaluate(v.trim(), document, null, 0, null); } catch (e) { if (!/namespace/i.test(String(e))) out.push({ r, hard: true, msg: 'XPath 문법 오류: ' + String(e.message || e).slice(0, 80), fix: null }); } }
       if (/\/tbody\b/.test(v)) out.push({ r, hard: false, msg: 'tbody는 브라우저가 넣는 태그일 수 있어요 (소스 보기에 있으면 괜찮음)', fix: null });
     }
@@ -4427,7 +4428,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v107';
+const FILLER_VER = 'v108';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
