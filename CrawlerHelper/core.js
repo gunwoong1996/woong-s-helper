@@ -1,4 +1,4 @@
-/* rules-version: 124 */
+/* rules-version: 125 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -4316,40 +4316,53 @@ const FILLER_SRC = String(async function () {
   const SLK = 'woong_sol_list', NOSOL = '솔루션 아님(URL·미입력)';
   const MSOL0 = ['NDSOFT', '인스정보기술 인터넷뉴스', '미디어온', '다다미디어', 'NETFU', 'NETPRO', 'NewsBridge', 'Pango Lingo'];
   const msol = () => { const L = ls.get(SLK, null); return Array.isArray(L) && L.length ? L : MSOL0; };
-  const solOptions = d => { const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null; let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
+  const solOptions = d => { const known = new Set([...msol(), ...MSOL0]); const sel = [...d.querySelectorAll('select')].find(s => [...s.options].filter(o => known.has(o.textContent.trim())).length >= 2);
     const L = sel ? [...sel.querySelectorAll('option')].filter(o => o.value).map(o => o.textContent.trim()).filter(Boolean) : []; return L.length ? L : null; };
   const solCache = {};
-  // 화면 값 읽기: 솔루션 라디오가 켜져 있으면 옆 칸의 이름, 다른 것이 켜져 있으면 '솔루션 아님', 칸이 없으면 null
+  // 화면 값 읽기 — 구조를 하나로 가정하지 않는다: 선택지가 솔루션 이름인 select를 찾고(같은 칸이 여러 벌이어도 모두 봄),
+  //   그 옆(위쪽 조상 안)의 '미입력·URL·솔루션·URL 작동 안함' 라디오 묶음에서 켜진 것을 본다.
+  //   돌려주는 값: 솔루션 이름 | NOSOL(다른 라디오가 켜짐) | null(못 읽음) — 못 읽은 이유는 solWhy에 남긴다
+  let solWhy = '';
   const solRead = (d, live) => {
-    const r = d.querySelector('input[type="radio"][value="solution"]'); if (!r) return null;
+    const known = new Set([...msol(), ...MSOL0]);
+    const sels = [...d.querySelectorAll('select')].filter(s => [...s.options].filter(o => known.has(o.textContent.trim())).length >= 2);
+    if (!sels.length) { solWhy = '솔루션 칸 없음'; return null; }
     const isOn = x => live ? x.checked : x.hasAttribute('checked');
-    const grp = r.name ? [...d.querySelectorAll('input[type="radio"]')].filter(x => x.name === r.name) : [r], on = grp.find(isOn);
-    let box = r.parentElement, sel = null; for (let k = 0; k < 5 && box && !(sel = box.querySelector('select')); k++) box = box.parentElement;
-    const o = sel && (live ? sel.options[sel.selectedIndex] : sel.querySelector('option[selected]')), nm = o && o.value ? o.textContent.trim() : '';
-    if (on && on.value === 'solution') return nm || null;
-    return on ? NOSOL : null;
+    let sawRadio = false;
+    for (const sel of sels) {
+      let box = sel.parentElement, rs = [];
+      for (let k = 0; k < 6 && box; k++, box = box.parentElement) { rs = [...box.querySelectorAll('input[type="radio"]')].filter(x => /^(empty|url|solution|lame)$/i.test(x.value)); if (rs.some(x => x.value === 'solution')) break; }
+      const sr = rs.find(x => x.value === 'solution'); if (!sr) continue; sawRadio = true;
+      const grp = sr.name ? rs.filter(x => x.name === sr.name) : rs, on = grp.find(isOn);
+      const o = live ? sel.options[sel.selectedIndex] : (sel.querySelector('option[selected]') || null), nm = o && o.value && known.has(o.textContent.trim()) ? o.textContent.trim() : '';
+      if (on && on.value === 'solution') { if (nm) return nm; solWhy = '솔루션은 켜졌는데 이름 선택 표시 없음'; continue; }
+      if (on) return NOSOL;
+      if (nm && live) return nm; // 화면에서 라디오 표시를 못 읽어도 솔루션 이름이 골라져 있으면 그 값
+    }
+    if (!solWhy) solWhy = sawRadio ? '켜진 라디오 표시 없음' : '솔루션 라디오 없음';
+    return null;
   };
-  // 미디어 화면을 숨은 창으로 실제로 띄워 선택된 값을 읽는다 (원본 소스에는 선택 표시가 없고 화면이 뜬 뒤 채워질 수 있음 — 환경이슈신문 6787이 '인스 빼기'를 빠져나간 원인 후보)
+  // 미디어 화면을 숨은 창으로 실제로 띄워 선택된 값을 읽는다 (원본 소스에는 선택 표시가 없고 화면이 뜬 뒤 채워질 수 있음)
   const solLive = mid => new Promise(ok => {
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
     const t0 = Date.now(); let seen = 0; const end = v => { f.remove(); ok(v); };
     f.src = '/admin/media/edit/' + mid; document.body.appendChild(f);
     (async () => { for (;;) {
-      await sleep(300); let d; try { d = f.contentDocument; } catch (e) { return end(null); }
-      if (d && d.readyState === 'complete' && d.location.href !== 'about:blank' && d.querySelector('input[type="radio"][value="solution"]')) {
+      await sleep(300); let d; try { d = f.contentDocument; } catch (e) { solWhy = '미디어 화면을 열 수 없음'; return end(null); }
+      if (d && d.readyState === 'complete' && d.location.href !== 'about:blank') {
         if (!seen) seen = Date.now(); const v = solRead(d, true), t = Date.now() - seen;
-        if (v && v !== NOSOL) return end(v); if (t > 1500) return end(v); // 솔루션 이름이 보이면 바로, '솔루션 아님'은 화면이 다 채워질 때까지 기다린 뒤 확정
+        if (v && v !== NOSOL) return end(v); if (t > 3000) return end(v); // 솔루션 이름이 보이면 바로, 아니면 화면이 다 채워질 때까지(3초) 기다린 뒤 확정
       }
-      if (Date.now() - t0 > 20000) return end(null);
+      if (Date.now() - t0 > 20000) { solWhy = solWhy || '미디어 화면이 20초 안에 안 열림'; return end(null); }
     } })();
   });
   const mediaSol = async mid => {
-    if (!mid) return null; if (solCache[mid]) return solCache[mid];
-    let v = null;
-    try { const d = new DOMParser().parseFromString(await (await fetch('/admin/media/edit/' + mid, { credentials: 'same-origin' })).text(), 'text/html');
+    if (!mid) { solWhy = '미디어 번호 없음'; return null; } if (solCache[mid]) return solCache[mid];
+    let v = null; solWhy = '';
+    try { const r = await fetch('/admin/media/edit/' + mid, { credentials: 'same-origin' }); const d = new DOMParser().parseFromString(await r.text(), 'text/html');
       const L = solOptions(d); if (L && L.join('|') !== msol().join('|')) ls.set(SLK, L);
-      v = solRead(d, false); } catch (e) { }
-    if (!v || v === NOSOL) v = await solLive(mid); // 원본에서 솔루션 이름이 바로 나올 때만 그대로 믿는다
+      v = solRead(d, false); if (!r.ok) solWhy = '미디어 화면 응답 ' + r.status; } catch (e) { solWhy = '미디어 화면을 받지 못함'; }
+    if (!v || v === NOSOL) { const w = await solLive(mid); if (w) v = w; } // 원본에서 솔루션 이름이 바로 나올 때만 그대로 믿고, 아니면 화면으로 다시 확인
     if (v) solCache[mid] = v; return v;
   };
   // 최종 기사 거르기: 도우미가 사이트에서 확인한 최종 기사 날짜가 고른 기간보다 오래되면 거름 (점검은 하고 결과를 '거름'으로)
@@ -4360,7 +4373,7 @@ const FILLER_SRC = String(async function () {
   const fltWhy = async (c, f, cid, mid) => {
     if ((f.cyc || []).length && !f.cyc.includes(String(c.cycle || ''))) return '거름: 주기 ' + ((CYC.find(x => x[0] === String(c.cycle)) || [0, c.cycle || '모름'])[1]);
     const mt = memoTerms(f).find(t => String(c.memo || '').includes(t)); if (mt) return '거름: 메모에 "' + mt + '"';
-    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; if (!so) return '거름: 솔루션 확인 못 함 (미디어 화면의 기자뉴스 검색 칸을 읽지 못함 → 직접 확인)'; }
+    if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; if (!so) return '거름: 솔루션 확인 못 함 (' + (solWhy || '미디어 화면을 읽지 못함') + ' · 미디어 ' + (mid || cid) + ' → 직접 확인)'; }
     return '';
   };
   function batchHome() {
@@ -4639,7 +4652,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v114';
+const FILLER_VER = 'v115';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
