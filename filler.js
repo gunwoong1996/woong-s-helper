@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 121 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 122 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -840,18 +840,14 @@ const FILLER_SRC = String(async function () {
       const o = sel && sel.querySelector('option[selected]'); return (solCache[mid] = o && o.value ? o.textContent.trim() : NOSOL);
     } catch (e) { return (solCache[mid] = null); }
   };
-  // 최종 기사: 크롤링 미디어 목록 줄의 기간별 기사 수(오늘·어제·1주·2주·한달·3개월·6개월·1년) — 목록 화면에서 본 크롤러만 (하루 동안 기억)
-  const RK = 'woong_row_counts', PERIODS = [['1주', 2], ['2주', 3], ['한달', 4], ['3개월', 5], ['6개월', 6], ['1년', 7]];
-  const rowCounts = doc => { const o = {}; doc.querySelectorAll('tr').forEach(tr => { const a = tr.querySelector('a[href*="/admin/crawler/edit/"]'); if (!a) return; const id = (a.getAttribute('href').match(/\/edit\/(\d+)/) || [])[1]; const td = [...tr.children].map(x => x.textContent.trim()); if (!id || td.length < 10 || !/^\d{4}-\d\d-\d\d/.test(td[td.length - 1])) return;
-    o[id] = td.slice(-9, -1).map(v => +v.replace(/,/g, '') || 0); }); return o; };
-  const keepRows = doc => { const o = rowCounts(doc); if (!Object.keys(o).length) return; const all = ls.get(RK, {}), now = Date.now(); for (const k in all) if (now - all[k].ts > 86400000) delete all[k]; for (const k in o) all[k] = { c: o[k], ts: now }; ls.set(RK, all); };
+  // 최종 기사 거르기: 도우미가 사이트에서 확인한 최종 기사 날짜가 고른 기간보다 오래되면 거름 (점검은 하고 결과를 '거름'으로)
+  const PERIODS = [['1주', 7], ['2주', 14], ['한달', 30], ['3개월', 90], ['6개월', 180], ['1년', 365]];
   const fltOf = () => ({ cyc: [], noSol: [], memo: '', old: '', ...ls.get(FK, {}) });
   const memoTerms = f => String(f.memo || '').split(',').map(x => x.trim()).filter(Boolean);
   const fltSum = f => [(f.cyc || []).length ? '주기 ' + f.cyc.map(v => (CYC.find(x => x[0] === v) || [v, v])[1]).join('·') + '만' : '', (f.noSol || []).length ? f.noSol.join('·') + ' 빼기' : '', memoTerms(f).length ? '메모 "' + memoTerms(f).join('", "') + '" 빼기' : '', f.old ? '최종 기사 ' + f.old + ' 넘게 없음 빼기' : ''].filter(Boolean).join(' · ');
   const fltWhy = async (c, f, cid, mid) => {
     if ((f.cyc || []).length && !f.cyc.includes(String(c.cycle || ''))) return '거름: 주기 ' + ((CYC.find(x => x[0] === String(c.cycle)) || [0, c.cycle || '모름'])[1]);
     const mt = memoTerms(f).find(t => String(c.memo || '').includes(t)); if (mt) return '거름: 메모에 "' + mt + '"';
-    if (f.old) { const r = (ls.get(RK, {})[cid] || {}).c, k = (PERIODS.find(x => x[0] === f.old) || [])[1]; if (r && k !== undefined && !r[k]) return '거름: 최근 ' + f.old + ' 기사 0건'; }
     if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; }
     return '';
   };
@@ -859,7 +855,7 @@ const FILLER_SRC = String(async function () {
     clearBtns(); P.style.width = 'min(640px,94vw)';
     const pageIds = onEdit ? [] : [...new Set([...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.href.match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean))];
     say('<b>📚 여러 크롤러 일괄 점검</b><div style="opacity:.8;margin:4px 0">크롤러 설정 페이지를 하나씩 읽어 도우미로 점검만 합니다. 수정·저장은 하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div>' +
-      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (미디어 화면의 기자뉴스 검색 → 솔루션)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">크롤러 관리자 메모에 이 글자가 있으면 빼기 (쉼표로 여러 개)</div><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"><div style="margin:8px 0 2px">최종 기사가 이 기간 넘게 없으면 빼기 <span style="opacity:.7">(크롤링 미디어 목록에서 불러온 크롤러만)</span></div><select class="fold" style="background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:3px"><option value="">사용 안 함</option></select></details>');
+      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (미디어 화면의 기자뉴스 검색 → 솔루션)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">크롤러 관리자 메모에 이 글자가 있으면 빼기 (쉼표로 여러 개)</div><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"><div style="margin:8px 0 2px">최종 기사가 이 기간 넘게 없으면 빼기 <span style="opacity:.7">(도우미가 사이트에서 확인한 최종 기사 기준)</span></div><select class="fold" style="background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:3px"><option value="">사용 안 함</option></select></details>');
     const ta = P.querySelector('.ids'), cnt = P.querySelector('.cnt'); ta.value = pageIds.join('\n');
     const upd = () => { const n = idsFrom(ta.value).length; cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageIds.length ? ' (이 화면의 크롤러 설정 링크 ' + pageIds.length + '개를 넣었어요)' : ''); };
     ta.oninput = upd; upd();
@@ -872,7 +868,7 @@ const FILLER_SRC = String(async function () {
       const fm = P.querySelector('.fmemo'); fm.value = f.memo || ''; fm.oninput = () => save('memo', fm.value);
       const fo = P.querySelector('.fold'); PERIODS.forEach(([n]) => { const o = document.createElement('option'); o.value = n; o.textContent = n; fo.appendChild(o); }); fo.value = f.old || ''; fo.onchange = () => save('old', fo.value);
       P.querySelector('.fsum').textContent = fltSum(f); }
-    if (/^\/admin\/crawler\/media/.test(location.pathname)) keepRows(document); // 이 화면 목록 줄의 기간별 기사 수를 기억 (최종 기사 거르기용)
+
     // 크롤링 미디어 목록 화면: 이상 크롤러를 사이트 필터로 골라 앞의 100개까지 한 번에 넣는다 (목록 화면 필터를 바꾸고 검색만 함 · 저장 없음)
     if (/^\/admin\/crawler\/media/.test(location.pathname) && document.getElementById('srchoptSubmit')) {
       const zz = ms => new Promise(r => setTimeout(r, ms));
@@ -890,7 +886,6 @@ const FILLER_SRC = String(async function () {
         const ids = [];
         for (let p = 1; p <= 5 && ids.length < 100; p++) {
           const d = new DOMParser().parseFromString(await (await fetch('/admin/crawler/media/' + p, { credentials: 'same-origin' })).text(), 'text/html');
-          keepRows(d);
           const got = [...d.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.getAttribute('href').match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean);
           if (!got.length) break; got.forEach(x => { if (!ids.includes(x)) ids.push(x); }); await zz(400);
         }
@@ -990,6 +985,7 @@ const FILLER_SRC = String(async function () {
         { const why = await fltWhy(c.current, flt, cid, c.mid); if (why) { it.st = 'cut'; it.msg = why; it.cur = c.current; doing.delete(i); it.ord = i; res.items.push(it); res.items.sort((a, b) => a.ord - b.ord); ls.set(BK, res); show(); return; } }
         doing.set(i, cid + ' ' + it.media); show();
         const d = await hold(it.media, () => askHelper(w, c.mediaUrl, c.current));
+        { const days = (PERIODS.find(x => x[0] === flt.old) || [])[1]; if (days && d.lastArticle && Date.now() - d.lastArticle > days * 86400000) { it.st = 'cut'; it.msg = '거름: 사이트 최종 기사 ' + (d.lastArticleText || '') + ' (' + flt.old + ' 넘게 새 기사 없음)'; it.cur = c.current; it.d = slim(d); doing.delete(i); it.ord = i; res.items.push(it); res.items.sort((a, b) => a.ord - b.ord); ls.set(BK, res); show(); return; } }
         it.cur = c.current; // 못 찾은 매체 묶음 내보내기(도우미 학습용)에 지금 설정을 같이 싣는다
         it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
       } catch (e) {
@@ -1126,5 +1122,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v112';
+const FILLER_VER = 'v113';
 const FILLER_BOOKMARKLET = 0;
