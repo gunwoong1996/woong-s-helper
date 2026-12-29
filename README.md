@@ -27,6 +27,139 @@
 | 회귀 테스트 | 로컬 시험 12개 · 실제 매체 저장본 <b>43곳</b>(회귀 허브) · 📌 설정 화면 모의 시험 |
 
 <details>
+<summary>📋 알아보는 솔루션 15종 보기</summary>
+
+ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · <b>그누보드</b> · <b>해피CGI</b> · <b>ICMS</b> · JSP 자체 · Next.js · 아임웹 · 크리에이터링크 · <b>랭크업</b> · netfu · 웹투웹
+
+<sub>굵은 글씨는 솔루션별 기본 위치(제목·본문 등)까지 들어 있는 솔루션. 솔루션은 홈페이지와 기사 원본의 주소·파일 모양으로 알아봐요.</sub>
+
+</details>
+
+<details>
+<summary>📋 기본 XPath 78개 보기 (항목별)</summary>
+
+<b>title</b> (14개)
+
+```
+//h2[@id="bo_v_title"]
+//h1[@class="heading"]
+//h3[@class="heading"]
+//div[@class="art_top"]/h1
+//div[@class="titleWrap"]/strong
+//h1[@class="article-head-title"]
+//div[@class="article-head-title"]
+//h4[@class="article-title"]
+//div[@class="kboard-title"]
+//h1[contains(@class,"entry-title")]
+//h1[@class="tdb-title-text"]
+//div[@id="newsView"]/h2
+//span[@class="bo_v_tit"]
+//h1[@id="bo_v_title"]
+```
+
+<b>author</b> (18개)
+
+```
+//meta[@property="og:article:author"]/@content
+//a[@class="ultp-authMeta-name"]
+//div[@class="art_etc"]/span[1]
+//div[@class="account-cont"]/a[1]
+//ul[@class="art_info"]/li[1]/a
+//ul[@class="art_info"]/li[1]
+//div[@class="else-area"]/p
+//ul[@class="info-text clearfix"]/li[1]
+//span[@class="author-name"]
+//span[@class="author vcard"]/a
+//strong[@class="name"]
+//span[contains(@class,"__author")]
+//a[@class="tdb-author-name"]
+//div[contains(@class,"detail-writer")]/div[@class="detail-value"]
+//section[@id="bo_v_info"]//span[@class="sv_member"]
+//div[@id="bo_v_info"]//span[@class="sv_member"]
+//meta[@property="article:author"]/@content
+//meta[@name="author"]/@content
+```
+
+<b>inserted</b> (9개)
+
+```
+//span[@class="publish-date"]
+//*[@itemprop="datePublished"]/@content
+//meta[@property="article:published_time"]/@content
+//meta[@name="article:published_time"]/@content
+//ul[@class="art_info"]/li[2]
+//div[@class="registModifyDate"]/ul/li[1]
+//ul[@class="info-text clearfix"]/li[2]
+//strong[@class="if_date"]
+//time/@datetime
+```
+
+<b>content</b> (12개)
+
+```
+//article[@id="article-view-content-div"]/p
+//div[@id="article-view-content-div"]/p
+//div[@id="news_body_area"]/p
+//div[@id="viewContent"]/div[@class="fr-view"]/p
+//div[@class="fr-view"]/p
+//div[@class="article-body"]/p
+//div[contains(@class,"tdb_single_content")]/div/p
+//div[contains(@class,"entry-content")]/p
+//div[@class="news"]/p
+//div[@id="bo_v_con"]/p
+//div[@id="bo_v_con"]/text()
+//div[@id="bo_v_con"]
+```
+
+<b>category</b> (17개)
+
+```
+//meta[@property="article:section1"]/@content
+//meta[@property="article:section"]/@content
+//ul[@class="art_top_nav pt00"]/li/a
+//ul[contains(@class,"art_top_nav")]/li/a
+//span[@class="entry-terms category"]/a
+//span[contains(@class,"entry-categories")]/a
+//span[contains(@class,"cat-links")]/a
+//ul[@class="breadCrumbs"]/li[last()]/a
+//ul[@class="article-head-nav clearfix"]/li[last()]
+//div[@class="path_wrap"]/h3
+//strong[@class="page_tit"]
+//div[contains(@class,"detail-category1")]/div[@class="detail-value"]
+//div[@class="board_name"]
+//h2[@id="container_title"]
+//p[@class="kt-crumb"]
+//nav[contains(@class,"breadcrumb")]/a[last()]
+//li[@class="menu-li on"]/a
+```
+
+<b>email</b> (8개)
+
+```
+//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href
+//div[@class="acb-footer-author-email"]/a
+//article[contains(@class,"writer")]//a[@class="email"]
+//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href
+//a[@id="aWriterEmail"]
+//ul[@class="art_info"]/li[1]/a
+//li[@class="re_text"]
+//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href
+```
+
+<sub>여기에 없는 사이트는 기사 3건의 구조를 비교해 그 자리에서 XPath를 만들어요.</sub>
+
+</details>
+
+<details>
+<summary>📋 고쳐서 학습한 매체 55곳 보기</summary>
+
+`ablenews.co.kr` · `admin.yesonlove.net` · `arttimesnews.com` · `carbonnews.co.kr` · `dmb.ytn.co.kr` · `dnnkorea.kr` · `esznews.com` · `focusinews.com` · `geojenp.com` · `gjbs789.com` · `gjin.co.kr` · `gnews.gg.go.kr` · `gnnews.newsk.com` · `hailmarynews.co.kr` · `happygunpo.net` · `hbdtoday.com` · `hgnet.co.kr` · `hnma.kr` · `idge.co.kr` · `incheonilbo.com` · `injurytime.kr` · `itfocus.kr` · `jindosinmun.co.kr` · `jj1news.com` · `jkn.co.kr` · `kantgel.com` · `kjinsight.kr` · `kn25.kr` · `knni.co.kr` · `kpsinbo.kr` · `kr.imboldn.com` · `kyungkm.org` · `mgsjeonguk.co.kr` · `movist.com` · `neu.kr` · `newsis.com` · `newsupmedia.kr` · `nextinsight.news` · `nknewsgroup.com` · `robotimes.co.kr` · `rokncojournal.com` · `seniorenews.com` · `sisacube.com` · `sjgen.com` · `stylechosun.co.kr` · `tcgnews.kr` · `theopiniontimes.news` · `theweekly.co.kr` · `timekorea.co.kr` · `topictree.co.kr` · `tyib.kr` · `tyinnews.com` · `경북시대.com` · `상주일보.kr` · `화순중앙신문.kr`
+
+<sub>패치노트에 사이트 주소가 적힌 매체만 모았어요 (이름만 적힌 매체는 빠짐).</sub>
+
+</details>
+
+<details>
 <summary><b>날짜별 업데이트 횟수</b></summary>
 
 | 날짜 | 규칙 버전 | 업데이트 |
