@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 114 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 115 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -38,6 +38,8 @@ const FILLER_SRC = String(async function () {
     const out = [];
     for (const r of (d || {}).report || []) {
       const code = ((r.key || '').match(/^f(\d+)$/) || [])[1]; if (!code || !(r.status === 'ok' || r.status === 'fixed')) continue;
+      // 🔧 고친 줄의 "N건 중 M건"·"예: …"는 바꾸기 전 값 이야기 → 새 값은 도우미가 이미 확인했으므로 보지 않는다 (예: 컨슈머뉴스 author 옛 값 URL)
+      if (r.status === 'fixed') continue;
       const t = String(r.detail || ''), m = t.match(/(\d+)건 중 (\d+)건/), ex = (t.match(/예: (.+?)\)(?: →|$)/) || [])[1];
       if (m && +m[2] === 0) out.push(r.item + ': 기사 ' + m[1] + '건 모두 추출 안 됨');
       else if (m && REQ[code] && +m[2] * 2 <= +m[1]) out.push(r.item + ': 기사 ' + m[1] + '건 중 ' + m[2] + '건만 추출됨');
@@ -348,6 +350,9 @@ const FILLER_SRC = String(async function () {
   }
   const alertLine = t => { const lg = P.querySelector('.logline'); if (lg) lg.textContent = t; };
 
+  // 일괄 점검 대기열에서 열린 매체면 '닫기' 대신 대기열 버튼(다음 매체·새로 분석 등)을 단다 (점검 결과 버튼·🤖 Claude 요청은 그대로)
+  let QNAV = null;
+  const endBtns = () => { if (QNAV) QNAV(); else btn('닫기', () => P.remove()); };
   async function apply(d) {
     done = []; warn = []; clearBtns();
     const last = d.lastArticleText ? '<div style="margin:2px 0 6px">📅 <b>사이트 최종 기사</b>: ' + esc(d.lastArticleText) + '</div>' : '';
@@ -361,7 +366,7 @@ const FILLER_SRC = String(async function () {
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
     const pathBtn = () => { if (d.pathSuggest) btn('🧭 새로 분석해서 전체 채우기 (' + d.pathSuggest.label + ')', () => start('new'), true); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
@@ -373,7 +378,7 @@ const FILLER_SRC = String(async function () {
       '<div class="logline" style="margin-top:4px;opacity:.75">📝 저장하면 고친 부분이 수정 기록에 남아요 (도우미 개선용)</div>');
     keepBase(d.kind === 'patch' ? '점검' : '새 분석', d.cms);
     if (d.scorer && d.scorer.total) metric('sc', { cid: CID }, d.scorer.agree + '/' + d.scorer.total); // 채점기·규칙 일치율 (📈 효과 수치)
-    pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
+    pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
     { const L = srvLint(current()); if (L.some(x => x.hard)) { P.querySelector('.msg').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;padding:6px 8px;border:1px solid #ef4444;border-radius:6px"><b>⛔ 서버 문법 검사</b>' + lintHTML(L) + '</div>'); if (L.some(x => x.hard && x.fix && x.fix !== x.r.val)) btn('🔧 서버 문법 고친 값 넣기', () => { const n = lintApply(L.filter(x => x.hard)); alertLine(n + '칸을 고쳤어요.'); }); } }
   }
 
@@ -1016,12 +1021,13 @@ const FILLER_SRC = String(async function () {
       link('일괄 점검 화면', batchHome);
       if (next) { let arm = 0; const d = link('대기열 삭제', () => { if (Date.now() - arm > 4000) { arm = Date.now(); d.textContent = '한 번 더 누르면 대기열 삭제'; return; } ls.set(QK, null); P.querySelector('.qbar').innerHTML = ''; alertLine('고칠 매체 대기열을 지웠어요.'); clearBtns(); btn('닫기', () => P.remove()); }); }
     };
-    if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); navBtns(); link('다시 점검', () => start('check')); return; }
+    // 새로 분석·다시 점검을 눌러도 대기열 버튼이 남게 (apply가 '닫기' 대신 이걸 단다)
+    QNAV = () => { navBtns(); link('다시 점검', () => start('check')); link('🧭 새로 분석해서 전체 채우기', () => start('new')); };
+    if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); QNAV(); return; }
     const d = q.patches[CID];
-    if (!d) { say(head + '이 매체의 점검 결과가 없어요.'); clearBtns(); navBtns(); return; }
+    if (!d) { say(head + '이 매체의 점검 결과가 없어요.'); clearBtns(); QNAV(); return; }
     await apply(d);
     P.querySelector('.msg').insertAdjacentHTML('afterbegin', head + (Date.now() - (d.batchTs || q.ts) > 2 * DAYMS ? '<div style="color:#fcd34d">⚠ 이틀 넘게 지난 점검 결과예요. 이상하면 [다시 점검]을 누르세요.</div>' : ''));
-    clearBtns(); navBtns(); link('다시 점검', () => start('check'));
   }
   const DAYMS = 86400000;
 
@@ -1048,5 +1054,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v106';
+const FILLER_VER = 'v107';
 const FILLER_BOOKMARKLET = 0;

@@ -1,4 +1,4 @@
-/* rules-version: 114 */
+/* rules-version: 115 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1447,6 +1447,13 @@ function whyMissing(field, samples, R) {
     else why.push('원본 소스 어디에도 날짜 형식 값이 없습니다 → 목록에만 날짜가 있으면 "날짜가 리스트에만 있음" 꼬리표 대상입니다.');
   }
   if (field === 'content') {
+    // 본문 상자(워드프레스 entry-content 등)가 있는데 글이 비어 있고 한 줄 소개(og:description)만 있는 사진 갤러리 글 (예: 스타일조선)
+    { const BOX = '//div[contains(@class,"entry-content") or contains(@class,"post-content") or contains(@class,"article-body") or @itemprop="articleBody"]';
+      const empty = samples.filter(s => { const b = s.doc.evaluate(BOX, s.doc, null, 9, null).singleNodeValue; if (!b) return false; const c = b.cloneNode(true); c.querySelectorAll('script,style,noscript,[class*="sns"],[class*="share"]').forEach(x => x.remove()); return c.textContent.replace(/\s/g, '').length < 30 && !!s.doc.querySelector('meta[property="og:description"][content]'); });
+      if (samples.length && empty.length * 3 >= samples.length * 2) {
+        const msg = `기사 ${samples.length}건 중 ${empty.length}건의 본문 상자에 글이 없습니다 (사진·갤러리뿐, 한 줄 소개는 og:description에만) → 이미지 형식 기사입니다. 수집할 본문이 없어 "이미지 형식 기사" 장애 꼬리표 대상입니다.`;
+        why.unshift(msg); if (R && R.warns && !R.warns.some(w => /이미지 형식 기사/.test(w))) R.warns.push(msg);
+      } }
     // 본문이 다른 언론사 기사로 가는 링크(사진·제목)뿐인 링크 모음 게시판
     const ext = samples.map(scrapHostOf);
     const got = ext.filter(Boolean);
@@ -1621,7 +1628,9 @@ async function analyzeMain(input, progress, hop) {
   if (home.insecure) R.warns.push('SSL 인증서 오류가 있어 검증을 건너뛰고 접속했습니다.');
   const fin = new URL(home.final || url); const origin = fin.origin; const homeHost = fin.host;
   R.origin = origin; R.homeHost = homeHost;
-  if (home.status === 202 || /challenge|cf-chl|captcha/i.test(home.text.slice(0, 3000))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
+  // 챌린지 의심 경고: 202 응답, 챌린지 화면 고유 표시, 또는 작은 페이지(3만 자 미만)의 캡차 문구일 때만
+  //   일반 기사 사이트 설정값의 "RECAPTCHA_SITE_KEY"(댓글·로그인용) 같은 글자로는 경고하지 않는다 (예: 컨슈머뉴스)
+  if (home.status === 202 || /cf-chl|challenge-platform|cf_chl_opt|Just a moment\.\.\.|Checking your browser/i.test(home.text.slice(0, 20000)) || ((home.text || '').length < 30000 && /challenge|captcha/i.test(home.text.slice(0, 3000)))) R.warns.push('홈페이지 응답이 WAF/챌린지로 보입니다. 차단 대응 정책을 확인하세요.');
   let homeDoc = parseHTML(home.text);
   // <meta http-equiv="refresh" content="0;URL=/main/index.html">로 넘기는 첫 화면(링크가 거의 없음) → 넘어간 페이지를 홈으로 본다
   //   예) 민정뉴스(랭크업) http://www.민정뉴스.com/ → /main/index.html
@@ -3402,6 +3411,8 @@ const FILLER_SRC = String(async function () {
     const out = [];
     for (const r of (d || {}).report || []) {
       const code = ((r.key || '').match(/^f(\d+)$/) || [])[1]; if (!code || !(r.status === 'ok' || r.status === 'fixed')) continue;
+      // 🔧 고친 줄의 "N건 중 M건"·"예: …"는 바꾸기 전 값 이야기 → 새 값은 도우미가 이미 확인했으므로 보지 않는다 (예: 컨슈머뉴스 author 옛 값 URL)
+      if (r.status === 'fixed') continue;
       const t = String(r.detail || ''), m = t.match(/(\d+)건 중 (\d+)건/), ex = (t.match(/예: (.+?)\)(?: →|$)/) || [])[1];
       if (m && +m[2] === 0) out.push(r.item + ': 기사 ' + m[1] + '건 모두 추출 안 됨');
       else if (m && REQ[code] && +m[2] * 2 <= +m[1]) out.push(r.item + ': 기사 ' + m[1] + '건 중 ' + m[2] + '건만 추출됨');
@@ -3712,6 +3723,9 @@ const FILLER_SRC = String(async function () {
   }
   const alertLine = t => { const lg = P.querySelector('.logline'); if (lg) lg.textContent = t; };
 
+  // 일괄 점검 대기열에서 열린 매체면 '닫기' 대신 대기열 버튼(다음 매체·새로 분석 등)을 단다 (점검 결과 버튼·🤖 Claude 요청은 그대로)
+  let QNAV = null;
+  const endBtns = () => { if (QNAV) QNAV(); else btn('닫기', () => P.remove()); };
   async function apply(d) {
     done = []; warn = []; clearBtns();
     const last = d.lastArticleText ? '<div style="margin:2px 0 6px">📅 <b>사이트 최종 기사</b>: ' + esc(d.lastArticleText) + '</div>' : '';
@@ -3725,7 +3739,7 @@ const FILLER_SRC = String(async function () {
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
     const pathBtn = () => { if (d.pathSuggest) btn('🧭 새로 분석해서 전체 채우기 (' + d.pathSuggest.label + ')', () => start('new'), true); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
@@ -3737,7 +3751,7 @@ const FILLER_SRC = String(async function () {
       '<div class="logline" style="margin-top:4px;opacity:.75">📝 저장하면 고친 부분이 수정 기록에 남아요 (도우미 개선용)</div>');
     keepBase(d.kind === 'patch' ? '점검' : '새 분석', d.cms);
     if (d.scorer && d.scorer.total) metric('sc', { cid: CID }, d.scorer.agree + '/' + d.scorer.total); // 채점기·규칙 일치율 (📈 효과 수치)
-    pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
+    pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
     { const L = srvLint(current()); if (L.some(x => x.hard)) { P.querySelector('.msg').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;padding:6px 8px;border:1px solid #ef4444;border-radius:6px"><b>⛔ 서버 문법 검사</b>' + lintHTML(L) + '</div>'); if (L.some(x => x.hard && x.fix && x.fix !== x.r.val)) btn('🔧 서버 문법 고친 값 넣기', () => { const n = lintApply(L.filter(x => x.hard)); alertLine(n + '칸을 고쳤어요.'); }); } }
   }
 
@@ -4380,12 +4394,13 @@ const FILLER_SRC = String(async function () {
       link('일괄 점검 화면', batchHome);
       if (next) { let arm = 0; const d = link('대기열 삭제', () => { if (Date.now() - arm > 4000) { arm = Date.now(); d.textContent = '한 번 더 누르면 대기열 삭제'; return; } ls.set(QK, null); P.querySelector('.qbar').innerHTML = ''; alertLine('고칠 매체 대기열을 지웠어요.'); clearBtns(); btn('닫기', () => P.remove()); }); }
     };
-    if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); navBtns(); link('다시 점검', () => start('check')); return; }
+    // 새로 분석·다시 점검을 눌러도 대기열 버튼이 남게 (apply가 '닫기' 대신 이걸 단다)
+    QNAV = () => { navBtns(); link('다시 점검', () => start('check')); link('🧭 새로 분석해서 전체 채우기', () => start('new')); };
+    if (done.includes(CID)) { say(head + '✅ 이 매체는 저장했어요.'); clearBtns(); QNAV(); return; }
     const d = q.patches[CID];
-    if (!d) { say(head + '이 매체의 점검 결과가 없어요.'); clearBtns(); navBtns(); return; }
+    if (!d) { say(head + '이 매체의 점검 결과가 없어요.'); clearBtns(); QNAV(); return; }
     await apply(d);
     P.querySelector('.msg').insertAdjacentHTML('afterbegin', head + (Date.now() - (d.batchTs || q.ts) > 2 * DAYMS ? '<div style="color:#fcd34d">⚠ 이틀 넘게 지난 점검 결과예요. 이상하면 [다시 점검]을 누르세요.</div>' : ''));
-    clearBtns(); navBtns(); link('다시 점검', () => start('check'));
   }
   const DAYMS = 86400000;
 
@@ -4412,7 +4427,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v106';
+const FILLER_VER = 'v107';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
