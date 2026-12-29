@@ -1,4 +1,4 @@
-/* rules-version: 108 */
+/* rules-version: 110 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1976,6 +1976,9 @@ async function analyzeMain(input, progress, hop) {
     cf.notes.unshift('원본 소스에 본문이 없습니다 (자바스크립트로 그림) → AJAX 렌더링(Article) 체크 후 F12 기준 XPath를 쓰세요.');
   }
   applyRenderedRules(R, samples);
+  // class·id 없는 옛 게시판(그누보드4 등): 제목은 <title>의 마지막 칸과 같은 글자 칸, 게재시간은 HTML 주석 안에만 있는 경우 (예: 경농신문 knni.co.kr)
+  { const tf = R.fields.find(f => f.field === 'title'); if (tf && !tf.sel) { const r = titleFromDocTitle(samples); if (r) { tf.sel = { ...r, type: 'title' }; tf.why = []; tf.notes = [...(tf.notes || []), `제목 칸에 class·id가 없어, 문서 제목(<title>)의 마지막 부분과 글자가 같은 칸을 찾았습니다 (기사 ${r.pass}/${samples.length}건).`]; } } }
+  { const inf = R.fields.find(f => f.field === 'inserted'); if (inf && !inf.sel) { const r = commentDate(samples); if (r) { inf.sel = { ...r, type: 'inserted' }; inf.why = []; inf.notes = [...(inf.notes || []), `게재시간이 화면에는 안 보이고 HTML 주석(<!-- ${r.label} … -->) 안에만 있어 주석에서 잘라 옵니다. 데이터에서 시간이 맞게 들어오는지 한 번 확인하세요.`]; } } }
   applyLearned(R, samples);
   try { scorerOpinion(R, samples); } catch (e) { } // 1단계: 결과는 그대로, 의견·일치율만
   // 최종 기사 날짜: 수집 경로의 최신 기사 날짜와 기사 게재시간 중 가장 늦은 것
@@ -2545,6 +2548,41 @@ function applyLearned(R, samples) {
     }
   }
 }
+// 문서 제목 "게시판 > 매체 > 기사 제목"의 마지막 칸과 글자가 같은 칸 (class·id가 없으면 style 속성으로 지정)
+function titleFromDocTitle(samples) {
+  const tailOf = s => { const t = ((s.doc.querySelector('title') || {}).textContent || '').replace(/\s+/g, ' ').trim(); const parts = t.split(/\s+[>|:\-–—]\s+/).map(x => x.trim()).filter(Boolean); return parts.length > 1 ? parts[parts.length - 1] : ''; };
+  const xs = new Map();
+  for (const s of samples) {
+    const t = tailOf(s); if (t.length < 6 || !s.doc.body) continue;
+    for (const e of s.doc.body.querySelectorAll('*')) {
+      if (e.children.length > 2 || /^(TITLE|SCRIPT|STYLE|A|OPTION|TEXTAREA)$/.test(e.tagName) || e.closest('a,nav,header,footer')) continue;
+      if ((e.textContent || '').replace(/\s+/g, ' ').trim() !== t) continue;
+      const tag = e.tagName.toLowerCase(), id = e.getAttribute('id'), cl = e.getAttribute('class'), st = e.getAttribute('style');
+      const x = id && !/"/.test(id) ? `//${tag}[@id="${id}"]` : cl && !/"/.test(cl) ? `//${tag}[@class="${cl}"]` : st && !/"/.test(st) ? `//${tag}[@style="${st}"]` : null;
+      if (x) xs.set(x, (xs.get(x) || 0) + 1);
+    }
+  }
+  const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
+  for (const [x] of [...xs].sort((a, b) => b[1] - a[1])) {
+    const per = samples.map(s => xp(s.doc, x).vals.map(v => String(v).replace(/\s+/g, ' ').trim()));
+    const pass = per.filter((v, i) => v.length && v[0] === tailOf(samples[i])).length;
+    if (pass >= need && (samples.length < 2 || new Set(per.map(v => v[0])).size > 1)) return { xpath: x, per, pass };
+  }
+  return null;
+}
+// HTML 주석 안에만 있는 게재시간 (<!-- … 작성일 : 26-12-25 11:40 … -->) → comment()에서 날짜 글자 수만큼 잘라 온다 (두 자리 연도는 "20"을 붙임)
+function commentDate(samples) {
+  const RE = /(작성일|등록일|입력일?|게재일|송고|일시)(\s*[:：]\s*)((?:19|20)?\d{2}[-.\/]\d{1,2}[-.\/]\d{1,2}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?)/;
+  const found = samples.map(s => { try { const it = s.doc.createNodeIterator(s.doc, 128); let n; while ((n = it.nextNode())) { const m = String(n.nodeValue || '').match(RE); if (m) return m; } } catch (e) { } return null; });
+  const need = Math.max(1, Math.ceil(samples.length * 2 / 3)), m0 = found.find(Boolean);
+  if (!m0 || found.filter(Boolean).length < need) return null;
+  const lab = m0[1] + m0[2], key = lab.trimEnd(); if (/"/.test(lab)) return null;
+  let x = `substring(substring-after(//comment()[contains(.,"${key}")],"${lab}"),1,${m0[3].length})`;
+  if (/^\d{2}[-.\/]/.test(m0[3])) x = `concat("20",${x})`;
+  const per = samples.map(s => xp(s.doc, x).vals.map(v => String(v).trim()));
+  const ok = per.filter(v => v[0] && parseDate(v[0])).length;
+  return ok >= need ? { xpath: x, per, pass: ok, label: key } : null;
+}
 // ---- 후보 채점기 (1단계: 결과는 바꾸지 않고 '채점기 의견'과 규칙과의 일치율만) ----
 //   후보 XPath마다 숫자 21개(값이 나온 기사 비율, 기사마다 다른 값인지, 글자 수, class·id 단어, 메뉴·머리말 안인지, 링크 비율, 태그, 날짜·시간·메일 모양, 위치 …)를 뽑아
 //   항목별 로지스틱 회귀로 점수를 매긴다. 기본 가중치는 회귀 허브(공개 뉴스 사이트 41곳)의 정답으로 학습한 값,
@@ -2664,6 +2702,8 @@ function stats(c) {
 const noWww = h => String(h || '').replace(/^www\./, '');
 async function listCandidates(R, home, homeDoc, origin, homeHost) {
   const cms = R.cms;
+  // 첫 화면 링크는 그 화면 주소 기준으로 푼다 (입력이 /gnuboard4/bbs/board.php 같은 하위 경로면 ../bbs/… 가 /gnuboard4/bbs/… 가 돼야 함, <base href>도 따름)
+  const HB = (() => { const b0 = R.homePage || home.final || origin + '/', bt = homeDoc.querySelector('base[href]'); return (bt && abs(bt.getAttribute('href'), b0)) || b0; })();
   // list.php 전체기사 itid 스캔
   if (cms.includes('list.php 계열')) {
     const ids = new Set([...home.text.matchAll(/itid=(\d+)/g)].map(m => m[1]));
@@ -2710,7 +2750,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     } }
   }
   // 전체기사/최신기사 링크
-  const allLinks = [...homeDoc.querySelectorAll('a[href]')].filter(a => /전체\s?기사|최신\s?기사|최신\s?뉴스|전체\s?뉴스/.test(a.textContent)).map(a => abs(a.getAttribute('href'), origin)).filter(Boolean);
+  const allLinks = [...homeDoc.querySelectorAll('a[href]')].filter(a => /전체\s?기사|최신\s?기사|최신\s?뉴스|전체\s?뉴스/.test(a.textContent)).map(a => abs(a.getAttribute('href'), HB)).filter(Boolean);
   const listUrls = [...new Set(allLinks)].slice(0, 2);
   if (cms.includes('ND소프트')) listUrls.push(origin + '/news/articleList.html?view_type=sm');
   for (const u of [...new Set(listUrls)]) {
@@ -2733,7 +2773,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   // 기사 게시판 메뉴 (예: 아임웹 /magazine "매거진") — RSS에 채용·행사 같은 다른 게시판이 섞일 때 기사 게시판만 받기 위한 후보
   const sameHost = u => { try { return new URL(u).host.replace(/^www\./, '') === homeHost.replace(/^www\./, ''); } catch (e) { return false; } };
   // 언어 경로가 앞에 붙은 사이트(/ko-kr/articles)와, 메뉴에 분야 링크(/ko-kr/articles?category=…)만 있는 경우도 기본 목록(/ko-kr/articles)을 후보로 본다
-  const boardMenu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent), u: abs(a.getAttribute('href'), origin) }))
+  const boardMenu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent), u: abs(a.getAttribute('href'), HB) }))
     .map(x => { if (!x.u || !sameHost(x.u)) return null; const p = new URL(x.u); const m = p.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?([^\/]+)\/?$/i); if (!m) return null;
       const seg = m[1]; const named = /^(news|article|articles|magazine)$/i.test(seg);
       if (p.search && !(named && /^\?(category|cat|section|sc)=/i.test(p.search))) return null;
@@ -2751,7 +2791,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   if (cms.includes('그누보드')) {
     const gb = new Map();
     homeDoc.querySelectorAll('a[href*="bo_table="]').forEach(a => {
-      const u = abs(a.getAttribute('href'), origin); if (!u || !sameHost(u)) return;
+      const u = abs(a.getAttribute('href'), HB); if (!u || !sameHost(u)) return;
       const q = new URL(u).searchParams; const bt = q.get('bo_table'); if (!bt || q.get('wr_id') || gb.has(bt)) return;
       const t = fbNorm(a.textContent); if (t && t.length <= 12 && /뉴스|기사|보도/.test(t) && !/제보|구독|공지/.test(t)) gb.set(bt, t);
     });
@@ -2769,7 +2809,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   {
     // 기사 번호: 4자리 이상 숫자 중 연도(2026)·분류 코드(03070000처럼 뒤가 0000)는 빼고 마지막 것
     const idOf = u => { const ns = (String(u).match(/\d{4,}/g) || []).filter(x => !/^(19|20)\d\d$/.test(x) && !/0000$/.test(x)); return ns.length ? +ns[ns.length - 1] : null; };
-    const homeIds = [...new Set([...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin + '/')).filter(u => u && sameHost(u) && classifyUrl(u) === 'article').map(idOf).filter(Boolean))];
+    const homeIds = [...new Set([...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), HB)).filter(u => u && sameHost(u) && classifyUrl(u) === 'article').map(idOf).filter(Boolean))];
     // 몇 분 늦게 갱신되는 RSS(예: 재경일보)는 멈춘 게 아니므로, 마지막 기사가 하루 넘게 지났을 때만 (날짜가 없으면 5건 이상 빠졌을 때)
     if (homeIds.length >= 5) for (const c of R.candidates.filter(c => ['rss', 'atom', 'urlset'].includes(c.type) && (c.articleLinks || []).length >= 5)) {
       const ids = c.articleLinks.map(idOf).filter(Boolean); if (ids.length < c.articleLinks.length * 0.8) continue;
@@ -2779,7 +2819,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
   }
   // 홈페이지 기사 목록을 자바스크립트로 그리는 사이트(Next.js 등): 원본 소스에 기사 링크가 거의 없다 → 크롤러는 AJAX(StartUrl)로 홈을 그려서 링크를 얻어야 한다 (예: 경기경제신문 kyungkm.org)
   {
-    const homeArts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin + '/')).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
+    const homeArts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), HB)).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
     const jsApp = /\/_next\/static\/|__NUXT__|<div id="(root|app|__next|__nuxt)"|\/assets\/index-[\w-]+\.js/.test(home.text || '');
     if (jsApp && new Set(homeArts).size < 3) {
       // 옛 사이트맵·RSS만 남은 경우(최신 기사가 60일 넘게 전) → 갱신 멈춤으로 보고 홈(AJAX)을 시작 페이지로
@@ -2793,7 +2833,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     }
   }
   if (!R.candidates.some(c => (c.articleLinks || []).length >= 5 && !c.stale)) {
-    const arts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), origin + '/')).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
+    const arts = [...homeDoc.querySelectorAll('a[href]')].map(a => abs(a.getAttribute('href'), HB)).filter(u => u && sameHost(u) && classifyUrl(u) === 'article');
     // 같은 기사를 사진·제목으로 두 번 거는 경우가 많아 중복 제거
     const byPath = {}; [...new Set(arts)].forEach(u => { const x = new URL(u); (byPath[x.pathname] = byPath[x.pathname] || []).push(x); });
     const main = Object.entries(byPath).sort((a, b) => b[1].length - a[1].length)[0];
@@ -2802,7 +2842,7 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
       // 기사 번호: 숫자(12345) 또는 글자+숫자(ARTICLE_00018764, 예: 거제인터넷뉴스 view.do?articleId=)
       const ID_V = v => /^\d+$/.test(v) || /^[A-Za-z]{1,12}[_-]?\d{4,}$/.test(v);
       const idKeys = new Set(Object.keys(Object.fromEntries(au[0].searchParams)).filter(k => au.every(x => x.searchParams.has(k) && ID_V(x.searchParams.get(k))) && new Set(au.map(x => x.searchParams.get(k))).size > au.length / 2)); // 기사 번호만
-      const allMenu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent).replace(/\s*>$/, ''), u: abs(a.getAttribute('href'), origin + '/') })).filter(m => m.u && sameHost(m.u));
+      const allMenu = [...homeDoc.querySelectorAll('a[href]')].map(a => ({ t: fbNorm(a.textContent).replace(/\s*>$/, ''), u: abs(a.getAttribute('href'), HB) })).filter(m => m.u && sameHost(m.u));
       let menu = allMenu.filter(m => new URL(m.u).pathname === path && ![...idKeys].some(k => new URL(m.u).searchParams.has(k)));
       let listPath = path;
       // 목록 파일이 기사 파일과 다른 사이트: 같은 폴더의 …list… 파일이 기사 주소와 같은 분류 파라미터를 쓰면 그 목록으로 (예: 인천사이다뉴스 gisa_view.htm ↔ gisa_list.htm?gisa_category=)
@@ -2843,9 +2883,9 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
     }
   }
   // 홈페이지 자체 (최후 수단)
-  const hp = R.homePage || origin + '/';
+  const hp = HB; // 입력한 화면(목록 페이지 포함) 그대로 — 예전에는 홈('/')으로 잡아 하위 경로의 상대 링크가 틀렸음 (예: 경농신문 /gnuboard4/bbs/board.php)
   const hb0 = buildListXPath(homeDoc, hp, homeHost), hb = (hb0 && latestBox(homeDoc, hp, homeHost, null, hb0)) || hb0; // 메인에서만: 최신 기사 상자 우선
-  if (hb) { const hc = await htmlCandidate({ label: '홈페이지 기사 목록', type: 'home', typeName: '일반(홈페이지)', startUrl: hp, xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }); if (hb.latestNote && hc.notes) hc.notes.push(hb.latestNote + ' → 메인에 최신 기사가 이만큼만 보이므로 주기를 너무 길게 잡지 마세요'); R.candidates.push(hc); }
+  if (hb) { const hc = await htmlCandidate({ label: hp === (R.homePage || origin + '/') ? '홈페이지 기사 목록' : '입력한 목록 페이지 ' + (() => { try { const x = new URL(hp); return x.pathname + x.search; } catch (e) { return hp; } })(), type: 'home', typeName: '일반(홈페이지)', startUrl: hp, xpath: hb.xpath, links: hb.links, homeHost, perPage: hb.links.length }); if (hb.latestNote && hc.notes) hc.notes.push(hb.latestNote + ' → 메인에 최신 기사가 이만큼만 보이므로 주기를 너무 길게 잡지 마세요'); R.candidates.push(hc); }
 }
 async function searchCandidate(R, homeDoc, origin, homeHost) {
   const urls = [];
@@ -3604,7 +3644,7 @@ const FILLER_SRC = String(async function () {
   const sleep = ms => WT ? WT(ms) : new Promise(r => setTimeout(r, ms));
   const idsFrom = t => [...new Set((String(t).match(/(?:\/edit\/)?\d{2,8}/g) || []).map(x => x.replace(/\D/g, '')))];
   const kst = t => new Date(t + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ');
-  const copyText = (t, ok) => { const fb = () => { const x = document.createElement('textarea'); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => ok && ok()); };
+  const copyText = (t, ok) => { const fb = () => { const x = document.createElement('textarea'); x.value = t; x.setAttribute('readonly', ''); x.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0'; const sy = window.scrollY; document.body.appendChild(x); x.focus({ preventScroll: true }); x.select(); try { document.execCommand('copy'); } catch (e) { } x.remove(); window.scrollTo(0, sy); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => ok && ok()); };
   // ---- 효과 수치용 기록: 미리보기·서버 대조 결과 (이 브라우저에만, 최근 3000건) ----
   const MK = 'woong_metrics';
   const metric = (k, it, st) => { const m = ls.get(MK, []); m.push({ ts: Date.now(), k, cid: it.cid, st }); ls.set(MK, m.slice(-3000)); };
@@ -3832,7 +3872,8 @@ const FILLER_SRC = String(async function () {
         (proof ? `<div class="pfs">${proof}</div>` : '') + `</summary>` +
         (sv ? `<div class="srvbox ${sv.st}"><b>🖥️ 서버 로그 대조</b> · ${esc(sv.head)}${sv.lines.length ? '<ul>' + sv.lines.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : (sv.st === 'ok' ? ' · 미리보기와 일치해요' : '')}</div>` : '') +
         `<div class="arts">${(d.arts || []).map(art).join('')}</div></details>`; };
-    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>매핑 미리보기${doneN < total ? ` (${doneN}/${total})` : ''}</title><style>
+    const TH = ls.get(THK, { dark: false, bri: 100 });
+    return `<!DOCTYPE html><html lang="ko"${TH.bri && TH.bri !== 100 ? ` style="filter:brightness(${TH.bri / 100})"` : ''}><head><meta charset="utf-8"><title>매핑 미리보기${doneN < total ? ` (${doneN}/${total})` : ''}</title><style>
       body{margin:0;background:#f3f4f6;color:#111827;font:14px/1.6 'Malgun Gothic',system-ui,sans-serif}
       header{position:sticky;top:0;background:#fff;border-bottom:1px solid #d1d5db;padding:10px 18px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;z-index:2;box-shadow:0 1px 3px rgba(0,0,0,.06)}
       header h1{font-size:17px;margin:0 6px 0 0} .cnt{display:flex;gap:6px} .cnt span{padding:2px 10px;border-radius:999px;background:#f3f4f6;font-weight:700}
@@ -3854,9 +3895,19 @@ const FILLER_SRC = String(async function () {
       .pfs{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px} .pf{font-size:12px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:0 7px} .pf.no{color:#9a3412;background:#fff7ed;border-color:#fed7aa}
       .tag.sv{background:#eff6ff;color:#1d4ed8} .tag.okb{background:#f0fdf4;color:#166534} .st.srv{background:#e0f2fe;color:#075985} .st.srv.fail{background:#fee2e2;color:#991b1b} .st.srv.warn,.st.srv.none{background:#fef3c7;color:#92400e} .ai{background:#ede9fe;color:#5b21b6}
       .srvbox{margin:0 14px 10px;padding:8px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:13px} .srvbox.fail{background:#fef2f2;border-color:#fecaca} .srvbox.warn,.srvbox.none{background:#fffbeb;border-color:#fde68a} .srvbox ul{margin:4px 0 0;padding-left:20px}
+      .theme{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#6b7280} .theme input{width:90px;accent-color:#16a34a}
+      body.dark{background:#0b1220;color:#e5e7eb} body.dark header,body.dark .paste{background:#111827;border-color:#374151;box-shadow:none} body.dark .cnt span{background:#1f2937}
+      body.dark button{background:#374151;color:#f3f4f6} body.dark button:hover{background:#4b5563} body.dark button.pri{background:#16a34a;color:#fff} body.dark .ai{background:#3b2a63;color:#ddd6fe}
+      body.dark .note,body.dark .cid,body.dark th,body.dark .theme{color:#9ca3af} body.dark details.m{background:#111827;border-color:#1f2937} body.dark .art{background:#0f172a;border-color:#1f2937} body.dark .art.w{background:#2a2110;border-color:#a16207}
+      body.dark .tag{background:#1f2937;color:#d1d5db} body.dark .m.warn .tag,body.dark .m.fail .tag{background:#3a2412;color:#fdba74} body.dark .cmd code{background:#0f172a;border-color:#374151;color:#e5e7eb}
+      body.dark .pf{background:#052e1a;border-color:#14532d;color:#86efac} body.dark .pf.no{background:#3a2412;border-color:#7c2d12;color:#fdba74} body.dark .tag.sv{background:#0c2340;color:#93c5fd} body.dark .tag.okb{background:#052e1a;color:#86efac}
+      body.dark td,body.dark th{border-color:#1f2937} body.dark tr.hot td,body.dark tr.hot th{background:#3a2a0a} body.dark .ct{color:#d1d5db} body.dark .ct.tail{color:#9ca3af} body.dark .fl{background:#3a2a0a;color:#fcd34d} body.dark .ah a{color:#93c5fd}
+      body.dark .srvbox{background:#052e1a;border-color:#14532d} body.dark .srvbox.fail{background:#3b0d0d;border-color:#7f1d1d} body.dark .srvbox.warn,body.dark .srvbox.none{background:#2a2110;border-color:#a16207} body.dark .paste textarea{background:#0f172a;color:#e5e7eb;border-color:#374151}
+      body.dark .st{background:#052e1a;color:#86efac} body.dark .st.warn{background:#3a2a0a;color:#fcd34d} body.dark .st.fail,body.dark .st.err{background:#3b0d0d;color:#fca5a5} body.dark .st.srv{background:#0c2340;color:#93c5fd}
       body.ex details.quiet{display:none} .paste{display:none;padding:10px 18px;background:#fff;border-bottom:1px solid #d1d5db} body.ps .paste{display:block} .paste textarea{width:100%;box-sizing:border-box;height:140px;font:12px monospace;border:1px solid #d1d5db;border-radius:6px;padding:6px}
-    </style></head><body class="${(pvEx === null ? list.length > 1 : pvEx) ? 'ex' : ''}"><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${list.some(it => it.srv) ? `<span>🖥️ 서버 ✅ ${srvN('ok')} · ⚠️ ${srvN('warn') + srvN('none')} · ❌ ${srvN('fail')}</span>` : ''}</span>${doneN < total ? `<span class="prog">진행 중 ${doneN}/${total} (새 결과가 나오면 자동으로 바뀌어요)</span>` : ''}` +
+    </style></head><body class="${(pvEx === null ? list.length > 1 : pvEx) ? 'ex' : ''}${TH.dark ? ' dark' : ''}"><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${list.some(it => it.srv) ? `<span>🖥️ 서버 ✅ ${srvN('ok')} · ⚠️ ${srvN('warn') + srvN('none')} · ❌ ${srvN('fail')}</span>` : ''}</span>${doneN < total ? `<span class="prog">진행 중 ${doneN}/${total} (새 결과가 나오면 자동으로 바뀌어요)</span>` : ''}` +
       `<button class="pri" data-copy="${esc(bad.map(cmdOf).join('\n'))}">🖥️ 서버 확인 필요한 것 명령어 복사 (${bad.length})</button><button data-copy="${esc(list.filter(it => it.mid).map(cmdOf).join('\n'))}">전체 명령어 복사</button><button data-act="srv">🖥️ 서버 결과 붙여 넣기</button><button data-act="ex">${(pvEx === null ? list.length > 1 : pvEx) ? '☑' : '☐'} 예외만 보기</button>` +
+      `<span class="theme"><button data-act="dark">${TH.dark ? '☀️ 밝게' : '🌙 다크'}</button>밝기 <input type="range" min="50" max="130" step="5" value="${TH.bri || 100}" data-act="bri"><span class="bv">${TH.bri || 100}%</span></span>` +
       `${inTab ? '' : '<span class="win"><button data-act="tab">새 탭으로 보기</button><button data-act="min">작게</button><button data-act="close">닫기 ✕</button></span>'}</header>` +
       `<div class="paste"><textarea placeholder="서버에서 돌린 결과(spdown …; scrapy crawl sp번호)를 통째로 붙여 넣으세요. 여러 매체를 이어 붙여도 돼요."></textarea><div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="pri" data-act="srvgo">대조하기</button><span class="pmsg" style="color:#4b5563;font-size:13px"></span></div></div><main>` +
       `<p class="note">${esc(kst(res.ts))} ${res.single ? (res.unsaved ? '아직 저장하지 않은 지금 화면 설정' : '지금 설정') : '일괄 점검에서 자동 저장한 매체를 저장된 설정'} 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버와 다를 수 있는 매체(AJAX·tbody·접속 실패 등)는 '🖥️ 서버 확인 필요'로 표시해요. 그런 매체와 ⚠️·❌만 서버 명령어로 확인하고, 결과를 [서버 결과 붙여 넣기]에 넣으면 기사별로 자동 대조해요.</p>` +
@@ -3865,7 +3916,22 @@ const FILLER_SRC = String(async function () {
   // 미리보기 창: 이 페이지 안의 큰 창(📌 창은 그대로 보임, [작게]로 접기) + [새 탭으로 보기]를 누르면 새 탭도 진행 중에 같이 바뀐다
   let pvTab = null;
   const pvWire = (d, closeFn) => {
-    d.querySelectorAll('button[data-copy]').forEach(b => b.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); const t = b.dataset.copy; if (!t) { b.textContent = '복사할 명령어 없음'; return; } const fb = () => { const x = d.createElement('textarea'); x.value = t; d.body.appendChild(x); x.select(); try { d.execCommand('copy'); } catch (e) { } x.remove(); }; (navigator.clipboard ? navigator.clipboard.writeText(t).catch(fb) : Promise.resolve(fb())).then(() => { b.textContent = '✅ 복사됨 (' + t.split('\n').length + '줄)'; }); });
+    // 복사 버튼: 미리보기 문서 안에서 복사한다. 예전에는 대신 쓰는 숨은 입력칸을 페이지 맨 밑에 붙여 선택해서 화면이 맨 밑으로 튀었다
+    //   (바깥 창의 클립보드는 미리보기 창을 누르는 중에는 거절되는 일이 많아 그 대신 쓰는 길을 자주 탔음) → 화면 위에 고정해 붙이고 스크롤 위치도 되돌린다
+    const copyIn = t => new Promise(res => {
+      const w = d.defaultView, fb = () => { const x = d.createElement('textarea'); x.value = t; x.setAttribute('readonly', ''); x.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none'; const sy = w.scrollY; d.body.appendChild(x); x.focus({ preventScroll: true }); x.select(); let ok = false; try { ok = d.execCommand('copy'); } catch (e) { } x.remove(); w.scrollTo(0, sy); res(ok); };
+      const c = w && w.navigator && w.navigator.clipboard; if (!c) return fb();
+      let done = false; const to = setTimeout(() => { if (!done) { done = true; fb(); } }, 800);
+      c.writeText(t).then(() => { if (!done) { done = true; clearTimeout(to); res(true); } }, () => { if (!done) { done = true; clearTimeout(to); fb(); } });
+    });
+    if (!d.__woongWired) { d.__woongWired = true; d.addEventListener('click', ev => { const b = ev.target && ev.target.closest && ev.target.closest('button[data-copy]'); if (!b) return; ev.preventDefault(); ev.stopPropagation();
+      const t = b.dataset.copy; if (!b.dataset.lbl) b.dataset.lbl = b.textContent; if (!t) { b.textContent = '복사할 명령어 없음'; return; }
+      copyIn(t).then(ok => { b.textContent = ok ? '✅ 복사됨 (' + t.split('\n').length + '줄)' : '⚠️ 복사 안 됨 — 다시 눌러 주세요'; clearTimeout(b.__t); b.__t = setTimeout(() => { b.textContent = b.dataset.lbl; }, 2500); }); }, true); }
+    // 🌙 다크 모드 · 밝기 (이 PC에 기억)
+    const dk = d.querySelector('[data-act="dark"]'), br = d.querySelector('[data-act="bri"]'), bv = d.querySelector('.bv');
+    const thSave = o => { const t = { ...ls.get(THK, { dark: false, bri: 100 }), ...o }; ls.set(THK, t); return t; };
+    if (dk) dk.onclick = () => { const t = thSave({ dark: !d.body.classList.contains('dark') }); d.body.classList.toggle('dark', t.dark); dk.textContent = t.dark ? '☀️ 밝게' : '🌙 다크'; };
+    if (br) br.oninput = () => { const v = +br.value; d.documentElement.style.filter = v === 100 ? '' : 'brightness(' + v / 100 + ')'; if (bv) bv.textContent = v + '%'; thSave({ bri: v }); };
     // 예외만 보기: 근거가 다 맞고 서버 확인도 필요 없는 매체는 숨김
     const ex = d.querySelector('[data-act="ex"]'); if (ex) ex.onclick = () => { const on = d.body.classList.toggle('ex'); pvEx = on; ex.textContent = (on ? '☑' : '☐') + ' 예외만 보기'; };
     const sp = d.querySelector('[data-act="srv"]'); if (sp) sp.onclick = () => { d.body.classList.toggle('ps'); const t = d.querySelector('.paste textarea'); if (t) t.focus(); };
@@ -3878,7 +3944,7 @@ const FILLER_SRC = String(async function () {
     };
     if (closeFn) closeFn(d);
   };
-  let pvEx = null, pvCur = null; const PVK = 'woong_last_pv';
+  let pvEx = null, pvCur = null; const PVK = 'woong_last_pv', THK = 'woong_pv_theme';
   function pvShow(res, doneN, total) {
     pvCur = { res, doneN, total };
     let f = document.getElementById('woong-preview');
@@ -4178,7 +4244,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v102';
+const FILLER_VER = 'v103';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
