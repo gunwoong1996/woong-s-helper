@@ -23,7 +23,7 @@
 | 패치노트 | 날짜 묶음 8개 · 상세 패치 42개 |
 | 알아보는 솔루션 | <b>15종</b> (ND소프트·그누보드·WordPress·해피CGI·랭크업·netfu 등, 5종은 솔루션별 기본 위치까지) |
 | 알려진 추출 위치 | 기본 XPath <b>78개</b> + 기사 구조를 보고 바로 만드는 규칙 |
-| 고쳐서 학습한 매체 | 패치노트에 주소가 남은 매체만 <b>55곳</b> (이름만 적힌 매체 제외) |
+| 고쳐서 학습한 매체 | 규칙·패치노트에 기록된 매체 <b>115곳</b> |
 | 회귀 테스트 | 로컬 시험 12개 · 실제 매체 저장본 <b>43곳</b>(회귀 허브) · 📌 설정 화면 모의 시험 |
 
 <details>
@@ -151,11 +151,13 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 </details>
 
 <details>
-<summary>📋 고쳐서 학습한 매체 55곳 보기</summary>
+<summary>📋 고쳐서 학습한 매체 115곳 보기</summary>
 
-`ablenews.co.kr` · `admin.yesonlove.net` · `arttimesnews.com` · `carbonnews.co.kr` · `dmb.ytn.co.kr` · `dnnkorea.kr` · `esznews.com` · `focusinews.com` · `geojenp.com` · `gjbs789.com` · `gjin.co.kr` · `gnews.gg.go.kr` · `gnnews.newsk.com` · `hailmarynews.co.kr` · `happygunpo.net` · `hbdtoday.com` · `hgnet.co.kr` · `hnma.kr` · `idge.co.kr` · `incheonilbo.com` · `injurytime.kr` · `itfocus.kr` · `jindosinmun.co.kr` · `jj1news.com` · `jkn.co.kr` · `kantgel.com` · `kjinsight.kr` · `kn25.kr` · `knni.co.kr` · `kpsinbo.kr` · `kr.imboldn.com` · `kyungkm.org` · `mgsjeonguk.co.kr` · `movist.com` · `neu.kr` · `newsis.com` · `newsupmedia.kr` · `nextinsight.news` · `nknewsgroup.com` · `robotimes.co.kr` · `rokncojournal.com` · `seniorenews.com` · `sisacube.com` · `sjgen.com` · `stylechosun.co.kr` · `tcgnews.kr` · `theopiniontimes.news` · `theweekly.co.kr` · `timekorea.co.kr` · `topictree.co.kr` · `tyib.kr` · `tyinnews.com` · `경북시대.com` · `상주일보.kr` · `화순중앙신문.kr`
+365뉴스월드 (mgsjeonguk.co.kr) · AI교육투데이 · IBS뉴스 · IT포커스 (itfocus.kr) · TCG뉴스 (tcgnews.kr) · TIME Korea (timekorea.co.kr) · YTN (ytn.co.kr) · hgnet (hgnet.co.kr) · sj상주시대 (sjgen.com) · 거제뉴스와이드 · 거제뉴스피플 (geojenp.com) · 거제인터넷뉴스 · 경기경제신문 · 경기도 뉴스포털 (gnews.gg.go.kr) · 경남25시 (kn25.kr) · 경남여성신문 (gnnews.newsk.com) · 경농신문 (knni.co.kr) · 경북교육문화신문 · 경북시대 (경북시대.com) · 고양ㆍ파주신보 (kpsinbo.kr) · 공유뉴스 · 광주불교방송 · 광주전남인사이트 (kjinsight.kr) · 교민일보 · 교육희망 · 굿퓨처데일리 · 글로벌에픽 · 기하성총회신문 (admin.yesonlove.net) · 남도타임즈 · 남북경제신문 (nknewsgroup.com) · 넥스트인사이트뉴스 (nextinsight.news) · 넥스트팀뉴스 · 뉴스닷 · 뉴스아이앤지 · 뉴스업미디어 (newsupmedia.kr) · 뉴스저널1 · 뉴스헤드라인 · 담양매일신문 · 대한지방자치뉴스 · 더위클리 (theweekly.co.kr) · 동남권24뉴스 (esznews.com) · 레슬미디어 · 로봇교육신문 (robotimes.co.kr) · 루미팩트 · 링크투데이 · 메가포네 · 무비스트 (movist.com) · 문경포커스뉴스 (focusinews.com) · 믜디일보 · 민정뉴스 · 복음기도신문 · 부사관저널 (rokncojournal.com) · 비즈니스포스트 · 상주일보 (상주일보.kr) · 세종25시 · 스타일조선 (stylechosun.co.kr) · 시니어경제신문 (seniorenews.com) · 시사큐브 (sisacube.com) · 신앙신보 · 아트타임즈 (arttimesnews.com) · 양주시민방송 · 여약사신문 · 영남문화채널 · 예산미디어뉴스 · 오피니언타임즈 (theopiniontimes.news) · 울산뉴스 · 울산예술 · 월간 사인문화 · 이그린뉴스 · 이볼드 (kr.imboldn.com) · 이슈앤경남 (gjbs789.com) · 인슈시그널 · 인저리타임 (injurytime.kr) · 인천게릴라뉴스 · 인천사이다뉴스 · 인천핫이슈 (kyungkm.org) · 일간경찰신문 · 잇지제주 · 재경일보 (jkn.co.kr) · 재난포커스 · 전북오늘신문 · 전북헤럴드 (kantgel.com) · 전주일보 (jj1news.com) · 중국망 한글판 · 진도신문 (jindosinmun.co.kr) · 채널Q뉴스 · 커리어뉴스 · 컨슈머뉴스 · 키즈로 · 타타타 저널 · 토픽트리 (topictree.co.kr) · 통영광장 (tyib.kr) · 통영인뉴스 (tyinnews.com) · 파이브틸뉴스 · 파인뉴스 · 팩토스미디어 · 팩트공감뉴스 · 팩트코어뉴스 · 프랜사이트 · 한국산업안전뉴스 · 한국탄소신문 (carbonnews.co.kr) · 한반도투데이 (hbdtoday.com) · 한빛국제뉴스 · 해병대저널 · 해피군포 (happygunpo.net) · 헤일메리뉴스 (hailmarynews.co.kr) · 호남미디어연합 (hnma.kr) · 화순중앙신문 (화순중앙신문.kr)
 
-<sub>패치노트에 사이트 주소가 적힌 매체만 모았어요 (이름만 적힌 매체는 빠짐).</sub>
+<b>주소만 남은 매체</b>: `ablenews.co.kr` · `dnnkorea.kr` · `gjin.co.kr` · `idge.co.kr` · `incheonilbo.com` · `neu.kr` · `newsis.com`
+
+<sub>도우미 규칙(core.js)의 "예: 매체명" 기록과 패치노트에서 모았어요. 브라우저 수정기록 학습으로만 배운 매체는 이 목록에 없어요.</sub>
 
 </details>
 
