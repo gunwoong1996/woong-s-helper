@@ -1,4 +1,4 @@
-/* rules-version: 112 */
+/* rules-version: 113 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1982,6 +1982,7 @@ async function analyzeMain(input, progress, hop) {
   { const tf = R.fields.find(f => f.field === 'title'); if (tf && !tf.sel) { const r = titleFromDocTitle(samples); if (r) { tf.sel = { ...r, type: 'title' }; tf.why = []; tf.notes = [...(tf.notes || []), `제목 칸에 class·id가 없어, 문서 제목(<title>)의 마지막 부분과 글자가 같은 칸을 찾았습니다 (기사 ${r.pass}/${samples.length}건).`]; } } }
   { const inf = R.fields.find(f => f.field === 'inserted'); if (inf && !inf.sel) { const r = commentDate(samples); if (r) { inf.sel = { ...r, type: 'inserted' }; inf.why = []; inf.notes = [...(inf.notes || []), `게재시간이 화면에는 안 보이고 HTML 주석(<!-- ${r.label} … -->) 안에만 있어 주석에서 잘라 옵니다. 데이터에서 시간이 맞게 들어오는지 한 번 확인하세요.`]; } } }
   applyLearned(R, samples);
+  try { applyTemplates(R, samples); } catch (e) { }
   try { scorerOpinion(R, samples); } catch (e) { } // 1단계: 결과는 그대로, 의견·일치율만
   // 최종 기사 날짜: 수집 경로의 최신 기사 날짜와 기사 게재시간 중 가장 늦은 것
   const insF = R.fields.find(f => f.field === 'inserted' && f.sel && !f.sel.rendered);
@@ -2635,6 +2636,31 @@ function scLabels() { try { return JSON.parse(localStorage.getItem('woong_sc_lab
 function scLabelsMerge(add) {
   if (!Array.isArray(add) || !add.length) return;
   try { const o = scLabels(); for (const l of add) { if (!l || !l.f || !l.x || String(l.x).length > 400) continue; o[l.f + '\t' + l.x] = l.y ? 1 : 0; } const k = Object.keys(o); k.slice(0, Math.max(0, k.length - 1500)).forEach(z => delete o[z]); localStorage.setItem('woong_sc_labels', JSON.stringify(o)); } catch (e) { }
+}
+// ---- 같은 솔루션 '정답 사례' 템플릿: 사람이 고쳐 저장하고 서버까지 확인한 매체(📌 정답 사례)의 설정을 같은 솔루션 매체에 써 본다 ----
+//   제목을 포함해 2개 이상 항목이 이번 기사 모두에서 맞으면 같은 구조로 보고, 규칙이 못 찾은 항목만 그 설정으로 채운다 (도우미 화면 저장소 'woong_golden_h')
+const CODE_FIELD = { 1: 'title', 2: 'author', 3: 'inserted', 5: 'content', 6: 'email', 7: 'category' };
+function goldenList() { try { return JSON.parse(localStorage.getItem('woong_golden_h')) || []; } catch (e) { return []; } }
+function goldenMerge(add) {
+  if (!Array.isArray(add) || !add.length) return;
+  try { const m = new Map(goldenList().map(g => [g.cid, g])); for (const g of add) if (g && g.cid && Array.isArray(g.fields)) m.set(g.cid, { cid: g.cid, media: g.media || '', cms: g.cms || [], fields: g.fields.slice(0, 20) }); localStorage.setItem('woong_golden_h', JSON.stringify([...m.values()].slice(-300))); } catch (e) { }
+}
+function applyTemplates(R, samples) {
+  const G = goldenList(), cms = R.cmsAll || R.cms || []; if (!G.length || !samples.length || !R.fields.some(f => !f.sel && FIELD_CODE[f.field])) return;
+  const okAll = (f, x) => { const per = samples.map(s => xp(s.doc, x).vals.filter(Boolean)); return per.every(v => v.length && (!VALID[f] || VALID[f](v))) ? per : null; };
+  let best = null;
+  for (const g of G.filter(g => (g.cms || []).some(c => cms.includes(c)))) {
+    const by = {}; g.fields.forEach(f => { const n = CODE_FIELD[String(f.type)]; if (n && !by[n]) by[n] = f.val; });
+    if (!by.title || !okAll('title', by.title)) continue;
+    const hits = Object.keys(by).filter(n => okAll(n, by[n]));
+    if (hits.length >= 2 && (!best || hits.length > best.hits.length)) best = { g, by, hits };
+  }
+  if (!best) return;
+  const filled = [];
+  for (const f of R.fields) { if (f.sel || !best.by[f.field] || !best.hits.includes(f.field)) continue; const per = okAll(f.field, best.by[f.field]); if (!per) continue;
+    f.sel = { xpath: best.by[f.field], type: f.field, per, template: true }; f.why = []; filled.push(f.field);
+    f.notes = [...(f.notes || []), `같은 솔루션(${(best.g.cms || []).filter(c => cms.includes(c)).join('·')}) 정답 사례 ${best.g.media || best.g.cid}의 설정이 기사 ${samples.length}건 모두에서 맞아 그대로 썼습니다.`]; }
+  if (filled.length) R.notes.push(`같은 솔루션 정답 사례(${best.g.media || best.g.cid})와 구조가 같아 ${filled.join(', ')}을(를) 그 설정으로 채웠습니다.`);
 }
 function applyRenderedRules(R, samples) {
   for (const cms of R.cms) {
@@ -3585,6 +3611,58 @@ const FILLER_SRC = String(async function () {
       const lg = P && P.querySelector('.logline'); if (lg) lg.textContent = '📝 수정 기록 남김 (' + (diffs.length ? '바뀐 항목 ' + diffs.length + '개' : '바뀐 것 없음') + ')';
     } catch (e) { }
   }
+  // ---- ① 서버 문법 검사: 크롤러 서버(lxml·Scrapy)는 브라우저와 다르게 읽는 XPath가 있다 → [저장] 전에 막고 고친 값을 보여 준다 ----
+  //   글자("…") 안 "|"·"/@"·"//"(서버가 거기서 잘라 Unfinished literal), XPath 2.0 함수(lxml 미지원), 문법 오류. tbody는 경고만
+  const LIT_BAD = /[|｜]|\/@|\/\//, X2 = /\b(matches|lower-case|upper-case|replace|ends-with|tokenize|string-join|format-date)\s*\(/;
+  const litFix = x => String(x || '').replace(/contains\(([^,()]*(?:\([^()]*\))?[^,()]*),\s*"([^"]*)"\)/g, (m, a, lit) => { if (!LIT_BAD.test(lit)) return m; const seg = lit.split(new RegExp(LIT_BAD.source, 'g')).map(v => v.trim()).sort((p2, q) => q.length - p2.length)[0] || ''; return seg.length >= 4 ? `contains(${a},"${seg}")` : m; });
+  const FN = { 1: 'title', 2: 'author', 3: 'inserted', 4: 'updated', 5: 'content', 6: 'email', 7: 'category', 10: 'nocontent', 14: 'cfemails' };
+  function srvLint(cur) {
+    const out = [], rows = (cur.fields || []).map(f => ({ ...f, name: FN[f.type] || ('추출정보 ' + f.type) })).concat((cur.parsed || []).map(f => ({ ...f, name: '파싱 링크' })));
+    for (const r of rows) {
+      const v = r.val || '', lits = [...v.matchAll(/"([^"]*)"/g)].map(m => m[1]);
+      if (lits.some(l => LIT_BAD.test(l))) out.push({ r, hard: true, msg: '글자("…") 안에 "|"·"/@"·"//"가 있어 서버가 XPath를 중간에 잘라요 (Unfinished literal)', fix: litFix(v) });
+      if (X2.test(v)) out.push({ r, hard: true, msg: 'XPath 2.0 함수(' + v.match(X2)[1] + ')는 서버(lxml)에서 안 돼요', fix: null });
+      if ((v.match(/"/g) || []).length % 2 || (v.split('[').length !== v.split(']').length) || (v.split('(').length !== v.split(')').length)) out.push({ r, hard: true, msg: '따옴표·괄호 짝이 안 맞아요', fix: null });
+      else if (r.via !== 'regex' && !/^\s*$/.test(v)) { try { document.evaluate(v.trim(), document, null, 0, null); } catch (e) { if (!/namespace/i.test(String(e))) out.push({ r, hard: true, msg: 'XPath 문법 오류: ' + String(e.message || e).slice(0, 80), fix: null }); } }
+      if (/\/tbody\b/.test(v)) out.push({ r, hard: false, msg: 'tbody는 브라우저가 넣는 태그일 수 있어요 (소스 보기에 있으면 괜찮음)', fix: null });
+    }
+    return out;
+  }
+  const lintHTML = L => L.map(x => '<div style="margin:3px 0">' + (x.hard ? '⛔' : '⚠️') + ' <b>' + esc(x.r.name) + '</b> ' + esc(x.msg) + '<div style="opacity:.75;font-family:monospace;font-size:11px;word-break:break-all">' + esc(x.r.val.slice(0, 160)) + (x.fix && x.fix !== x.r.val ? '<br>→ ' + esc(x.fix.slice(0, 160)) : '') + '</div></div>').join('');
+  function lintApply(L) { // 고친 값 넣기: 화면의 그 칸을 찾아 값만 바꾼다 (저장은 사람이)
+    let n = 0; for (const x of L) { if (!x.fix || x.fix === x.r.val) continue; const inp = Q('input[name="fieldVal[]"],input[name="parsedVal[]"]').find(i => !i.disabled && i.value.trim() === x.r.val); if (inp) { inp.value = x.fix; $(inp).trigger('change'); inp.style.outline = '2px solid #16a34a'; n++; } } return n;
+  }
+  function hookLint() {
+    if (window.__woongLintHook || !onEdit) return; window.__woongLintHook = true;
+    window.addEventListener('click', e => {
+      const t = e.target && e.target.closest && e.target.closest('[control="save-spider"]'); if (!t) return;
+      if (window.__woongLintPass) { window.__woongLintPass = false; return; }
+      const L = srvLint(current()), hard = L.filter(x => x.hard); if (!hard.length) return;
+      e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
+      if (!document.body.contains(P)) document.body.appendChild(P);
+      clearBtns(); say('<b>⛔ 저장 전에 서버 문법 검사에서 걸렸어요</b><div style="margin-top:4px">브라우저에서는 괜찮아 보여도 크롤러 서버에서 오류가 나는 값이에요.</div>' + lintHTML(L));
+      if (hard.some(x => x.fix && x.fix !== x.r.val)) btn('🔧 고친 값 넣기', () => { const n = lintApply(hard); alertLine(n + '칸을 고쳤어요. 확인하고 [저장]을 다시 눌러 주세요.'); }, true);
+      btn('그래도 저장', () => { window.__woongLintPass = true; t.click(); });
+      btn('닫기', () => P.remove());
+    }, true);
+  }
+  // ---- ⑤ 정답 사례: 사람이 고쳐 저장하고 서버 대조까지 ✅인 설정 (이 브라우저 'woong_golden', 최근 500곳) ----
+  const GK = 'woong_golden';
+  const goldenAdd = (g, why) => { if (!g || !g.cid || !g.cur || !(g.cur.fields || []).length) return false; const L = ls.get(GK, []).filter(x => x.cid !== g.cid); L.push({ cid: g.cid, media: g.media || '', url: g.url || '', mid: g.mid || '', cms: g.cms || [], fields: g.cur.fields, parsed: g.cur.parsed || [], start: g.cur.urlPattern || (g.cur.startUrls || [])[0] || '', why: why || '', ts: Date.now() }); ls.set(GK, L.slice(-500)); return true; };
+  const goldenOf = () => ls.get(GK, []).slice(-150).map(g => ({ cid: g.cid, media: g.media, cms: g.cms, fields: g.fields }));
+  // ---- ④ 장애 꼬리표 추천: 점검 결과에서 원인이 분명한 것만 (체크는 사람이 버튼으로, 저장도 사람이) ----
+  function errTagSuggest(d) {
+    const txt = (d.report || []).map(r => r.item + ' ' + r.detail).join('\n'), sug = [];
+    if (/원본 소스 어디에도 날짜/.test(txt)) sug.push(['4', '날짜가 기사에 없음 (목록에 날짜가 보이면 \'리스트에만 있음\'으로)']);
+    else if (/날짜가[^\n]{0,20}(목록|리스트)에만 있/.test(txt)) sug.push(['13', '날짜가 리스트에만 있음']);
+    if (/봇 차단|WAF|챌린지/.test(txt)) sug.push(['16', '차단 (서버 로그로 먼저 확인)']);
+    if (/이미지 형식 기사|기사가 이미지로/.test(txt)) sug.push(['8', '이미지 형식 기사']);
+    if (/인코딩 오류|UnicodeDecodeError/.test(txt)) sug.push(['11', '인코딩 오류']);
+    return sug.filter(([v]) => { const c = document.querySelector('#spider-edit input[name="errors[]"][value="' + v + '"]'); return c && !c.checked; });
+  }
+  function errTagLinks(d) {
+    for (const [v, nm] of errTagSuggest(d)) { const a = link('🏷️ 장애 꼬리표 추천: ' + nm + ' 체크', () => { const c = document.querySelector('#spider-edit input[name="errors[]"][value="' + v + '"]'); if (c && !c.checked) { c.click(); a.textContent = '✅ ' + nm + ' 체크함 (저장하면 장애 상태가 돼요)'; } }); }
+  }
   function hookSave() {
     if (window.__woongSaveHook) return; window.__woongSaveHook = true;
     // 캡처 단계에서 읽기만 한다 (기본 동작·다른 처리기는 그대로)
@@ -3613,7 +3691,8 @@ const FILLER_SRC = String(async function () {
     const head = noConn ? '❌ 점검 결과: 사이트에 접속하지 못해 점검을 끝내지 못했습니다' : badRows.length ? '⚠️ 점검 결과: 자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요' : '✅ 점검 결과: 바꿀 것이 없습니다';
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); return; }
+    const pathBtn = () => { if (d.pathSuggest) btn('🧭 새로 분석해서 전체 채우기 (' + d.pathSuggest.label + ')', () => start('new'), true); };
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
@@ -3625,12 +3704,13 @@ const FILLER_SRC = String(async function () {
       '<div class="logline" style="margin-top:4px;opacity:.75">📝 저장하면 고친 부분이 수정 기록에 남아요 (도우미 개선용)</div>');
     keepBase(d.kind === 'patch' ? '점검' : '새 분석', d.cms);
     if (d.scorer && d.scorer.total) metric('sc', { cid: CID }, d.scorer.agree + '/' + d.scorer.total); // 채점기·규칙 일치율 (📈 효과 수치)
-    btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink();
+    pathBtn(); btn('닫기', () => P.remove()); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
+    { const L = srvLint(current()); if (L.some(x => x.hard)) { P.querySelector('.msg').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;padding:6px 8px;border:1px solid #ef4444;border-radius:6px"><b>⛔ 서버 문법 검사</b>' + lintHTML(L) + '</div>'); if (L.some(x => x.hard && x.fix && x.fix !== x.r.val)) btn('🔧 서버 문법 고친 값 넣기', () => { const n = lintApply(L.filter(x => x.hard)); alertLine(n + '칸을 고쳤어요.'); }); } }
   }
 
   function start(mode) {
     if (!mediaUrl) { say('이 페이지에서 홈페이지 주소를 찾지 못했어요.'); return; }
-    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode, url: mediaUrl, origin: location.origin, current: mode === 'check' ? current() : null, learned: learnedOf(), scl: scLabelsOf() };
+    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode, url: mediaUrl, origin: location.origin, current: mode === 'check' ? current() : null, learned: learnedOf(), scl: scLabelsOf(), golden: goldenOf() };
     const w = window.open(HELPER + '#woong=' + encodeURIComponent(JSON.stringify(job)), 'woong_helper');
     clearBtns();
     if (!w) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
@@ -3759,7 +3839,7 @@ const FILLER_SRC = String(async function () {
     return 'ok';
   };
   const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], err: ['❌', '점검 못 함'] };
-  const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
+  const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), pathSuggest: d.pathSuggest || null, report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
   const whyOf = it => whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '') + (it.st === 'fix' && it.d ? (t => ' · 신뢰도 ' + t.s + (t.why.length ? ' (' + t.why.join(', ') + ')' : ''))(trustOf(it)) : '');
   const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
@@ -3792,6 +3872,7 @@ const FILLER_SRC = String(async function () {
       if (fl.warn.length) throw new Error('채우는 중 문제: ' + fl.warn.join(' / '));
       const after = snap(o.doc), miss = reqMissing(after, null);
       if (miss.length) throw new Error('필수 추출정보 없음: ' + miss.join(', '));
+      { const L = srvLint(after).filter(x => x.hard); if (L.length) throw new Error('서버 문법 검사: ' + L.map(x => x.r.name + ' — ' + x.msg).join(' / ')); }
       const chk = w.spider.checkValid();
       if (chk !== true) throw new Error('저장 검사 실패: ' + String(chk).replace(/<br\s*\/?>/g, ' / ').replace(/<[^>]+>/g, ''));
       const data = await new Promise((res, rej) => { const x = $w.post('/admin/spider/ajax', { action: 'save', saved: w.spider.getFormData() }, res, 'json'); if (x && x.fail) x.fail(() => rej(new Error('저장 요청이 실패했습니다'))); setTimeout(() => rej(new Error('저장 응답이 30초 안에 오지 않았습니다')), 30000); });
@@ -3839,7 +3920,7 @@ const FILLER_SRC = String(async function () {
   }
   // 도우미 창에 점검 하나를 맡기고 결과를 기다린다 (주소의 # 뒤만 바꾸므로 도우미 창은 새로 열리지 않는다)
   const askHelper = (w, url, cur, mode) => new Promise((ok, no) => {
-    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: mode || 'check', url, origin: location.origin, current: cur, learned: learnedOf(), scl: scLabelsOf() };
+    const job = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), mode: mode || 'check', url, origin: location.origin, current: cur, learned: learnedOf(), scl: scLabelsOf(), golden: goldenOf() };
     let alive = false;
     const off = () => { clearTimeout(to); clearTimeout(to2); window.removeEventListener('message', on); };
     const to = setTimeout(() => { off(); no(new Error('도우미에서 4분 동안 결과가 오지 않았습니다')); }, 240000);
@@ -3951,7 +4032,7 @@ const FILLER_SRC = String(async function () {
     const go = d.querySelector('[data-act="srvgo"]'); if (go) go.onclick = () => {
       const ta = d.querySelector('.paste textarea'), msg = d.querySelector('.pmsg'), cur = pvCur; if (!ta || !cur) return;
       const L = parseSrvLog(ta.value), list = cur.res.items.filter(it => it.pv); let hit = 0;
-      for (const it of list) { if (!it.mid) continue; const r = srvCompare(it, L); if (r) { it.srv = r; hit++; metric('srv', it, r.st); } }
+      for (const it of list) { if (!it.mid) continue; const r = srvCompare(it, L); if (r) { it.srv = r; hit++; metric('srv', it, r.st); if (r.st === 'ok' && it.pv && it.pv.status === 'ok') goldenAdd({ cid: it.cid, media: it.media, url: it.url, mid: it.mid, cms: (it.d && it.d.cms) || [], cur: it.cur }, '서버 대조 ✅'); } }
       if (!hit) { msg.textContent = L.items.length || L.spAll.length ? '로그의 매체 번호(' + (L.spAll.join(', ') || [...new Set(L.items.map(x => x.media))].join(', ')) + ')가 이 미리보기에 없어요.' : '서버 결과 형식을 못 읽었어요. 명령어 결과를 처음부터 끝까지 붙여 넣어 주세요.'; return; }
       ls.set(cur.res.single ? PVK : BK, cur.res); pvShow(cur.res, cur.doneN, cur.total);
     };
@@ -4079,6 +4160,9 @@ const FILLER_SRC = String(async function () {
     btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), !/^\/admin\/crawler\/media/.test(location.pathname));
     const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
     queueBtn();
+    // ⑤ 정답 사례 다시 점검: 사람이 확인한 설정에 도우미가 '고칠 값'을 내면 도우미 쪽 회귀(나빠짐) → 바로 보이게
+    { const G = ls.get(GK, []); if (G.length) { link('🧪 정답 사례 다시 점검 (' + Math.min(G.length, 100) + '곳)', () => runBatch(G.slice(-100).map(g => g.cid), null, { golden: true }));
+      link('정답 사례 내보내기', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ src: 'woong-golden', exported: new Date().toISOString(), count: G.length, golden: G }, null, 1)], { type: 'application/json' })); a.download = '도우미 정답 사례 ' + new Date(Date.now() + 9 * 3600000).toISOString().slice(5, 16).replace(/[-T:]/g, '') + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }); } }
     link('📈 효과 수치 (주간)', showStats);
     btn('닫기', () => P.remove());
   }
@@ -4127,13 +4211,13 @@ const FILLER_SRC = String(async function () {
     let arm = 0; del.onclick = () => { if (Date.now() - arm > 4000) { arm = Date.now(); del.textContent = '한 번 더 누르면 삭제'; return; } ls.set(QK, null); bar.innerHTML = ''; alertLine('고칠 매체 대기열을 지웠어요.'); };
     a.appendChild(go); a.appendChild(del); bar.appendChild(a);
   }
-  async function runBatch(ids, w0) {
+  async function runBatch(ids, w0, opts) {
     if (!ids.length) return;
     const w = w0 && !w0.closed ? w0 : window.open(HELPER, 'woong_helper');
     if (!w) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
     try { window.focus(); } catch (e) { }
     clearBtns(); let stop = false; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 매체까지만 하고 멈춰요…'; });
-    const res = { ts: Date.now(), items: [] };
+    const res = { ts: Date.now(), items: [], golden: !!(opts && opts.golden) };
     for (let i = 0; i < ids.length && !stop; i++) {
       const cid = ids[i], it = { cid };
       const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
@@ -4155,6 +4239,11 @@ const FILLER_SRC = String(async function () {
     showBatch(res);
   }
   function showBatch(res) {
+    if (res && res.golden) setTimeout(() => { // 정답 사례 점검 결과 요약
+      const bad = (res.items || []).filter(it => it.d && Object.keys(it.d.changes || {}).length);
+      const box = '<div style="margin:6px 0;padding:6px 8px;border:1px solid ' + (bad.length ? '#f59e0b' : '#16a34a') + ';border-radius:6px"><b>🧪 정답 사례 점검</b> · ' + res.items.length + '곳 중 ' + (bad.length ? '도우미가 사람이 확인한 값을 바꾸려는 곳 ' + bad.length + '곳 (도우미 규칙이 나빠졌을 수 있어요 — 묶음으로 내보내 Claude에 주세요)<br>· ' + bad.map(it => esc(it.media || it.cid) + ': ' + esc(fixNames(it.d).join(', '))).join('<br>· ') : '도우미가 바꾸려는 값 없음 ✅') + '</div>';
+      const m = P.querySelector('.msg'); if (m) m.insertAdjacentHTML('afterbegin', box);
+    }, 0);
     clearBtns(); P.style.width = 'min(760px,96vw)';
     const order = ['need', 'fix', 'bad', 'conn', 'err', 'warn', 'skip', 'ok', 'saved'], items = [...res.items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
     const sum = order.map(k => [k, items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + ST[a[0]][1] + ' ' + a[1]).join(' · ');
@@ -4257,18 +4346,20 @@ const FILLER_SRC = String(async function () {
     bar.innerHTML = '<span class="logline">📝 수정 기록 ' + n + '건' + (b ? ' · ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + ' 📌 값과 [저장] 때 비교' : '') + '</span> · ';
     const ex = document.createElement('a'); ex.href = 'javascript:void(0)'; ex.textContent = '내보내기'; ex.style.cssText = 'color:#d1d5db;text-decoration:underline;cursor:pointer'; ex.onclick = e => { e.preventDefault(); exportLog(); }; bar.appendChild(ex);
     if (b) hookSave(); }
+  hookLint();
   { const q = ls.get(QK, null); if (q && q.ids && q.ids.includes(CID)) { hookSave(); await queueStep(q); return; } }
   if (clip) btn('📋 복사한 결과 적용' + (clip.kind === 'patch' ? ' (점검)' : ''), () => apply(clip), true);
   // 주 버튼은 상황에 맞는 것 하나만 크게, 나머지는 아래 작은 링크로
   if (hasValues) { btn('🔍 지금 설정 점검', () => start('check'), !clip); link('새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
   link('여러 크롤러 일괄 점검', batchHome);
+  link('⭐ 정답 사례로 표시', () => { const ok = goldenAdd({ cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], cur: current() }, '사람이 표시'); alertLine(ok ? '이 크롤러 설정을 정답 사례로 기억했어요 (같은 솔루션 매체 분석·도우미 회귀 점검에 씀).' : '추출정보가 없어 정답 사례로 기억하지 않았어요.'); });
   if (hasValues) link('📋 매핑 미리보기', pvClick);
   { const lp = ls.get(PVK, null); if (lp && lp.items && lp.items[0] && lp.items[0].cid === CID && lp.items[0].pv) link('지난 미리보기', () => pvShow(lp, 1, 1)); }
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v104';
+const FILLER_VER = 'v105';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
@@ -4787,6 +4878,18 @@ async function checkCrawlerMain(job, progress) {
   if (R) { out.media = R.homeHost || out.media; if (R.lastArticle && (!out.lastArticle || R.lastArticle > out.lastArticle)) { out.lastArticle = R.lastArticle; out.lastArticleText = lastArticleText(R.lastArticle); const r = rep.find(x => x.key === 'last'); if (r) { r.status = Date.now() - R.lastArticle > 90 * DAY ? 'warn' : 'ok'; r.detail = out.lastArticleText; } } }
   // 다시 분석했을 때 나온 경고(자체 기사 없음·AI 작성 등)도 📌 결과 창에 보이게
   if (R && R.warns) R.warns.forEach(w => { if (!rep.some(x => x.detail === w)) add('🚨 주의', 'alert', '', w, 'warn'); });
+  // 🧭 수집 경로 문제: 지금 경로로는 필수값을 못 찾는데, 새로 분석하면 다른 수집 경로에서 title·inserted·content를 모두 찾는 경우 → '새로 분석해서 전체 채우기'를 권한다
+  //   (점검은 수집 경로를 바꾸지 않으므로 사람이 알아채야 했음. 예: 해피군포 링크 모음 게시판, 경농신문 하위 경로)
+  if (R && R.best && R.fields) {
+    const has = n => R.fields.some(f => f.field === n && f.sel);
+    const curStart = String(C.urlPattern || (C.startUrls || [])[0] || '').replace(/\/$/, ''), newStart = String(R.best.startUrl || '').replace(/\/$/, '');
+    const curMiss = ['title', 'inserted', 'content'].filter(n => !(C.fields || []).some(f => String(f.type) === String({ title: 1, inserted: 3, content: 5 }[n])) || rep.some(r => r.item === n && r.status === 'bad'));
+    if (newStart && curStart && newStart !== curStart && has('title') && has('inserted') && has('content') && curMiss.length) {
+      const why = (R.warns || []).find(w => /링크 모음|빈 페이지|다른 언론사|접속 실패|바꿨습니다/.test(w));
+      out.pathSuggest = { label: R.best.label, start: R.best.startUrl, parsed: R.best.xpath || '', why: why ? why.slice(0, 200) : '' };
+      add('🧭 수집 경로', 'alert', curStart.slice(0, 120), `지금 수집 경로로는 ${curMiss.join('·')}을(를) 못 찾는데, 새로 분석하면 "${R.best.label}"(${R.best.startUrl})에서 모두 찾습니다${why ? ' — ' + why.slice(0, 120) : ''}. 점검은 수집 경로를 바꾸지 않으니 [🧭 새로 분석해서 전체 채우기]로 다시 채우세요.`);
+    }
+  }
   ((out.changes || {}).fields || []).forEach(f => { if (Array.isArray(f.vals)) f.vals = f.vals.map(pipeSafe); }); // 글자 안 "|" 안전장치
   // 지금 저장된 추출정보에 글자 안 "|"가 있으면 서버에서 "Unfinished literal" 오류 → 고친 값을 제안 (브라우저에서는 정상이라 다른 점검으로는 안 보임)
   { const by = {}; (C.fields || []).forEach(f => { (by[f.type] = by[f.type] || []).push(f.val || ''); });
@@ -4883,6 +4986,7 @@ function bridgeBanner(sent, d) {
     history.replaceState(null, '', location.pathname + location.search);
     if (job && job.learned) { learnedMerge(job.learned); delete job.learned; }
     if (job && job.scl) { scLabelsMerge(job.scl); delete job.scl; }
+    if (job && job.golden) { goldenMerge(job.golden); delete job.golden; }
     if (!job || !/^https?:\/\/[^\s]+$/.test(job.url || '') || !['new', 'check', 'preview'].includes(job.mode)) return;
     const send = msg => { try { if (window.opener && !window.opener.closed) { window.opener.postMessage(Object.assign({ src: 'woong-helper', job: job.id }, msg), BRIDGE_PAGE); return true; } } catch (e) { } return false; };
     for (let i = 0; i < 50 && (typeof window.run !== 'function' || typeof window.render !== 'function'); i++) await new Promise(r => setTimeout(r, 100));
