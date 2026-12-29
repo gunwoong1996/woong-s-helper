@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 125 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 126 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -70,7 +70,8 @@ const FILLER_SRC = String(async function () {
     }
     // 최소 크롤링 분량은 무조건 2일 (신규 등록·점검 수정·일괄 저장 모두)
     // author 칸에 값이 있으면 '직책 없는 언론인 맵핑 허용'은 항상 체크 (수정기록: 사람이 직접 체크한 경우가 13건)
-    const authorCk = () => { if (Q('[name="fieldType[]"]').some(t => !t.disabled && t.value === '2' && ((t.closest('div.row') || {}).querySelector ? (t.closest('div.row').querySelector('[name="fieldVal[]"]') || {}).value || '' : '').trim())) ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑'); };
+    // 사용자 기본값(2026.12.29): 모든 신규 등록·수정에 '직책 없는 언론인 맵핑 허용' 체크 + 최소 크롤링 분량 2일 (기자명 유무와 상관없이)
+    const authorCk = () => ckOn('allowNoTitleAuthor', '직책 없는 언론인 맵핑');
     const fixMinDays = () => { const mcd = F('min_crawl_days'); if (mcd && String(mcd.value) !== '2') { setVal(mcd, '2'); done.push('최소 크롤링 분량 2일'); } };
     const ckOn = (n, label) => { const el = F(n); if (el && !el.checked) { el.checked = true; $(el).trigger('change'); mark(el.parentElement); done.push(label); } };
     // 관리자 메모: 뒤에 추가하되, 같은 날 도우미가 남긴 기록이 이미 있으면 그 기록(제목 줄과 아래 '- ' 줄들)만 새 내용으로 바꾼다 (사람이 쓴 메모는 그대로)
@@ -109,7 +110,7 @@ const FILLER_SRC = String(async function () {
     // ---- 채우기: 전체 (새로 분석) ----
     // 지금 화면 값 요약 (새로 분석 전·후 비교로 관리자 메모를 고른다)
     const look = () => { const fv = {}; Q('[name="fieldVal[]"]').filter(i => !i.disabled && i.value.trim()).forEach(i => { const r = i.closest('div.row'), t = ((r && r.querySelector('[name="fieldType[]"]')) || {}).value || ''; (fv[t] = fv[t] || []).push(i.value.trim()); });
-      return { fv, start: [(F('spiderTypeID') || {}).value || '', (F('urlPattern') || {}).value || '', ...Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean)].join('|'), parsed: Q('[name="parsedVal[]"]').filter(i => !i.disabled).map(i => i.value.trim()).filter(Boolean).join('|'), ajax: !!(F('ajaxArticle') || {}).checked }; };
+      return { fv, start: [(F('spiderTypeID') || {}).value || '', (F('urlPattern') || {}).value || '', ...Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean)].join('|'), parsed: Q('[name="parsedVal[]"]').filter(i => !i.disabled).map(i => i.value.trim()).filter(Boolean).join('|'), ajax: !!(F('ajaxArticle') || {}).checked, nota: !!(F('allowNoTitleAuthor') || {}).checked, mcd: String((F('min_crawl_days') || {}).value || '') }; };
     async function fillFull(d) {
       // 값이 있던 크롤러를 새로 분석해 채우면 '신규 크롤러 등록'이 아니라 수정 메모(날짜 항목1, 항목2) — 신규 등록 메모는 빈 크롤러일 때만
       const b0 = look(), wasEmpty = !Object.keys(b0.fv).length && !b0.start.replace(/\|/g, '').replace(/^\d+/, '').trim() && !b0.parsed;
@@ -134,6 +135,8 @@ const FILLER_SRC = String(async function () {
         if (a0.parsed !== b0.parsed) items.push('파싱링크 변경');
         [1, 2, 3, 5, 7, 6, 14, 10, 4].forEach(k => { const x = (b0.fv[k] || []).join('\n'), y = (a0.fv[k] || []).join('\n'); if (x === y || !NM[k]) return; const n = NM[k] + (!x ? ' 추가' : '값 수정'); if (!items.includes(n)) items.push(n); });
         if (a0.ajax && !b0.ajax) items.push('AJAX(Article) 체크');
+        if (a0.nota && !b0.nota) items.push('직책 없는 언론인 맵핑 체크');
+        if (a0.mcd !== b0.mcd && a0.mcd === '2') items.push('최소 크롤링 분량 2일 변경');
         if (items.length) addMemo(new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.') + ' ' + items.join(', '));
       }
     }
@@ -233,7 +236,7 @@ const FILLER_SRC = String(async function () {
     const Q = s => [...doc.querySelectorAll('#spider-edit ' + s)], F = n => doc.querySelector('#spider-edit [name="' + n + '"]');
     const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
     const ck = n => { const e = F(n); return !!(e && e.checked); };
-    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), startWithPost: ck('startWithPost'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), cycle: (F('cycle') || {}).value || '', memo: ((doc.querySelector('#spider-edit textarea[name="memo"]') || {}).value || '').slice(-2000), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
+    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), startWithPost: ck('startWithPost'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), cycle: (F('cycle') || {}).value || '', minCrawlDays: (F('min_crawl_days') || {}).value || '', memo: ((doc.querySelector('#spider-edit textarea[name="memo"]') || {}).value || '').slice(-2000), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
   };
   const current = () => snap(document);
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
@@ -514,7 +517,7 @@ const FILLER_SRC = String(async function () {
     if (!n && !bad.length && p.old && !p.dup) st = 'warn';
     return { st, n, head, lines: bad.concat(warn), ts: Date.now() };
   }
-  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
+  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', minCrawlDays: '최소 크롤링 분량 2일', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
   const fixNames = d => { const c = d.changes || {}; return Object.keys(c).flatMap(k => k === 'fields' ? (c.fields || []).map(f => f.name) : [FIXN[k] || k]); };
   const stOf = (d, cur) => {
     const rows = (d.report || []).filter(r => r.key !== 'last'), bad = rows.filter(r => r.status === 'bad');
@@ -666,9 +669,9 @@ const FILLER_SRC = String(async function () {
       const srvTag = (d.server || []).length ? `<span class="tag sv">🖥️ 서버 확인 필요: ${esc(d.server.join(' · '))}</span>` : (d.status === 'ok' ? '<span class="tag okb">브라우저 기준 이상 없음</span>' : '');
       const svTag = sv ? `<span class="st srv ${sv.st}">${SRV[sv.st][0]} ${SRV[sv.st][1]}</span>` : '';
       const probs = [...(d.flags || []), ...(d.arts || []).flatMap(a => (a.flags || []).map(x => x + ' (' + a.url + ')')), ...((sv && sv.lines) || []).map(x => '서버: ' + x)];
-      const cb = (d.status !== 'ok' || srvBad) && d.status !== 'skip' ? `<button class="cp ai" data-copy="${esc(claudeBundle({ cid: it.cid, mid: it.mid, media: it.media, url: it.url, cur: it.cur, problems: probs.slice(0, 12), arts: (d.arts || []).map(a => a.url) }))}">🤖 Claude 요청 복사</button>` : '';
+      const cb = (d.status !== 'ok' || srvBad) && d.status !== 'skip' ? `<button class="cp ai" data-ck="ai:${esc(it.cid)}" data-copy="${esc(claudeBundle({ cid: it.cid, mid: it.mid, media: it.media, url: it.url, cur: it.cur, problems: probs.slice(0, 12), arts: (d.arts || []).map(a => a.url) }))}">🤖 Claude 요청 복사</button>` : '';
       return `<details class="m ${d.status}${quiet ? ' quiet' : ''}"${open ? ' open' : ''}><summary><span class="st ${d.status}">${st[0]} ${st[1]}</span>${svTag}<span class="nm"><b>${esc(it.media || '')}</b> <span class="cid">크롤러 ${esc(it.cid)}</span></span>` +
-        `<span class="tags">${tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('')}${srvTag}</span>${it.mid ? `<span class="cmd"><code>${esc(cmdOf(it))}</code><button class="cp" data-copy="${esc(cmdOf(it))}">복사</button></span>` : ''}${cb}` +
+        `<span class="tags">${tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('')}${srvTag}</span>${it.mid ? `<span class="cmd"><code>${esc(cmdOf(it))}</code><button class="cp" data-ck="cmd:${esc(it.cid)}" data-copy="${esc(cmdOf(it))}">복사</button></span>` : ''}${cb}` +
         (proof ? `<div class="pfs">${proof}</div>` : '') + `</summary>` +
         (sv ? `<div class="srvbox ${sv.st}"><b>🖥️ 서버 로그 대조</b> · ${esc(sv.head)}${sv.lines.length ? '<ul>' + sv.lines.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : (sv.st === 'ok' ? ' · 미리보기와 일치해요' : '')}</div>` : '') +
         `<div class="arts">${(d.arts || []).map(art).join('')}</div></details>`; };
@@ -696,6 +699,9 @@ const FILLER_SRC = String(async function () {
       .tag.sv{background:#eff6ff;color:#1d4ed8} .tag.okb{background:#f0fdf4;color:#166534} .st.srv{background:#e0f2fe;color:#075985} .st.srv.fail{background:#fee2e2;color:#991b1b} .st.srv.warn,.st.srv.none{background:#fef3c7;color:#92400e} .ai{background:#ede9fe;color:#5b21b6}
       .srvbox{margin:0 14px 10px;padding:8px 12px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:13px} .srvbox.fail{background:#fef2f2;border-color:#fecaca} .srvbox.warn,.srvbox.none{background:#fffbeb;border-color:#fde68a} .srvbox ul{margin:4px 0 0;padding-left:20px}
       .theme{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:#6b7280} .theme input{width:90px;accent-color:#16a34a}
+      button.done{background:#dcfce7!important;color:#166534!important;outline:2px solid #16a34a} button.done::before{content:'✓ '}
+      details.m.copied{border-left:6px solid #16a34a!important;opacity:.82} details.m.copied .nm::after{content:'✓ 복사함';margin-left:8px;padding:1px 8px;border-radius:999px;background:#16a34a;color:#fff;font-size:12px;font-weight:700}
+      body.dark button.done{background:#14532d!important;color:#bbf7d0!important}
       body.dark{background:#0b1220;color:#e5e7eb} body.dark header,body.dark .paste{background:#111827;border-color:#374151;box-shadow:none} body.dark .cnt span{background:#1f2937}
       body.dark button{background:#374151;color:#f3f4f6} body.dark button:hover{background:#4b5563} body.dark button.pri{background:#16a34a;color:#fff} body.dark .ai{background:#3b2a63;color:#ddd6fe}
       body.dark .note,body.dark .cid,body.dark th,body.dark .theme{color:#9ca3af} body.dark details.m{background:#111827;border-color:#1f2937} body.dark .art{background:#0f172a;border-color:#1f2937} body.dark .art.w{background:#2a2110;border-color:#a16207}
@@ -715,7 +721,11 @@ const FILLER_SRC = String(async function () {
   }
   // 미리보기 창: 이 페이지 안의 큰 창(📌 창은 그대로 보임, [작게]로 접기) + [새 탭으로 보기]를 누르면 새 탭도 진행 중에 같이 바뀐다
   let pvTab = null;
+  // 이미 복사한 명령어·Claude 요청은 초록색으로 남긴다 (다시 열어도 3일 동안 기억) — 더블체크했는지 헷갈리지 않게
+  const CPK = 'woong_pv_copied';
   const pvWire = (d, closeFn) => {
+    const markCopied = () => { const m = ls.get(CPK, {}), now = Date.now(); let ch = false; for (const k in m) if (now - m[k] > 3 * 86400000) { delete m[k]; ch = true; } if (ch) ls.set(CPK, m);
+      d.querySelectorAll('button[data-ck]').forEach(b => { if (m[b.dataset.ck]) { b.classList.add('done'); const x = b.closest('details.m'); if (x) x.classList.add('copied'); } }); };
     // 복사 버튼: 미리보기 문서 안에서 복사한다. 예전에는 대신 쓰는 숨은 입력칸을 페이지 맨 밑에 붙여 선택해서 화면이 맨 밑으로 튀었다
     //   (바깥 창의 클립보드는 미리보기 창을 누르는 중에는 거절되는 일이 많아 그 대신 쓰는 길을 자주 탔음) → 화면 위에 고정해 붙이고 스크롤 위치도 되돌린다
     const copyIn = t => new Promise(res => {
@@ -726,7 +736,9 @@ const FILLER_SRC = String(async function () {
     });
     if (!d.__woongWired) { d.__woongWired = true; d.addEventListener('click', ev => { const b = ev.target && ev.target.closest && ev.target.closest('button[data-copy]'); if (!b) return; ev.preventDefault(); ev.stopPropagation();
       const t = b.dataset.copy; if (!b.dataset.lbl) b.dataset.lbl = b.textContent; if (!t) { b.textContent = '복사할 명령어 없음'; return; }
-      copyIn(t).then(ok => { b.textContent = ok ? '✅ 복사됨 (' + t.split('\n').length + '줄)' : '⚠️ 복사 안 됨 — 다시 눌러 주세요'; clearTimeout(b.__t); b.__t = setTimeout(() => { b.textContent = b.dataset.lbl; }, 2500); }); }, true); }
+      copyIn(t).then(ok => { b.textContent = ok ? '✅ 복사됨 (' + t.split('\n').length + '줄)' : '⚠️ 복사 안 됨 — 다시 눌러 주세요'; clearTimeout(b.__t); b.__t = setTimeout(() => { b.textContent = b.dataset.lbl; }, 2500);
+        if (ok && b.dataset.ck) { const m = ls.get(CPK, {}); m[b.dataset.ck] = Date.now(); ls.set(CPK, m); markCopied(); } }); }, true); }
+    markCopied();
     // 🌙 다크 모드 · 밝기 (이 PC에 기억)
     const dk = d.querySelector('[data-act="dark"]'), br = d.querySelector('[data-act="bri"]'), bv = d.querySelector('.bv');
     const thSave = o => { const t = { ...ls.get(THK, { dark: false, bri: 100 }), ...o }; ls.set(THK, t); return t; };
@@ -1161,5 +1173,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v115';
+const FILLER_VER = 'v116';
 const FILLER_BOOKMARKLET = 0;
