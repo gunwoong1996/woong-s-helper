@@ -1,4 +1,4 @@
-/* rules-version: 111 */
+/* rules-version: 112 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -856,7 +856,7 @@ function refineContent(sel, samples, more) {
       // "[매체 = 홍길동 기자]"만 있는 줄은 기자 이름이 바뀌어도 빠지게 매체명 + "기자]"로 (예: 프랜사이트)
       const bl = t.match(/^\[\s*([^\]=]{2,20}?)\s*=\s*[가-힣A-Za-z·\s]{2,15}(기자|특파원|객원기자)\s*\]$/);
       // 크롤러는 XPath를 "|"로 나눠 읽으므로, 글자 안의 "|"는 쓰지 않는다 → "|" 없는 첫 조각(10자 이상)으로 (예: 메가포네 "… www.youtube.com | …" → Unfinished literal)
-      const tok = bl ? `[${bl[1]}` : ((t.replace(/["\u201c\u201d]/g, ' ').split(/[|｜]/).map(x => x.trim()).find(x => x.length >= 10) || '').slice(0, 20).trim()); if (!bl && tok.length < 10) continue;
+      const tok = bl ? `[${bl[1]}` : ((t.replace(/["\u201c\u201d]/g, ' ').split(LIT_BAD).map(x => x.trim()).find(x => x.length >= 10) || '').slice(0, 20).trim()); if (!bl && tok.length < 10) continue;
       const c = bl ? `(contains(.,"${tok}") and contains(.,"${bl[2]}]") and string-length(.)<40)` : `(contains(.,"${tok}") and string-length(.)<${t.length + 10})`;
       if (!conds.includes(c)) { conds.push(c); covered.add(t); found.push(`기사마다 똑같은 문단: "${t.slice(0, 30)}${t.length > 30 ? '…' : ''}"`); }
     }
@@ -3268,9 +3268,12 @@ function cycleValue(txt) {
 }
 // 안전장치: XPath 글자("…") 안에 "|"가 있으면 크롤러가 거기서 XPath를 잘라 "Unfinished literal" 오류가 난다
 //   → contains(…,"…|…")는 "|" 없는 가장 긴 조각으로 바꾼다 (조각이 없으면 그대로 두고 경고는 점검에서)
+//   "|"뿐 아니라 "/@"(유튜브 채널 주소 youtube.com/@이름 등)·"//"(https://)도 크롤러가 XPath 구분으로 보고 잘라 같은 오류가 난다 (메가포네 16926: "…www.youtube.com/@…")
+const LIT_BAD = /[|｜]|\/@|\/\//;
 function pipeSafe(x) {
-  return String(x || '').replace(/contains\(([^,()]*(?:\([^()]*\))?[^,()]*),\s*"([^"]*[|｜][^"]*)"\)/g, (m, a, lit) => {
-    const seg = lit.split(/[|｜]/).map(v => v.trim()).sort((p, q) => q.length - p.length)[0] || '';
+  return String(x || '').replace(/contains\(([^,()]*(?:\([^()]*\))?[^,()]*),\s*"([^"]*)"\)/g, (m, a, lit) => {
+    if (!LIT_BAD.test(lit)) return m;
+    const seg = lit.split(new RegExp(LIT_BAD.source, 'g')).map(v => v.trim()).sort((p, q) => q.length - p.length)[0] || '';
     return seg.length >= 4 ? `contains(${a},"${seg}")` : m;
   });
 }
@@ -4791,7 +4794,7 @@ async function checkCrawlerMain(job, progress) {
       const fixed = vals.map(pipeSafe); if (fixed.every((v, i) => v === vals[i])) continue;
       const ch = out.changes = out.changes || {}; ch.fields = ch.fields || [];
       if (!ch.fields.some(f => String(f.code) === String(code))) ch.fields.push({ code: +code, name: FIELD_LABEL[code] || ('추출정보 ' + code), vals: fixed });
-      add(FIELD_LABEL[code] || ('추출정보 ' + code), 'bad', vals.find((v, i) => v !== fixed[i]).slice(0, 120), 'XPath 글자("…") 안에 "|"가 있어 크롤러 서버에서 "XPath error: Unfinished literal"이 납니다 (크롤러는 XPath를 "|"로 나눠 읽음). "|" 앞뒤 중 긴 조각만 남긴 값으로 고쳤습니다.');
+      add(FIELD_LABEL[code] || ('추출정보 ' + code), 'bad', vals.find((v, i) => v !== fixed[i]).slice(0, 120), 'XPath 글자("…") 안에 "|"·"/@"·"//"가 있어 크롤러 서버에서 "XPath error: Unfinished literal"이 납니다 (크롤러가 그 자리에서 XPath를 잘라 읽음). 그 앞뒤 중 긴 조각만 남긴 값으로 고쳤습니다.');
     } }
   out.R = R;
   return out;
