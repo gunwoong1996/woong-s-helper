@@ -1,4 +1,4 @@
-/* rules-version: 116 */
+/* rules-version: 117 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -192,6 +192,7 @@ const CMS_RULES = [
   ['coenworks', /View\.aspx\?No=|List\.aspx\?CNO=/],
   ['WordPress', /wp-content\/|content="WordPress/i],
   ['그누보드', /\/bbs\/board\.php\?bo_table=/],
+  ['해피CGI', /happy_imgmaker\.php|js\/happynews\.js/], // 해피CGI 뉴스 솔루션: 기사 제목을 이미지(happy_imgmaker)로 그림 (예: 진도신문)
   ['ICMS', /front\/news\/view\.do/],
   ['JSP 자체', /news_view\.jsp/],
   ['Next.js', /\/_next\/static/],
@@ -208,6 +209,8 @@ const CMS_DEFAULTS = {
   '그누보드': { title: ['//h2[@id="bo_v_title"]', '//div[@class="view-wrap"]/section/article/h1'], author: ['//section[@id="bo_v_info"]//span[@class="sv_member"]'], content: ['//div[@id="bo_v_con"]//p[not(.//img)]'] },
   '랭크업': { author: ['//div[@id="article_text"]/font'], inserted: ['//dd[@class="info"]'] },
   'ICMS': { title: ['//div[@id="newsView"]/h2'], inserted: ['//p[@class="date"]'], content: ['//div[@class="news"]//p'], category: ['//div[@class="location_area"]//li[last()]'], email: ['//div[@id="newsView"]/p[contains(.,"@")]'] },
+  // 제목 글자는 이미지라 없고 본문(div#ct) 첫 굵은 글씨가 제목 (진도신문 기사 3건 확인)
+  '해피CGI': { title: ['(//div[@id="ct"]//strong)[1]'], inserted: ['//font[contains(.,"등록날짜")]'], content: ['//div[@id="ct"]'] },
   'jtnews형': { author: ['//ul[@class="art_info"]/li[1]/a'], inserted: ['//ul[@class="art_info"]/li[2]'], content: ['//div[@id="news_body_area"]//p[not(.//img)]'], email: ['//ul[@class="art_info"]/li[1]/a'] },
 };
 // 홈페이지 + 기사 원본을 함께 보고 솔루션을 고른다 (학습·기본 후보용)
@@ -439,7 +442,7 @@ const T = {
   inserted: ['//span[@class="publish-date"]', '//*[@itemprop="datePublished"]/@content', '//meta[@property="article:published_time"]/@content', '//meta[@name="article:published_time"]/@content', '//ul[@class="art_info"]/li[2]', '//div[@class="registModifyDate"]/ul/li[1]', '//ul[@class="info-text clearfix"]/li[2]', '//strong[@class="if_date"]', '//time/@datetime'],
   content: ['//article[@id="article-view-content-div"]/p', '//div[@id="article-view-content-div"]/p', '//div[@id="news_body_area"]/p', '//div[@id="viewContent"]/div[@class="fr-view"]/p', '//div[@class="fr-view"]/p', '//div[@class="article-body"]/p', '//div[contains(@class,"tdb_single_content")]/div/p', '//div[contains(@class,"entry-content")]/p', '//div[@class="news"]/p', '//div[@id="bo_v_con"]/p', '//div[@id="bo_v_con"]/text()', '//div[@id="bo_v_con"]'],
   category: ['//meta[@property="article:section1"]/@content', '//meta[@property="article:section"]/@content', '//ul[@class="art_top_nav pt00"]/li/a', '//ul[contains(@class,"art_top_nav")]/li/a', '//span[@class="entry-terms category"]/a', '//span[contains(@class,"entry-categories")]/a', '//span[contains(@class,"cat-links")]/a', '//ul[@class="breadCrumbs"]/li[last()]/a', '//ul[@class="article-head-nav clearfix"]/li[last()]', '//div[@class="path_wrap"]/h3', '//strong[@class="page_tit"]', '//div[contains(@class,"detail-category1")]/div[@class="detail-value"]', '//div[@class="board_name"]', '//h2[@id="container_title"]', '//p[@class="kt-crumb"]', '//nav[contains(@class,"breadcrumb")]/a[last()]', '//li[@class="menu-li on"]/a'],
-  email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
+  email: ['//div[@class="article-writer-content"]/a[starts-with(@href,"mailto:")]/@href', '//div[@class="acb-footer-author-email"]/a' /* 기사 아래 기자 칸 (예: 컨슈머뉴스) */, '//article[contains(@class,"writer")]//a[@class="email"]', '//div[@class="new_profile"]//a[starts-with(@href,"mailto:")]/@href', '//a[@id="aWriterEmail"]', '//ul[@class="art_info"]/li[1]/a', '//li[@class="re_text"]', '//ul[@class="reporter_box"]//a[starts-with(@href,"mailto:")]/@href'],
 };
 const VALID = {
   title: v => !!v[0] && v[0].length >= 2 && v.join(' ').length >= 5 && v[0].length <= 300, // 크롤러는 첫 노드 값을 씀
@@ -513,6 +516,17 @@ function dynamicCandidates(samples) {
       }
       if (pl > 150) bodies.push({ el, len: pl, tail: '/p' });
       if (tl > 150) bodies.push({ el, len: tl, tail: '/text()' });
+      // 줄마다 <div>로 나눈 편집기 본문 (글꼴 <font>·<span> 감싸개 안쪽까지, 예: 문경포커스뉴스 <td width="615"><font><font><div>줄</div>…)
+      if (!pl && el.tagName === 'TD' || el.tagName === 'DIV' && !pl && tl < 50) {
+        const lines = [], walk = n => { for (const ch of n.children) { if (ch.tagName === 'DIV' && !ch.querySelector('div,p,table,ul,ol,li') && ch.textContent.trim()) lines.push(ch); else if (/^(FONT|SPAN)$/.test(ch.tagName)) walk(ch); } };
+        walk(el); const dl = lines.reduce((n, x) => n + x.textContent.trim().length, 0);
+        if (lines.length >= 3 && dl > 150 && !fbInChrome(el)) {
+          const b0 = fbPath(el) || fbPathStyle(el), w = el.getAttribute('width');
+          // 이름 없는 표 칸은 너비(width)로 — 같은 너비 칸이 여럿이어도 고른 줄들만 잡히면 쓴다
+          const xs = [b0 && xp(d0, b0).nodes[0] === el ? b0 + '//div' : null, !b0 && w && /^\d{2,4}$/.test(w) ? `//${el.tagName.toLowerCase()}[@width="${w}"]//div` : null].filter(Boolean);
+          for (const x of xs) { const n = xp(d0, x).nodes.filter(v => v.textContent.trim()); if (lines.every(l => n.includes(l)) && n.length <= lines.length + 2 && !c.content.includes(x)) { c.content.push(x); break; } }
+        }
+      }
     });
     bodies.sort((a, b) => b.len - a.len);
     for (const b of bodies.slice(0, 3)) {
@@ -616,6 +630,22 @@ function dynamicCandidates(samples) {
     if (!/writer|reporter|author|byline|journalist/i.test(cls) || /"/.test(cls) || !/[\w.-]+@[\w-]+\.[\w.]+/.test(own) || own.replace(/\s+/g, ' ').trim().length > 120 || el.closest('footer,header,nav,aside')) continue;
     const x = `//${el.tagName.toLowerCase()}[@class="${cls}"]`;
     if (xp(d0, x).nodes.length === 1 && !c.email.includes(x)) { c.email.push(x); break; }
+  }
+  // 경로 표시줄(홈›분류›기사)의 분류 링크 (예: 오피니언타임즈 <nav class="…">홈›머니/재테크›기사</nav>) — nav라도 짧은 경로 줄이면 쓴다
+  for (const el of d0.querySelectorAll('nav,ol,ul,div,p')) {
+    const raw = el.textContent.replace(/\s+/g, ' ').trim(); if (raw.length > 80 || !/[›>»]/.test(raw) || el.querySelectorAll('a').length > 6) continue;
+    const as = [...el.querySelectorAll('a[href]')].filter(a => /\/category\/|\/section\/|[?&](cate|category|section)=/i.test(a.getAttribute('href') || ''));
+    if (!as.length || el.closest('footer,header')) continue;
+    const frag = ((as[0].getAttribute('href') || '').match(/\/category\/|\/section\/|[?&](?:cate|category|section)=/i) || [])[0]; if (!frag) continue;
+    const b0 = fbPath(el); if (!b0 || xp(d0, b0).nodes[0] !== el) continue;
+    const x = `${b0}//a[contains(@href,"${frag.replace(/^[?&]/, '')}")]`; if (xp(d0, x).nodes[0] === as[0] && !c.category.includes(x)) { c.category.push(x); break; }
+  }
+  // 기사 끝 "( 이름, 이메일)" 한 줄 (예: 문경포커스뉴스 <font>( 편집인 정왕식, jws1558@hanmail.net)</font>) → 괄호 안 쉼표 앞은 기자명, 뒤는 이메일
+  for (const el of d0.querySelectorAll('td,div,p,span,font,li')) {
+    if (el.children.length > 1) continue; const t = el.textContent.replace(/\s+/g, ' ').trim();
+    if (!/^\(\s*[가-힣][가-힣\s]{1,14},\s*[\w.+-]+@[\w-]+(\.[\w-]+)+\s*\)$/.test(t) || fbInChrome(el)) continue;
+    const b0 = fbPath(el) || fbPathStyle(el); if (!b0) continue; const X = b0 + '[contains(.,"@")]'; if (xp(d0, X).nodes[0] !== el) continue;
+    c.author.push(`normalize-space(substring-before(substring-after(${X},"("),","))`); c.email.push(`normalize-space(substring-before(substring-after(${X},","),")"))`); break;
   }
   c.email.push('//a[starts-with(@href,"mailto:") and not(starts-with(@href,"mailto:?"))]/@href');
   return c;
@@ -1145,6 +1175,7 @@ function fbAttr(el) {
 function fbAttrStyle(el) {
   const a = fbAttr(el); if (a) return a;
   const st = (el.getAttribute('style') || '').trim();
+  if (!st && /^(TD|TABLE)$/.test(el.tagName) && /^\d{2,4}%?$/.test(el.getAttribute('width') || '')) { const w = el.getAttribute('width'), r = xp(el.ownerDocument, `//${el.tagName.toLowerCase()}[@width="${w}"]`).nodes; if (r.length === 1) return `[@width="${w}"]`; } // 구형 표: <td width="615">
   if (!st || /["']/.test(st)) return '';
   if (st.length <= 80) return `[@style="${st}"]`;
   // 긴 style은 페이지에서 이 요소에만 있는 선언 하나로 (예: <td style="font-size:10pt;…;text-align:justify;"> → contains(@style,"text-align:justify"))
@@ -1228,6 +1259,17 @@ function fbLdCands(field, samples) {
   return out;
 }
 
+// 이름(id·쓸 만한 class)이 없는 칸이 하나뿐인 제목(h1) 바로 뒤에 있으면 h1 기준으로 (예: 로봇교육신문 Next.js·Tailwind <h1>제목</h1><p><b>매체</b> | 2026.12.29 09:22</p>)
+//   몇 번째 칸인지는 기사마다 다를 수 있어(부제가 끼는 기사) 자식 태그로 거른 경로도 같이 만든다 → //h1/following-sibling::p[b][1]
+function fbNearH1(el) {
+  const d = el.ownerDocument, h1 = [...d.querySelectorAll('h1')].filter(h => h.textContent.trim()); if (h1.length !== 1 || el.parentElement !== h1[0].parentElement) return [];
+  const tag = el.tagName.toLowerCase(), after = []; for (let c = h1[0].nextElementSibling; c; c = c.nextElementSibling) if (c.tagName === el.tagName) after.push(c);
+  const k = after.indexOf(el); if (k < 0) return [];
+  const out = [], ch = el.children.length === 1 ? el.children[0].tagName.toLowerCase() : '';
+  if (ch && /^(b|strong|span|em|a|time)$/.test(ch)) { const k2 = after.filter(c => c.children.length && c.children[0].tagName.toLowerCase() === ch).indexOf(el); if (k2 >= 0) out.push(`//h1/following-sibling::${tag}[${ch}][${k2 + 1}]`); }
+  out.push(`//h1/following-sibling::${tag}[${k + 1}]`);
+  return out;
+}
 function fbDomCands(field, samples) {
   const d = samples[0].doc, out = [];
   // 글자를 직접 감싼 요소만 (자식 하나가 같은 글자를 통째로 갖고 있으면 그 자식 쪽을 쓴다)
@@ -1236,11 +1278,14 @@ function fbDomCands(field, samples) {
   // 속성 없는 감싸개(nobr, span 등)는 글자가 같은 부모 중 id/class가 있는 쪽으로 올려서 더 단순한 XPath로
   const lift = el => { let c = el; while (!fbAttr(c) && c.parentElement && c.parentElement.children.length === 1 && tx(c.parentElement) === tx(c) && !/^(BODY|HTML)$/.test(c.parentElement.tagName)) c = c.parentElement; return c; };
   // 같은 경로가 앞쪽의 다른 요소를 먼저 가리키면(예: <td class="content">가 페이지 곳곳에 있음) 크롤러는 첫 값을 쓰므로 쓸 수 없다
-  const push = el => { const e = lift(el), p = fbPath(e) || fbPathStyle(e); if (!p) return; if (field !== 'content') { const n = xp(d, p).nodes; if (n.length && n[0] !== e) return; } out.push(p); };
+  const near = e => fbNearH1(e).forEach(x => { const n = xp(d, x).nodes; if (n.length && n[0] === e) out.push(x); });
+  const push = el => { const e = lift(el), p = fbPath(e) || fbPathStyle(e); if (!p) { if (field !== 'content') near(e); return; } if (field !== 'content') { const n = xp(d, p).nodes; if (n.length && n[0] !== e) { near(e); return; } } out.push(p); };
   if (field === 'inserted') {
     const DT = /(20\d\d)[-.\/년]\s?\d{1,2}[-.\/월]\s?\d{1,2}/;
     const hits = leaves.filter(el => { const t = el.textContent.replace(/\s+/g, ' ').trim(); return t.length <= 60 && DT.test(t) && parseDate(t) && !fbInChrome(el); });
     // 링크 주소가 없는 <a>에 적힌 날짜도 본다 (예: 이슈앤경남 <p class="p_info"><a>분류</a>|<a>입력 : 2026-12-26</a>)
+    // 글자 칸 안에 매체명·구분선 같은 작은 태그가 여러 개 섞인 날짜 줄 (예: 로봇교육신문 <p><b>로봇교육신문</b><span>|</span>2026.12.28 09:16</p>)
+    hits.push(...[...d.querySelectorAll('body p, body div, body span, body li, body dd')].filter(el => el.children.length >= 2 && el.children.length <= 4 && [...el.children].every(c => /^(B|STRONG|SPAN|EM|I|SMALL)$/.test(c.tagName) && !c.children.length) && [...el.childNodes].some(c => c.nodeType === 3 && DT.test(c.nodeValue)) && tx(el).length <= 60 && parseDate(tx(el)) && !fbInChrome(el)));
     hits.push(...[...d.querySelectorAll('a:not([href])')].filter(el => !el.children.length && tx(el).length <= 60 && DT.test(tx(el)) && parseDate(tx(el)) && !fbInChrome(el)));
     hits.sort((a, b) => (/(등록|입력|작성|게재|승인|발행|기사입력)/.test(b.textContent) - /(등록|입력|작성|게재|승인|발행|기사입력)/.test(a.textContent)));
     // id·class가 없는 칸(<td style=…>기사게재일: [2026-11-20]</td>)은 앞에 붙은 이름표 글자로 고른다 → //td[contains(text(),"기사게재일")]
@@ -2730,6 +2775,11 @@ function feedCandidate(f, homeHost) {
   if (f.kind === 'urlset') {
     const L = f.entries.map(e => String(e.link || '').replace(/\/$/, ''));
     L.slice(0, 50).forEach((u, i) => { if (cls[i] !== 'article' || !u) return; let k = 0; for (const v of L) if (v.startsWith(u + '/') && ++k >= 2) break; if (k >= 2) cls[i] = 'list'; });
+    // 기사 주소 대부분이 번호 붙은 같은 모양(예: /rt/news/2490)이면, 번호 없는 다른 모양 주소(/rt/s/people 같은 분류 페이지)는 기사가 아님 (예: 로봇교육신문)
+    { const tpl = u => { try { return new URL(u).pathname.replace(/\d+/g, '#'); } catch (e) { return ''; } };
+      const arts = L.map((u, i) => cls[i] === 'article' ? tpl(u) : null).filter(Boolean), cnt = {}; arts.forEach(t => cnt[t] = (cnt[t] || 0) + 1);
+      const top = Object.entries(cnt).sort((x, y) => y[1] - x[1])[0];
+      if (top && /#/.test(top[0]) && top[1] >= 5 && top[1] >= arts.length * 0.7) L.forEach((u, i) => { const t = tpl(u); if (cls[i] === 'article' && t !== top[0] && !/#/.test(t)) cls[i] = 'list'; }); }
   }
   c.articleIdx = cls.map((k, i) => k === 'article' ? i : -1).filter(i => i >= 0);
   c.articleLinks = c.articleIdx.map(i => f.entries[i].link);
