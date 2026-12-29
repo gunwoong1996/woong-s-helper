@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 118 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 119 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -233,7 +233,7 @@ const FILLER_SRC = String(async function () {
     const Q = s => [...doc.querySelectorAll('#spider-edit ' + s)], F = n => doc.querySelector('#spider-edit [name="' + n + '"]');
     const rowsOf = p => Q('[name="' + p + 'Val[]"]').filter(i => !i.disabled && i.value.trim()).map(i => { const r = i.closest('div.row'); return { type: (r.querySelector('[name="' + p + 'Type[]"]') || {}).value || '', via: (r.querySelector('[name="' + p + 'Via[]"]') || {}).value || '', val: i.value.trim() }; });
     const ck = n => { const e = F(n); return !!(e && e.checked); };
-    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), startWithPost: ck('startWithPost'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
+    return { spiderTypeID: (F('spiderTypeID') || {}).value || '', startUrls: Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean), urlPattern: (F('urlPattern') || {}).value || '', startNo: (F('startNo') || {}).value || '', endNo: (F('endNo') || {}).value || '', parsed: rowsOf('parsed'), fields: rowsOf('field'), domains: Q('[name="allowedDomains[]"]').map(i => i.value.trim()).filter(Boolean), uniq: (F('uniqInNewsUrl') || {}).value || '', ignore: (F('ignoreParams') || {}).value || '', ajaxArticle: ck('ajaxArticle'), ajaxStartUrl: ck('ajaxStartUrl'), ajaxGate: ck('ajaxGate'), startWithPost: ck('startWithPost'), allowNoTitleAuthor: ck('allowNoTitleAuthor'), cycle: (F('cycle') || {}).value || '', memo: ((doc.querySelector('#spider-edit textarea[name="memo"]') || {}).value || '').slice(-2000), userAgent: (F('userAgent') || {}).value || '', cycle: (F('cycle') || {}).value || '' };
   };
   const current = () => snap(document);
   const hasValues = Q('input[name="fieldVal[]"],input[name="parsedVal[]"],input[name="startUrls[]"],input[name="urlPattern"]').some(i => i.value.trim());
@@ -526,10 +526,10 @@ const FILLER_SRC = String(async function () {
     if (rows.some(r => r.status === 'unknown') && !rows.some(r => r.status === 'ok')) return 'skip';
     return 'ok';
   };
-  const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], err: ['❌', '점검 못 함'] };
+  const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], cut: ['⏭', '거름'], err: ['❌', '점검 못 함'] };
   const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), pathSuggest: d.pathSuggest || null, report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
   const whyOf = it => whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '') + (it.st === 'fix' && it.d ? (t => ' · 신뢰도 ' + t.s + (t.why.length ? ' (' + t.why.join(', ') + ')' : ''))(trustOf(it)) : '');
-  const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
+  const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' || it.st === 'cut' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
   const openCrawler = cid => new Promise((ok, no) => {
     const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:-10000px;top:0;width:1200px;height:900px;visibility:hidden';
@@ -816,14 +816,26 @@ const FILLER_SRC = String(async function () {
     mini('미리보기 다시 보기', () => pvShow(res, 1, 1)); mini('다시 돌리기', pvClick);
     if (it.mid) { const cmd = cmdOf(it); const b = mini('🖥️ 서버 명령어 복사', () => copyText(cmd, () => { b.textContent = '✅ 복사됨'; })); }
   }
+  // ---- 일괄 점검 거르기: 크롤러 설정 페이지만 읽고(빠름) 도우미 점검 전에 뺀다 ----
+  //   주기: 설정 페이지의 크롤링 주기 값 · 솔루션: 시작 페이지·파싱 링크 주소 모양과 관리자 메모의 '사용 솔루션'으로 추정
+  const FK = 'woong_batch_filter';
+  const CYC = [['0.2', '12분'], ['0.5', '30분'], ['1', '1시간'], ['1.5', '90분'], ['2', '2시간'], ['3', '3시간'], ['4', '4시간'], ['6', '6시간'], ['8', '8시간'], ['12', '12시간'], ['24', '24시간']];
+  const SOLS = [['ND소프트', /articleView\.html|articleList\.html/i], ['그누보드', /bo_table=|\/bbs\//i], ['WordPress', /wp-content|wordpress|\/feed\/?($|\|)|[?&]p=\d/i], ['jtnews형', /\/news\/article\.html\?no=/i], ['해피CGI', /happynews|happy_imgmaker|detail\.php\?number=/i], ['netfu', /netfu/i], ['포털 연동', /^PORTAL$/]];
+  const solOf = c => { const memo = (String(c.memo || '').match(/사용 솔루션\s*[:：]\s*([^/\n]+)/) || [])[1] || '', t = [c.urlPattern, ...(c.startUrls || []), ...(c.parsed || []).map(r => r.val), memo].join('|');
+    const out = SOLS.filter(([, re]) => re.test(t)).map(([n]) => n); if (!['1', '2', ''].includes(String(c.spiderTypeID || ''))) out.push('포털 연동'); return out; };
+  const fltOf = () => ls.get(FK, { cyc: [], noSol: [] });
+  const fltSum = f => [(f.cyc || []).length ? '주기 ' + f.cyc.map(v => (CYC.find(x => x[0] === v) || [v, v])[1]).join('·') + '만' : '', (f.noSol || []).length ? f.noSol.join('·') + ' 빼기' : ''].filter(Boolean).join(' · ');
+  const fltWhy = (c, f) => { if ((f.cyc || []).length && !f.cyc.includes(String(c.cycle || ''))) return '거름: 주기 ' + ((CYC.find(x => x[0] === String(c.cycle)) || [0, c.cycle || '모름'])[1]); const so = solOf(c), hit = so.find(x => (f.noSol || []).includes(x)); return hit ? '거름: ' + hit + ' 솔루션' : ''; };
   function batchHome() {
     clearBtns(); P.style.width = 'min(640px,94vw)';
     const pageIds = onEdit ? [] : [...new Set([...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.href.match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean))];
     say('<b>📚 여러 크롤러 일괄 점검</b><div style="opacity:.8;margin:4px 0">크롤러 설정 페이지를 하나씩 읽어 도우미로 점검만 합니다. 수정·저장은 하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div>' +
-      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>');
+      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (주소 모양·메모로 추정)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div></details>');
     const ta = P.querySelector('.ids'), cnt = P.querySelector('.cnt'); ta.value = pageIds.join('\n');
     const upd = () => { const n = idsFrom(ta.value).length; cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageIds.length ? ' (이 화면의 크롤러 설정 링크 ' + pageIds.length + '개를 넣었어요)' : ''); };
     ta.oninput = upd; upd();
+    { const f = fltOf(), box = (sel, arr, key) => { const el = P.querySelector(sel); arr.forEach(([v, lb]) => { const L = document.createElement('label'); L.style.cssText = 'cursor:pointer;white-space:nowrap'; const c = document.createElement('input'); c.type = 'checkbox'; c.checked = (f[key] || []).includes(v); c.onchange = () => { const g = fltOf(); g[key] = (g[key] || []).filter(x => x !== v).concat(c.checked ? [v] : []); ls.set(FK, g); P.querySelector('.fsum').textContent = fltSum(g); }; L.append(c, ' ' + lb); el.appendChild(L); }); };
+      box('.fcyc', CYC, 'cyc'); box('.fsol', SOLS.map(([n]) => [n, n]), 'noSol'); P.querySelector('.fsum').textContent = fltSum(f); }
     // 크롤링 미디어 목록 화면: 이상 크롤러를 사이트 필터로 골라 앞의 100개까지 한 번에 넣는다 (목록 화면 필터를 바꾸고 검색만 함 · 저장 없음)
     if (/^\/admin\/crawler\/media/.test(location.pathname) && document.getElementById('srchoptSubmit')) {
       const zz = ms => new Promise(r => setTimeout(r, ms));
@@ -858,9 +870,15 @@ const FILLER_SRC = String(async function () {
         ls.set('woong_today_src', src); runBatch(all.slice(0, 100), w);
       }, true);
       // '장애'는 '활성'과 같은 묶음(크롤링 정보)이라 같이 체크하면 '활성 또는 장애'가 된다 → 장애 + 작업만
-      preset('🛠️ 장애 크롤러 (작업)', () => { on('spiderNeedChk'); on('edit', '1'); });
-      preset('📉 기사 수가 크게 준 크롤러 (활성·작업)', () => { base(); on('crawlDecrease'); on('crawlDaily'); });
-      preset('🚑 2주 동안 기사 없는 크롤러 (활성·작업)', () => { base(); sel('noNewsPeriod', 'news2w'); });
+      // 이상 크롤러 불러오기: 버튼 하나 → 아래로 펼쳐지는 세 가지 (창을 단순하게)
+      const PRE = [['🛠️ 장애 크롤러 (작업)', P3[0][1]], ['📉 기사 수가 크게 준 크롤러 (활성·작업)', P3[1][1]], ['🚑 2주 동안 기사 없는 크롤러 (활성·작업)', P3[2][1]]];
+      const tg = btn('🚑 이상 크롤러 불러오기 ▾', () => {
+        const old = P.querySelector('.premenu'); if (old) { old.remove(); tg.textContent = '🚑 이상 크롤러 불러오기 ▾'; return; }
+        const m = document.createElement('div'); m.className = 'premenu'; m.style.cssText = 'flex:1 1 100%;display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid #374151;border-radius:7px;background:#111827';
+        PRE.forEach(([lb, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = lb; b.style.cssText = 'text-align:left;padding:6px 10px;border-radius:6px;border:0;cursor:pointer;background:#1f2937;color:#f9fafb;font-size:13px';
+          b.onclick = async () => { m.remove(); tg.textContent = '🚑 이상 크롤러 불러오기 ▾'; const r = await collect(lb, fn); ta.value = r.ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + lb + ' (' + r.total + ' 중 앞의 ' + Math.min(r.ids.length, 100) + '개)'; }; m.appendChild(b); });
+        tg.after(m); tg.textContent = '🚑 이상 크롤러 불러오기 ▴';
+      });
     }
     btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), !/^\/admin\/crawler\/media/.test(location.pathname));
     const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
@@ -922,7 +940,8 @@ const FILLER_SRC = String(async function () {
     const ws = laneWins(w0);
     if (!ws) { say('팝업이 막혔어요. 주소창 오른쪽의 팝업 차단 아이콘에서 이 사이트를 허용한 뒤 다시 눌러 주세요.'); return; }
     clearBtns(); let stop = false, dead = false; const sb = btn('■ 멈추기 (여기까지 결과 보기)', () => { stop = true; sb.textContent = '지금 점검 중인 매체까지만 하고 멈춰요…'; });
-    const res = { ts: Date.now(), items: [], golden: !!(opts && opts.golden) }, doing = new Map();
+    const res = { ts: Date.now(), items: [], golden: !!(opts && opts.golden) }, doing = new Map(), flt = res.golden ? {} : fltOf(); // 정답 사례 점검은 거르지 않음
+    if (fltSum(flt)) res.filter = fltSum(flt);
     const show = () => { const tally = Object.keys(ST).map(k => [k, res.items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + a[1]).join(' · ');
       say('<b>📚 일괄 점검 ' + res.items.length + '/' + ids.length + ' 끝</b>' + (ws.length > 1 ? ' · 도우미 창 ' + ws.length + '개로 동시에' : '') + '<div style="opacity:.8;margin-top:4px">점검 중: ' + esc([...doing.values()].join(', ') || '-') + '</div><div class="prog" style="opacity:.75;margin-top:4px">설정 페이지 읽는 중</div><div style="margin-top:6px">' + esc(tally) + '</div>'); };
     await lanes(ws, ids.length, () => stop || dead, async (i, w, hold) => {
@@ -930,6 +949,7 @@ const FILLER_SRC = String(async function () {
       try {
         const c = await readCrawler(cid); it.url = c.mediaUrl; it.media = hostOf(c.mediaUrl); if (/^\d+$/.test(c.mid)) it.mid = c.mid;
         if (!c.mediaUrl) throw new Error('설정 페이지에 홈페이지 주소가 없습니다');
+        { const why = fltWhy(c.current, flt); if (why) { it.st = 'cut'; it.msg = why; it.cur = c.current; doing.delete(i); it.ord = i; res.items.push(it); res.items.sort((a, b) => a.ord - b.ord); ls.set(BK, res); show(); return; } }
         doing.set(i, cid + ' ' + it.media); show();
         const d = await hold(it.media, () => askHelper(w, c.mediaUrl, c.current));
         it.cur = c.current; // 못 찾은 매체 묶음 내보내기(도우미 학습용)에 지금 설정을 같이 싣는다
@@ -953,9 +973,9 @@ const FILLER_SRC = String(async function () {
       const m = P.querySelector('.msg'); if (m) m.insertAdjacentHTML('afterbegin', box);
     }, 0);
     clearBtns(); P.style.width = 'min(760px,96vw)';
-    const order = ['need', 'fix', 'bad', 'conn', 'err', 'warn', 'skip', 'ok', 'saved'], items = [...res.items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
+    const order = ['need', 'fix', 'bad', 'conn', 'err', 'warn', 'skip', 'ok', 'saved', 'cut'], items = [...res.items].sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
     const sum = order.map(k => [k, items.filter(x => x.st === k).length]).filter(a => a[1]).map(a => ST[a[0]][0] + ' ' + ST[a[0]][1] + ' ' + a[1]).join(' · ');
-    say('<b>📚 일괄 점검 결과</b> <span style="opacity:.7">(' + kst(res.ts) + ', ' + items.length + '개)</span><div style="margin:4px 0 8px">' + esc(sum) + '</div>' +
+    say('<b>📚 일괄 점검 결과</b> <span style="opacity:.7">(' + kst(res.ts) + ', ' + items.length + '개)</span><div style="margin:4px 0 8px">' + esc(sum) + (res.filter ? ' <span style="opacity:.75">(거르기: ' + esc(res.filter) + ')</span>' : '') + '</div>' +
       '<div style="opacity:.8;margin-bottom:6px">💾 <b>자동으로 고치고 저장</b>: 체크한 매체 중 🔧 고칠 값이 있고 🤖·🚨·주의가 없고 신뢰도 70 이상인 매체만 설정 페이지 저장 검사를 거쳐 저장해요 (관리자 메모에 기록). 🔧 <b>하나씩 고치기</b>: 설정 페이지를 열어 📌로 채우고 직접 저장해요.</div>' +
       '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #4b5563"><th style="padding:4px"><input type="checkbox" class="all"></th><th>크롤러</th><th>매체</th><th>결과</th><th>내용</th></tr></thead><tbody>' +
       items.map(it => '<tr data-st="' + it.st + '" style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d && it.st !== 'saved' ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px;opacity:.9">' + esc(String(whyOf(it)).slice(0, 200)) + ((it.ai || []).length ? '<div style="color:#fcd34d">🤖 AI 재점검 권장: ' + esc(it.ai.join(' · ').slice(0, 200)) + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>');
@@ -1068,5 +1088,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v109';
+const FILLER_VER = 'v110';
 const FILLER_BOOKMARKLET = 0;
