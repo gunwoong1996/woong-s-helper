@@ -4,7 +4,7 @@
 
 <b>크롤러 설정을 사람이 하던 일에서, 사람은 예외만 보는 일로.</b>
 
-`규칙 v123` · `📌 v114` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 43곳`
+`규칙 v124` · `📌 v114` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 43곳`
 
 </div>
 
@@ -18,12 +18,12 @@
 | | |
 |---|---|
 | 기간 | 2026.12.17 ~ 2026.12.29 |
-| 업데이트 | 규칙 v29 → v123, <b>94번</b> |
-| 가장 최근 (2026.12.29) | v107 → v123, <b>16번</b> |
-| 패치노트 | 날짜 묶음 8개 · 상세 패치 43개 |
+| 업데이트 | 규칙 v29 → v124, <b>95번</b> |
+| 가장 최근 (2026.12.29) | v107 → v124, <b>17번</b> |
+| 패치노트 | 날짜 묶음 8개 · 상세 패치 44개 |
 | 알아보는 솔루션 | <b>15종</b> (ND소프트·그누보드·WordPress·해피CGI·랭크업·netfu 등, 5종은 솔루션별 기본 위치까지) |
 | 알려진 추출 위치 | 기본 XPath <b>78개</b> + 기사 구조를 보고 바로 만드는 규칙 |
-| 고쳐서 학습한 매체 | 규칙·패치노트에 기록된 매체 <b>123곳</b> |
+| 고쳐서 학습한 매체 | 규칙·패치노트에 기록된 매체 <b>124곳</b> |
 | 회귀 테스트 | 로컬 시험 12개 · 실제 매체 저장본 <b>43곳</b>(회귀 허브) · 📌 설정 화면 모의 시험 |
 
 <details>
@@ -151,9 +151,9 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 </details>
 
 <details>
-<summary>📋 고쳐서 학습한 매체 123곳 보기</summary>
+<summary>📋 고쳐서 학습한 매체 124곳 보기</summary>
 
-365뉴스월드 (mgsjeonguk.co.kr) · AI교육투데이 · IBS뉴스 · IT포커스 (itfocus.kr) · KOREA ISSUE TIMES (koreaissuetimes.org) · TCG뉴스 (tcgnews.kr) · TIME Korea (timekorea.co.kr) · UBIResearchNet (ubiresearchnet.com) · YTN (ytn.co.kr) · hgnet (hgnet.co.kr) · sj상주시대 (sjgen.com) · 거제뉴스와이드 · 거제뉴스피플 (geojenp.com) · 거제인터넷뉴스 · 경기경제신문 · 경기도 뉴스포털 (gnews.gg.go.kr) · 경남25시 (kn25.kr) · 경남여성신문 (gnnews.newsk.com) · 경농신문 (knni.co.kr) · 경북교육문화신문 · 경북시대 (경북시대.com) · 고양ㆍ파주신보 (kpsinbo.kr) · 공유뉴스 · 광주불교방송 · 광주전남인사이트 (kjinsight.kr) · 교민일보 · 교육희망 · 굿퓨처데일리 · 글로벌에픽 · 기하성총회신문 (admin.yesonlove.net) · 남도타임즈 · 남북경제신문 (nknewsgroup.com) · 넥스트인사이트뉴스 (nextinsight.news) · 넥스트팀뉴스 · 뉴스닷 · 뉴스아이앤지 · 뉴스업미디어 (newsupmedia.kr) · 뉴스저널1 · 뉴스헤드라인 · 담양매일신문 · 대한지방자치뉴스 · 더위클리 (theweekly.co.kr) · 동남권24뉴스 (esznews.com) · 레슬미디어 · 로봇교육신문 (robotimes.co.kr) · 루미팩트 · 링크투데이 · 메가포네 · 무비스트 (movist.com) · 문경포커스뉴스 (focusinews.com) · 믜디일보 · 민정뉴스 · 복음기도신문 · 부사관저널 (rokncojournal.com) · 비즈니스포스트 · 빌보드코리아 (billboard.co.kr) · 상주일보 (상주일보.kr) · 새조선신문 (josun.kr) · 세종25시 · 스타일조선 (stylechosun.co.kr) · 시니어경제신문 (seniorenews.com) · 시사큐브 (sisacube.com) · 신앙신보 · 아트타임즈 (arttimesnews.com) · 안양희망신문 (anyanghopenews.net) · 양주시민방송 · 여약사신문 · 열린톱뉴스 (yltopnews.kr) · 영남문화채널 · 예산미디어뉴스 · 오피니언타임즈 (theopiniontimes.news) · 울산뉴스 · 울산예술 · 월간 사인문화 · 육아방송 (childcaretv.co.kr) · 이그린뉴스 · 이볼드 (kr.imboldn.com) · 이슈앤경남 (gjbs789.com) · 인슈시그널 · 인저리타임 (injurytime.kr) · 인천게릴라뉴스 · 인천사이다뉴스 · 인천핫이슈 (kyungkm.org) · 일간경찰신문 · 잇지제주 · 재경일보 (jkn.co.kr) · 재난포커스 · 전북오늘신문 · 전북헤럴드 (kantgel.com) · 전주일보 (jj1news.com) · 중국망 한글판 · 진도신문 (jindosinmun.co.kr) · 채널Q뉴스 · 커리어뉴스 · 컨슈머뉴스 · 키즈로 · 타타타 저널 · 토픽트리 (topictree.co.kr) · 통영광장 (tyib.kr) · 통영인뉴스 (tyinnews.com) · 파이브틸뉴스 · 파인뉴스 · 팩토스미디어 · 팩트공감뉴스 · 팩트코어뉴스 · 프랜사이트 · 한국산업안전뉴스 · 한국탄소신문 (carbonnews.co.kr) · 한반도투데이 (hbdtoday.com) · 한빛국제뉴스 · 해병대저널 · 해피군포 (happygunpo.net) · 헤일메리뉴스 (hailmarynews.co.kr) · 호남미디어연합 (hnma.kr) · 화순중앙신문 (화순중앙신문.kr)
+365뉴스월드 (mgsjeonguk.co.kr) · AI교육투데이 · IBS뉴스 · IT포커스 (itfocus.kr) · KOREA ISSUE TIMES (koreaissuetimes.org) · TCG뉴스 (tcgnews.kr) · TIME Korea (timekorea.co.kr) · UBIResearchNet (ubiresearchnet.com) · YTN (ytn.co.kr) · hgnet (hgnet.co.kr) · sj상주시대 (sjgen.com) · 거제뉴스와이드 · 거제뉴스피플 (geojenp.com) · 거제인터넷뉴스 · 경기경제신문 · 경기도 뉴스포털 (gnews.gg.go.kr) · 경남25시 (kn25.kr) · 경남여성신문 (gnnews.newsk.com) · 경농신문 (knni.co.kr) · 경북교육문화신문 · 경북시대 (경북시대.com) · 고양ㆍ파주신보 (kpsinbo.kr) · 골프장·골프·파크골프 신문 (ggpnews.com) · 공유뉴스 · 광주불교방송 · 광주전남인사이트 (kjinsight.kr) · 교민일보 · 교육희망 · 굿퓨처데일리 · 글로벌에픽 · 기하성총회신문 (admin.yesonlove.net) · 남도타임즈 · 남북경제신문 (nknewsgroup.com) · 넥스트인사이트뉴스 (nextinsight.news) · 넥스트팀뉴스 · 뉴스닷 · 뉴스아이앤지 · 뉴스업미디어 (newsupmedia.kr) · 뉴스저널1 · 뉴스헤드라인 · 담양매일신문 · 대한지방자치뉴스 · 더위클리 (theweekly.co.kr) · 동남권24뉴스 (esznews.com) · 레슬미디어 · 로봇교육신문 (robotimes.co.kr) · 루미팩트 · 링크투데이 · 메가포네 · 무비스트 (movist.com) · 문경포커스뉴스 (focusinews.com) · 믜디일보 · 민정뉴스 · 복음기도신문 · 부사관저널 (rokncojournal.com) · 비즈니스포스트 · 빌보드코리아 (billboard.co.kr) · 상주일보 (상주일보.kr) · 새조선신문 (josun.kr) · 세종25시 · 스타일조선 (stylechosun.co.kr) · 시니어경제신문 (seniorenews.com) · 시사큐브 (sisacube.com) · 신앙신보 · 아트타임즈 (arttimesnews.com) · 안양희망신문 (anyanghopenews.net) · 양주시민방송 · 여약사신문 · 열린톱뉴스 (yltopnews.kr) · 영남문화채널 · 예산미디어뉴스 · 오피니언타임즈 (theopiniontimes.news) · 울산뉴스 · 울산예술 · 월간 사인문화 · 육아방송 (childcaretv.co.kr) · 이그린뉴스 · 이볼드 (kr.imboldn.com) · 이슈앤경남 (gjbs789.com) · 인슈시그널 · 인저리타임 (injurytime.kr) · 인천게릴라뉴스 · 인천사이다뉴스 · 인천핫이슈 (kyungkm.org) · 일간경찰신문 · 잇지제주 · 재경일보 (jkn.co.kr) · 재난포커스 · 전북오늘신문 · 전북헤럴드 (kantgel.com) · 전주일보 (jj1news.com) · 중국망 한글판 · 진도신문 (jindosinmun.co.kr) · 채널Q뉴스 · 커리어뉴스 · 컨슈머뉴스 · 키즈로 · 타타타 저널 · 토픽트리 (topictree.co.kr) · 통영광장 (tyib.kr) · 통영인뉴스 (tyinnews.com) · 파이브틸뉴스 · 파인뉴스 · 팩토스미디어 · 팩트공감뉴스 · 팩트코어뉴스 · 프랜사이트 · 한국산업안전뉴스 · 한국탄소신문 (carbonnews.co.kr) · 한반도투데이 (hbdtoday.com) · 한빛국제뉴스 · 해병대저널 · 해피군포 (happygunpo.net) · 헤일메리뉴스 (hailmarynews.co.kr) · 호남미디어연합 (hnma.kr) · 화순중앙신문 (화순중앙신문.kr)
 
 <b>주소만 남은 매체</b>: `ablenews.co.kr` · `dnnkorea.kr` · `gjin.co.kr` · `gni.krdom.kr` · `idge.co.kr` · `incheonilbo.com` · `neu.kr` · `newsis.com`
 
@@ -173,17 +173,17 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 | 2026.12.23 | v66 → v74 | 8번 ■■■■■ |
 | 2026.12.24 | v74 → v88 | 14번 ■■■■■■■■■ |
 | 2026.12.28 | v88 → v107 | 19번 ■■■■■■■■■■■■ |
-| 2026.12.29 | v107 → v123 | 16번 ■■■■■■■■■■ |
+| 2026.12.29 | v107 → v124 | 17번 ■■■■■■■■■■■ |
 
 </details>
 
 <b>최근 업데이트</b>
 
+- <b>v124</b> · 광고 배너 클릭 주소는 기사가 아님
 - <b>v123</b> · 솔루션 거르기 읽기 고침 · 묶음 초기화 · 학습 묶음 9곳
 - <b>v122</b> · 최종 기사 거르기는 사이트에서 확인한 날짜로 · 최종 기사는 후보 경로 전체에서
 - <b>v121</b> · 솔루션 선택지는 미디어 화면에서 읽기
 - <b>v120</b> · 거르기: 솔루션은 미디어 화면 기준 · 메모 · 최종 기사
-- <b>v119</b> · 일괄 점검 화면 정리 · 거르기(주기·솔루션)
 
 👉 <a href="#-날짜별-패치노트">전체 패치노트 보기</a>
 
@@ -2275,7 +2275,7 @@ javascript:(async()%3D%3E%7Btry%7Bconst%20t%3Dawait(await%20fetch('https%3A%2F%2
 </details>
 
 <details open>
-<summary><b>📅 2026.12.29</b> — 규칙 v107 → v123</summary>
+<summary><b>📅 2026.12.29</b> — 규칙 v107 → v124</summary>
 
 <details>
 <summary><b>🎯 v108 패치 — "솔루션별 학습·기본 후보·후보 채점기 1단계"</b></summary>
@@ -2554,6 +2554,21 @@ v116에서 답으로만 드렸던 매체들을, 같은 구조 매체도 도우�
 - 부천아파트신문·아름다운동행·한길뉴스·철강정보원·시사e조은뉴스를 고치기 전후로 돌려 결과가 같아요. 회귀 허브 원본이 비어 있어 43곳 전체 시험은 하지 못했어요.
 - 솔루션 읽기는 가짜 미디어 화면 5가지로 시험했고, 실제 미디어패스 화면에서는 아직 확인하지 않았어요. 도메인 이동과 묶음 초기화도 실제 화면 확인이 필요해요.
 - 📌가 v114로 바뀌었어요. 자동 최신 📌·확장판은 그대로 쓰면 되고, 예전 방식 📌는 다시 끌어다 놓으세요. push 뒤에는 열려 있는 도우미 창을 닫거나 새로 고침하세요.
+
+</details>
+
+<details>
+<summary><b>🔎 v124 패치 — "광고 배너 클릭 주소는 기사가 아님"</b></summary>
+
+- <b>골프장·골프·파크골프 신문 ggpnews.com (크롤러 16935)</b>: 파싱 링크가 홈페이지 광고 배너 묶음(`main_5_banner_container`)을 가리켜, 기사 대신 `banner_click.php?idx=922` 같은 광고 클릭 주소(광고주 사이트로 넘어감)를 열어 inserted·content가 안 나왔어요.
+  - 도우미는 `idx=번호`가 붙은 주소를 기사로 봐서 이런 링크를 걸러내지 못했어요. 이제 `banner_click`·`ad_click`·`bnlink`·`/ad/click`·`click.php`·`go.php` 같은 광고·배너 클릭 주소는 번호가 붙어도 기사가 아닌 것으로 봐요. 점검에서도 이런 파싱 링크는 기사 링크가 아니라고 잡아요.
+  - 새로 분석하면 전체기사(`/news/`)의 최신 기사 목록과 추출정보를 스스로 찾아요 (기사 3건 확인).
+  > 시작 페이지 `http://www.ggpnews.com/news/` · 파싱 링크 `//p[@class="main_left_new_text active"]/a/@href` · title `//h1[@class="sub_news_view_title"]` · author `//div[@class="sub_news_view_author"]` · inserted `//div[@class="sub_news_view_date"]` ("입력 2026.12.28 17:16:42") · content `//div[@class="sub_news_view_text"]//p` · category `//div[@class="sub_news_view_breadcrumb"]//span[last()]` · email `//div[@class="sub_news_view_reporter_contact"]/span[contains(.,"@")]`
+
+#### 🧪 이전 수정 영향
+- 기존 테스트 12개 결과가 같아요. 바뀐 건 주소 분류 한 줄이라, 광고·배너 클릭 주소가 아닌 기사 주소(`view.php`·`articleView.html` 등)는 그대로예요.
+- 회귀 허브(43곳)는 저장본이 비어 있어 못 돌렸어요.
+- 📌는 바뀌지 않았어요 (v114 그대로). push 뒤에는 열려 있는 도우미 창을 닫거나 새로 고침하세요.
 
 </details>
 

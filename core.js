@@ -1,4 +1,4 @@
-/* rules-version: 123 */
+/* rules-version: 124 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -157,6 +157,8 @@ function classifyUrl(u) {
   let url; try { url = new URL(u); } catch (e) { return 'bad'; }
   const p = url.pathname + url.search;
   if (/\.(jpe?g|png|gif|webp|svg|pdf|xml|css|js)$/i.test(url.pathname)) return 'file';
+  // 광고·배너 클릭 주소는 번호가 붙어도 기사가 아님 (예: 골프장골프파크골프신문 banner_click.php?idx=922 → 광고주 사이트로 넘어감)
+  if (/(^|[\/_-])(banners?|ads?|adv|advert|bn|bnr|popup)[_-]?(click|link|redirect|go|count|hit|out)(\.\w+)?$|\/(banners?|ads?|adv)\/(click|go|redirect|out)\b|(^|\/)(click|redirect|out|go)\.(php|asp|aspx|jsp|html?)$/i.test(url.pathname)) return 'list';
   if (LANG_FOREIGN.length && LANG_FOREIGN.some(x => (url.pathname + '/').toLowerCase().startsWith(x))) return 'foreign'; // 주소 맨 앞 경로만 본다 (/news/en/123 은 해당 없음)
   // 고유주소를 안 쓰는 기본형 WordPress: 글은 /?p=숫자, 고정 페이지는 /?page_id=숫자 (예: 한국탄소신문)
   if (/^\/(index\.php)?\?p=\d+(&|$)/.test(p)) return 'article';
