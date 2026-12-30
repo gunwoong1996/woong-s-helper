@@ -1,4 +1,4 @@
-/* rules-version: 126 */
+/* rules-version: 128 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2141,7 +2141,7 @@ async function analyzeMain(input, progress, hop) {
   if (R.csrStart && !R.freshInput && sd.length && Date.now() - Math.max(...sd) > 30 * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 (최신 목록은 자바스크립트로만 그려져 원본 소스에 없음). 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
   // 추가 확인: 다른 모양·다른 위치의 기사 2건에 같은 XPath를 돌려 본다 (기사 형태가 둘 이상인 사이트, 예: 비즈니스포스트 일반 기사/인물 기사)
   if (!R.ajax) await verifyMore(R, samples, arts, getArt);
-  repeatCheck(R);
+  repeatCheck(R, samples.concat(R._exDocs || []), samples.length); delete R._exDocs;
   parseLinkCheck(R);
   // 주기·메모
   cycleAndMemo(R);
@@ -2174,7 +2174,7 @@ async function verifyMore(R, samples, arts, getArt) {
   LOG(`나머지 ${urls.length}건(모양·섹션이 다른 기사)에 같은 XPath로 확인 → 기사 총 ${samples.length + urls.length}건`);
   const ex = (await pool(urls, 2, getArt)).filter(s => s && s.doc && s.status === 200);
   if (!ex.length) return;
-  R.extraSamples = ex.map(s => s.url); R.samples = R.samples.concat(R.extraSamples); R.fieldWarns = [];
+  R.extraSamples = ex.map(s => s.url); R.samples = R.samples.concat(R.extraSamples); R.fieldWarns = []; R._exDocs = ex;
   const nonEmpty = v => (v || []).some(x => String(x || '').trim());
   const all = samples.concat(ex);
   // 기사 페이지가 맞는지 (제목 메타나 h1이 있는지) — 404·공지 페이지에 경고를 띄우지 않게
@@ -2234,8 +2234,9 @@ function contentBoxGuess(docs) {
   const x = best.p + tail;
   return docs.every(s => xp(s.doc, x).vals.some(v => String(v || '').trim().length >= 20)) ? x : null;
 }
-function repeatCheck(R) {
+function repeatCheck(R, docs, nBase) {
   const cf = R.fields.find(f => f.field === 'content'); if (!cf || !cf.sel || !cf.sel.per) return;
+  if (docs) { try { repeatAuto(R, cf, docs, nBase); } catch (e) { } } // 자동으로 뺀 뒤 남은 반복 문장은 아래에서 경고
   const per = cf.sel.per.filter(v => (v || []).some(x => String(x || '').trim()));
   if (per.length < 3) return;
   const norm = x => String(x || '').replace(/\s+/g, ' ').trim();
@@ -2251,8 +2252,52 @@ function repeatCheck(R) {
   // 단순한 경로(//…/p, //…/text())면 끝에 조건을 붙인 값을 제안, 복잡한 식이면 조건만 보여 준다
   const simple = !/\||substring|concat|\[not\(/.test(x) && /\/(p|text\(\)|div|span|li)(\[[^\]]*\])?$/.test(x);
   R.fieldWarns = R.fieldWarns || [];
-  R.fieldWarns.push({ field: 'content', label: '본문', kind: 'repeat', msg: `본문: 기사 ${per.length}건 중 ${need}건 이상에 똑같이 들어 있는 문장이 ${reps.length}개 있습니다 → 매체 소개·저작권·후원 안내처럼 기사 내용이 아니면 빼야 합니다.`,
+  R.fieldWarns.push({ field: 'content', label: '본문', kind: 'repeat', msg: `본문: 기사 ${per.length}건 중 ${need}건 이상에 똑같이 들어 있는 문장이 ${reps.length}개 있습니다 → 매체 소개·저작권·후원 안내처럼 기사 내용이 아니면 빼야 합니다.` + ((R.repeatEditorial || []).some(t => reps.includes(t)) ? ' (편집자 주·연재 소개로 보이는 문단은 기사 일부일 수 있어 자동으로 빼지 않았습니다)' : ''),
     reps: reps.slice(0, 5).map(t => t.slice(0, 120)), now: x, suggest: simple ? `${x}[not(${conds.join(' or ')})]` : `[not(${conds.join(' or ')})]`, how: simple ? '기사 내용이 아니면 content 값을 이 값으로 바꾸세요 (그 문단이 통째로 빠집니다).' : 'content 식이 복잡해서 붙일 조건만 드립니다 → 단락을 고르는 부분 끝에 붙이세요.', risky: !simple });
+}
+// 반복 문단 자동 빼기 (안전할 때만): 분석 기사 3건 모두의 앞 2·끝 3 문단에 글자까지 같은 문단이 있고,
+//   ① 조건은 항상 문단 길이 제한까지 넣어 만들고 ② 기사마다 빼기 전·후를 비교해 정확히 그 문단만 빠지며 ③ 조건을 만들 때 안 쓴 추가 기사 2건에서도 똑같이
+//   그 문단만 빠질 때만 content에 바로 넣는다. 편집자 주·연재 소개처럼 기사 일부일 수 있는 문단은 자동으로 빼지 않고 경고만 (아래 repeatCheck)
+const EDITORIAL_RE = /편집자\s*주|편집자\s*註|\[\s*(연재|기획|시리즈)|연재를\s*(시작|마치)|회에\s*걸쳐|시리즈를|연재합니다|소개합니다\s*$|^\s*※\s*이\s*기사는/;
+function repeatAuto(R, cf, docs, nBase) {
+  const x = cf.sel.xpath;
+  if (!nBase || nBase < 3 || docs.length < nBase + 2) return false;
+  if (/\||substring|concat|\[not\(/.test(x) || !/\/(p|text\(\)|div|span|li)(\[[^\]]*\])?$/.test(x)) return false;
+  const titles = docs.map(s => ((s.doc.querySelector('meta[property="og:title"]') || {}).content || s.doc.title || '').trim());
+  if (new Set(titles).size !== docs.length) return false;
+  const norm = t => String(t || '').replace(/\s+/g, ' ').trim();
+  const valsOf = (d, xx) => xp(d, xx).vals.map(norm).filter(t => t.replace(/\s/g, '').length >= 2);
+  const before = docs.map(s => valsOf(s.doc, x));
+  const base = before.slice(0, nBase);
+  if (base.some(v => v.length < 3)) return false;
+  const cnt = new Map();
+  base.forEach(v => new Set(v.filter((t, i) => t.length >= 8 && (i < 2 || i >= v.length - 3))).forEach(t => cnt.set(t, (cnt.get(t) || 0) + 1)));
+  let reps = [...cnt].filter(([t, k]) => k === nBase && t.length <= 300).map(([t]) => t);
+  if (!reps.length) return false;
+  const edit = reps.filter(t => EDITORIAL_RE.test(t)); reps = reps.filter(t => !EDITORIAL_RE.test(t));
+  if (edit.length) { R.repeatEditorial = edit; }
+  if (!reps.length) return false;
+  const conds = [];
+  for (const t of reps) {
+    const tok = (t.replace(/["\u201c\u201d<>]/g, ' ').split(LIT_BAD).map(z => z.trim()).find(z => z.length >= 6) || '').slice(0, 20).trim();
+    if (tok.length < 6) return false;
+    conds.push(`(contains(.,"${tok}") and string-length(.)<${t.length + 10})`);
+  }
+  const nx = `${x}[not(${conds.join(' or ')})]`;
+  // 빼기 전·후 비교: 빠진 것이 정확히 반복 문단뿐이고, 나머지 문단은 순서까지 그대로
+  const exact = i => { const b = before[i], a = valsOf(docs[i].doc, nx); const kept = b.filter(t => !reps.includes(t)); return a.length === kept.length && a.every((t, k) => t === kept[k]) && b.length > a.length && a.join('').length >= 50; };
+  for (let i = 0; i < nBase; i++) if (!exact(i)) return false;
+  const held = docs.slice(nBase).map((s, k) => nBase + k).filter(i => before[i].some(t => reps.includes(t)));
+  if (held.length < 2 || !held.every(exact)) return false;
+  // 추가 기사 중 반복 문단이 없는 기사는 아무것도 안 빠져야 한다
+  if (!docs.slice(nBase).every((s, k) => { const i = nBase + k; return held.includes(i) || valsOf(s.doc, nx).join('\n') === before[i].join('\n'); })) return false;
+  const sel = pickField('content', [nx], docs.slice(0, nBase));
+  if (!sel) return false;
+  const exVals = docs.slice(nBase).map(s => xp(s.doc, nx).vals);
+  cf.sel = { ...cf.sel, xpath: nx, per: sel.per.concat(exVals) };
+  cf.notes = [...(cf.notes || []), `기사마다 똑같이 붙는 문단 ${reps.length}개를 뺐습니다 (분석 기사 ${nBase}건 + 추가 기사 ${held.length}건에서 그 문단만 빠지는 것 확인): ${reps.slice(0, 3).map(t => '"' + t.slice(0, 30) + (t.length > 30 ? '…' : '') + '"').join(', ')}`];
+  R.repeatAuto = { reps: reps.map(t => t.slice(0, 120)), from: x, to: nx, held: held.length };
+  return true;
 }
 // 파싱 링크 확인: 허용 도메인(www 포함)과 다른 링크, 세션값이 붙은 링크
 function parseLinkCheck(R) {
@@ -3364,7 +3409,7 @@ function shortFix(n) {
   let m;
   if ((m = n.match(/^(.+)\(추가\)$/))) return m[1] + ' 추가';
   if ((m = n.match(/^(.+)\((?:본문 누락 보완|본문 정리|꼬리 정리)\)$/))) return m[1] + '값 수정';
-  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크|최소 크롤링 분량 2일 변경|POST 시작 해제|AJAX 해제)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
+  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크|최소 크롤링 분량 2일 변경|파싱링크 범위 증가|POST 시작 해제|AJAX 해제)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
   return n + '값 수정';
 }
 
@@ -3472,7 +3517,7 @@ function crawlerSettings(R) {
   }
   const author = (R.fields || []).find(f => f.field === 'author');
   return {
-    src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host, lastArticle: R.lastArticle || null, lastArticleText: lastArticleText(R.lastArticle),
+    src: 'woong-helper', v: 1, kind: 'full', ts: Date.now(), media: host, lastArticle: R.lastArticle || null, lastArticleText: lastArticleText(R.lastArticle), repeatCut: R.repeatAuto ? R.repeatAuto.reps : null,
     // 경고(자체 기사 없음·AI 작성·봇 차단 등)를 📌 결과 창에도 보이게 report 줄로 보낸다 (📌 v53은 report 줄을 그대로 보여 줌 → 다시 끌어다 놓을 필요 없음)
     report: (R.warns || []).map(w => ({ item: '🚨 주의', status: 'alert', now: '', detail: w, key: 'warn' })).concat((R.fieldWarns || []).map(w => ({ item: '⚠️ ' + w.label, status: 'warn', now: w.now || '', detail: w.msg + (w.suggest ? ' 제안값: ' + w.suggest + ' (' + w.how + ')' : ' ' + (w.how || '')), key: 'fwarn' }))), // 사이트 경고는 빨간 줄(alert)로 — 추출정보 '⚠️ 확인'과 구분
     spiderTypeID: gate ? '2' : '1',
@@ -3516,6 +3561,8 @@ const FILLER_SRC = String(async function () {
     const have = new Set((cur.fields || []).filter(f => String(f.val || f.value || '').trim() || f.val === undefined).map(f => String(f.type)));
     return ['2', '7', '6'].filter(c => !have.has(c) && !fixed.includes(c)).map(c => OPT[c]); // author·category·email 순서
   };
+  // 반복 문단 자동 빼기로 뺀 문단 (한 줄, 마우스를 올리면 전체 글자)
+  const cutBox = d => { const r = (d && d.repeatCut) || []; if (!r.length) return ''; return '<div style="margin:4px 0;padding:3px 8px;border-left:3px solid #22c55e;font-size:12px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + esc(r.join('\n')) + '">✂️ 반복 문단 ' + r.length + '개 뺌: ' + r.map(t => '"' + esc(t.length > 28 ? t.slice(0, 28) + '…' : t) + '"').join(', ') + '</div>'; };
   const optBox = m => m.length ? '<div style="margin:6px 0;padding:6px 8px;border:1px solid #64748b;border-radius:6px;background:rgba(100,116,139,.18);color:#e2e8f0">ℹ️ <b>권장 추출정보 없음: ' + esc(m.join(', ')) + '</b> — 필수는 아니지만 가능하면 넣어 주세요.</div>' : '';
   // AI 재점검 권장: 정말 추출이 안 되거나(0건, 필수값은 절반 이하) 뽑힌 값이 그 항목답지 않을 때만
   //   (일부 기사에서만 맞는 category·XPath가 복잡한 것·최종 기사 등 일반 경고는 문제 삼지 않는다)
@@ -3570,7 +3617,7 @@ const FILLER_SRC = String(async function () {
       const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (!memo || !t || memo.value.includes(t)) return;
       const day = t.slice(0, 10), L = memo.value.replace(/\r/g, '').split('\n');
       // 오늘 도우미가 쓴 줄: 예전 말머리(도우미·신규 등록)가 있거나, 날짜 뒤가 고친 항목 이름만으로 된 줄 ("2026.12.24 title값 수정, 파싱링크 변경")
-      const ITEM = '[^,\\n]*(?:수정|추가|변경|체크|해제)', FIX = new RegExp('^\\S+\\s+' + ITEM + '(?:, ' + ITEM + ')*$');
+      const ITEM = '[^,\\n]*(?:수정|추가|변경|체크|해제|증가)', FIX = new RegExp('^\\S+\\s+' + ITEM + '(?:, ' + ITEM + ')*$');
       const i = L.findIndex(x => (x.startsWith(day) || x.startsWith(day.slice(5))) && (/도우미|신규 크롤러 등록|신규 등록/.test(x) || FIX.test(x.trim())));
       if (i >= 0) { let j = i + 1; while (j < L.length && /^- /.test(L[j])) j++; L.splice(i, j - i); }
       const v = L.join('\n').trim(); memo.value = (v ? v + '\n' : '') + t; mark(memo); done.push(i >= 0 ? '관리자 메모(오늘 도우미 기록 바꿈)' : '관리자 메모(뒤에 추가)');
@@ -3668,6 +3715,7 @@ const FILLER_SRC = String(async function () {
     async function fillPatch(p) {
       const c = p.changes || {};
       if (c.start) await fillStart(c.start);
+      if (c.parsedVal && !c.start) { const pi = Q('[name="parsedVal[]"]').find(i => !i.disabled && i.value.trim() === c.parsedVal.from); if (pi) { setVal(pi, c.parsedVal.to); done.push('파싱 링크 범위'); } }
       for (const f of c.fields || []) await replaceField(f.code, f.vals, f.name);
       if ('uniq' in c) { setVal(F('uniqInNewsUrl'), c.uniq); done.push('기사 고유키'); }
       if ('ignore' in c) { setVal(F('ignoreParams'), c.ignore.join(',')); done.push('비교 제외키'); }
@@ -3766,7 +3814,11 @@ const FILLER_SRC = String(async function () {
     return Object.values(o).slice(-300).map(e => ({ f: e.f, x: e.x, n: e.crawlers.size, cms: Object.fromEntries(Object.entries(e.cms).map(([c, set]) => [c, set.size])) }));
   };
   // 채점기 꼬리표: 사람이 저장한 추출정보 XPath = 1, 그때 사람이 바꿔 버린 도우미 값 = 0 (같은 매체에서 둘 다 있을 때만)
-  const scLabelsOf = () => { const o = {}; for (const r of ls.get(LOGK, [])) for (const d of (r.diffs || [])) { if (!['title', 'author', 'inserted', 'content', 'category', 'email'].includes(d.item)) continue; const h = (d.helper || '').trim(), u = (d.saved || '').trim(); if (!h || !u || h === u || h.includes(' | ') || u.includes(' | ')) continue; o[d.item + '\t' + u] = { f: d.item, x: u, y: 1 }; if (!o[d.item + '\t' + h]) o[d.item + '\t' + h] = { f: d.item, x: h, y: 0 }; } return Object.values(o).slice(-400); };
+  const scLabelsOf = () => { const o = {}; for (const r of ls.get(LOGK, [])) for (const d of (r.diffs || [])) { if (!['title', 'author', 'inserted', 'content', 'category', 'email'].includes(d.item)) continue; const h = (d.helper || '').trim(), u = (d.saved || '').trim(); if (!h || !u || h === u || h.includes(' | ') || u.includes(' | ')) continue; o[d.item + '\t' + u] = { f: d.item, x: u, y: 1 }; if (!o[d.item + '\t' + h]) o[d.item + '\t' + h] = { f: d.item, x: h, y: 0 }; }
+    /* 서버(또는 뉴스 > 데이터)까지 맞은 정답 사례의 값도 '맞는 값(1)'으로 채점기에 준다 */
+    const CF = { 1: 'title', 2: 'author', 3: 'inserted', 5: 'content', 6: 'email', 7: 'category' };
+    for (const g of ls.get('woong_golden', []).slice(-150)) for (const f of (g.fields || [])) { const nm = CF[String(f.type)], x = String(f.val || '').trim(); if (nm && x && f.via !== 'jsonpath' && !x.includes(' | ') && !o[nm + '\t' + x]) o[nm + '\t' + x] = { f: nm, x, y: 1 }; }
+    return Object.values(o).slice(-400); };
   function keepBase(kind, cms) {
     const all = ls.get(BASEK, {}); all[CID] = { ts: Date.now(), kind, media: mediaHost, v: flat(current()), cms: (cms || []).slice(0, 5) };
     const ids = Object.keys(all).sort((a, b) => all[b].ts - all[a].ts); ids.slice(300).forEach(k => delete all[k]); // 크롤러 300개까지만 기억
@@ -3850,7 +3902,7 @@ const FILLER_SRC = String(async function () {
   function exportLog() {
     const log = ls.get(LOGK, []);
     if (!log.length) { alertLine('아직 쌓인 기록이 없어요.'); return; }
-    const blob = new Blob([JSON.stringify({ src: 'woong-edit-log', exported: new Date().toISOString(), count: log.length, log }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ src: 'woong-edit-log', exported: new Date().toISOString(), count: log.length, log, srvFail: ls.get(SFK, []) }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'woong-수정기록-' + new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '') + '.json';
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     alertLine('📤 ' + log.length + '건을 파일로 받았어요 (다운로드 폴더). 공개 저장소에는 올리지 마세요.');
@@ -3874,11 +3926,11 @@ const FILLER_SRC = String(async function () {
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
     const pathBtn = () => { if (d.pathSuggest) btn('🧭 새로 분석해서 전체 채우기 (' + d.pathSuggest.label + ')', () => start('new'), true); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
-    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) +
+    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d)) + aiBox(aiNeed(d)) +
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
@@ -4008,7 +4060,43 @@ const FILLER_SRC = String(async function () {
     if (!n && !bad.length && p.old && !p.dup) st = 'warn';
     return { st, n, head, lines: bad.concat(warn), ts: Date.now() };
   }
-  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', minCrawlDays: '최소 크롤링 분량 2일', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
+  // '뉴스 > 데이터' 화면을 통째로 복사해 붙인 글자와 미리보기 기사를 맞춰 본다 (화면 형식에 기대지 않고, 미리보기 기사 제목을 글자에서 찾은 뒤 그 근처에서 게재시간·기자명을 확인)
+  function dataCompare(it, text) {
+    const T = sp1(text), arts = ((it.pv || {}).arts || []).filter(a => a.v && a.v.title && sp1(a.v.title).length >= 6);
+    if (!arts.length) return null;
+    const found = arts.map(a => ({ a, i: T.indexOf(sp1(a.v.title).slice(0, 40)) })).filter(z => z.i >= 0).sort((x, y) => x.i - y.i);
+    if (!found.length) return null;
+    const bad = [], warn = [], has = k => ((it.cur || {}).fields || []).some(f => String(f.type) === String(k));
+    found.forEach((z, k) => {
+      const prev = found[k - 1], seg = T.slice(prev ? prev.i + sp1(prev.a.v.title).length : Math.max(0, z.i - 200), Math.min(T.length, found[k + 1] ? found[k + 1].i : z.i + 400)), tag = '기사 ' + String(z.a.url).replace(/^https?:\/\/[^/]+/, '').slice(0, 50);
+      const t2 = ymdhm(z.a.v.inserted); if (t2) { const ds = (seg.match(/\d{4}\D{1,3}\d{1,2}\D{1,3}\d{1,2}\D{1,12}?\d{1,2}:\d{2}/g) || []).map(ymdhm); if (ds.length && !ds.includes(t2)) warn.push(tag + ': inserted가 미리보기와 다름 (화면 근처 ' + [...new Set(ds)].slice(-2).map(d => d.replace(/(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/, '$1-$2-$3 $4:$5')).join(' · ') + ' / 미리보기 ' + z.a.v.inserted + ')'); }
+      const au = sp1(z.a.v.author).replace(/\s*(기자|특파원|에디터|통신원).*$/, ''); if (has(2) && au && au.length >= 2 && au.length <= 10 && !seg.includes(au)) warn.push(tag + ': author가 화면에 안 보임 (' + au + ')');
+    });
+    const miss = arts.length - found.length; if (miss) warn.push('미리보기 기사 ' + arts.length + '건 중 ' + miss + '건은 붙여 넣은 화면에 없음 (아직 수집 전이거나 다른 쪽에 있음)');
+    const st = bad.length ? 'fail' : warn.length ? 'warn' : 'ok';
+    return { st, n: found.length, head: '뉴스 > 데이터 화면에서 미리보기 기사 ' + found.length + '건 찾음', lines: bad.concat(warn), ts: Date.now(), src: 'data' };
+  }
+  // 'PC에서는 됐는데 서버에서 안 됨'을 유형별로 모아 규칙 수정 근거로 쓴다 (이 PC 'woong_srvfail', 최근 300건 · 수정기록 내보내기에 같이 담김)
+  const SFK = 'woong_srvfail';
+  function srvType(it, line) {
+    const cur = it.cur || {}, CODE = { title: 1, author: 2, inserted: 3, content: 5, email: 6 };
+    const fk = (line.match(/\b(title|author|inserted|email)\b/) || [])[1] || (/본문/.test(line) ? 'content' : '');
+    const xs = fk ? (cur.fields || []).filter(f => String(f.type) === String(CODE[fk])).map(f => f.val || '').join(' ') : (cur.parsed || []).map(p => p.val || '').join(' ');
+    if (/응답 [45]\d\d|링크를 못 찾음|Available Link/.test(line)) return /tbody/.test(xs) ? 'tbody' : '접속·차단';
+    if (/tbody/.test(xs)) return 'tbody';
+    if (/본문이 짧음|본문 길이 차이/.test(line)) return cur.ajaxArticle ? 'AJAX' : '본문(AJAX 의심)';
+    if (/inserted/.test(line)) return '게재시간';
+    if (/author/.test(line)) return '기자명';
+    if (/title/.test(line)) return '제목';
+    if (/추출 실패/.test(line)) return cur.ajaxArticle ? 'AJAX' : '추출 실패';
+    return '기타';
+  }
+  function srvFailLog(it, r) {
+    if (!r || r.st === 'ok' || !it.pv || it.pv.status !== 'ok') return [];
+    const add = r.lines.filter(l => !/^미리보기 기사 \d+건 중|^ERROR·Traceback/.test(l)).map(l => ({ ts: Date.now(), cid: it.cid, mid: it.mid, media: it.media, type: srvType(it, l), line: String(l).slice(0, 200), src: r.src || 'log' }));
+    const L = ls.get(SFK, []).filter(x => !(x.cid === it.cid && add.some(y => y.line === x.line))); ls.set(SFK, L.concat(add).slice(-300)); return add;
+  }
+  const FIXN = { start: '시작 페이지·파싱 링크', uniq: '기사 고유키', ignore: '비교 제외키', ajaxArticle: 'AJAX(Article)', allowNoTitleAuthor: '직책 없는 언론인 맵핑', minCrawlDays: '최소 크롤링 분량 2일', parsedVal: '파싱 링크 범위', cycle: '크롤링 주기 1시간', domains: '허용 도메인 추가', startWithPost: 'POST 시작 해제', ajaxStartUrl: 'AJAX(StartUrl) 해제', ajaxGate: 'AJAX(Gate) 해제' };
   const fixNames = d => { const c = d.changes || {}; return Object.keys(c).flatMap(k => k === 'fields' ? (c.fields || []).map(f => f.name) : [FIXN[k] || k]); };
   const stOf = (d, cur) => {
     const rows = (d.report || []).filter(r => r.key !== 'last'), bad = rows.filter(r => r.status === 'bad');
@@ -4164,7 +4252,7 @@ const FILLER_SRC = String(async function () {
       return `<details class="m ${d.status}${quiet ? ' quiet' : ''}"${open ? ' open' : ''}><summary><span class="st ${d.status}">${st[0]} ${st[1]}</span>${svTag}<span class="nm"><b>${esc(it.media || '')}</b> <span class="cid">크롤러 ${esc(it.cid)}</span></span>` +
         `<span class="tags">${tags.map(t => '<span class="tag">' + esc(t) + '</span>').join('')}${srvTag}</span>${it.mid ? `<span class="cmd"><code>${esc(cmdOf(it))}</code><button class="cp" data-ck="cmd:${esc(it.cid)}" data-copy="${esc(cmdOf(it))}">복사</button></span>` : ''}${cb}` +
         (proof ? `<div class="pfs">${proof}</div>` : '') + `</summary>` +
-        (sv ? `<div class="srvbox ${sv.st}"><b>🖥️ 서버 로그 대조</b> · ${esc(sv.head)}${sv.lines.length ? '<ul>' + sv.lines.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : (sv.st === 'ok' ? ' · 미리보기와 일치해요' : '')}</div>` : '') +
+        (sv ? `<div class="srvbox ${sv.st}"><b>${sv.src === 'data' ? '📰 뉴스 > 데이터 대조' : '🖥️ 서버 로그 대조'}</b> · ${esc(sv.head)}${sv.lines.length ? '<ul>' + sv.lines.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : (sv.st === 'ok' ? ' · 미리보기와 일치해요' : '')}</div>` : '') +
         `<div class="arts">${(d.arts || []).map(art).join('')}</div></details>`; };
     const TH = ls.get(THK, { dark: false, bri: 100 });
     return `<!DOCTYPE html><html lang="ko"${TH.bri && TH.bri !== 100 ? ` style="filter:brightness(${TH.bri / 100})"` : ''}><head><meta charset="utf-8"><title>매핑 미리보기${doneN < total ? ` (${doneN}/${total})` : ''}</title><style>
@@ -4202,11 +4290,11 @@ const FILLER_SRC = String(async function () {
       body.dark .srvbox{background:#052e1a;border-color:#14532d} body.dark .srvbox.fail{background:#3b0d0d;border-color:#7f1d1d} body.dark .srvbox.warn,body.dark .srvbox.none{background:#2a2110;border-color:#a16207} body.dark .paste textarea{background:#0f172a;color:#e5e7eb;border-color:#374151}
       body.dark .st{background:#052e1a;color:#86efac} body.dark .st.warn{background:#3a2a0a;color:#fcd34d} body.dark .st.fail,body.dark .st.err{background:#3b0d0d;color:#fca5a5} body.dark .st.srv{background:#0c2340;color:#93c5fd}
       body.ex details.quiet{display:none} .paste{display:none;padding:10px 18px;background:#fff;border-bottom:1px solid #d1d5db} body.ps .paste{display:block} .paste textarea{width:100%;box-sizing:border-box;height:140px;font:12px monospace;border:1px solid #d1d5db;border-radius:6px;padding:6px}
-    </style></head><body class="${(pvEx === null ? list.length > 1 : pvEx) ? 'ex' : ''}${TH.dark ? ' dark' : ''}"><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${list.some(it => it.srv) ? `<span>🖥️ 서버 ✅ ${srvN('ok')} · ⚠️ ${srvN('warn') + srvN('none')} · ❌ ${srvN('fail')}</span>` : ''}</span>${doneN < total ? `<span class="prog">진행 중 ${doneN}/${total} (새 결과가 나오면 자동으로 바뀌어요)</span>` : ''}` +
+    </style></head><body class="${(pvEx === null ? list.length > 1 : pvEx) ? 'ex' : ''}${TH.dark ? ' dark' : ''}"><header><h1>📋 매핑 미리보기</h1><span class="cnt"><span>✅ ${cnt('ok')}</span><span>⚠️ ${cnt('warn')}</span><span>❌ ${cnt('fail') + cnt('err')}</span>${list.some(it => it.srv) ? `<span>🖥️ 서버 ✅ ${srvN('ok')} · ⚠️ ${srvN('warn') + srvN('none')} · ❌ ${srvN('fail')}</span>` : ''}${res.srvSum ? `<span>${esc(res.srvSum)}</span>` : ''}</span>${doneN < total ? `<span class="prog">진행 중 ${doneN}/${total} (새 결과가 나오면 자동으로 바뀌어요)</span>` : ''}` +
       `<button class="pri" data-copy="${esc(bad.map(cmdOf).join('\n'))}">🖥️ 서버 확인 필요한 것 명령어 복사 (${bad.length})</button><button data-copy="${esc(list.filter(it => it.mid).map(cmdOf).join('\n'))}">전체 명령어 복사</button><button data-act="srv">🖥️ 서버 결과 붙여 넣기</button><button data-act="ex">${(pvEx === null ? list.length > 1 : pvEx) ? '☑' : '☐'} 예외만 보기</button>` +
       `<span class="theme"><button data-act="dark">${TH.dark ? '☀️ 밝게' : '🌙 다크'}</button>밝기 <input type="range" min="50" max="130" step="5" value="${TH.bri || 100}" data-act="bri"><span class="bv">${TH.bri || 100}%</span></span>` +
       `${inTab ? '' : '<span class="win"><button data-act="tab">새 탭으로 보기</button><button data-act="min">작게</button><button data-act="close">닫기 ✕</button></span>'}</header>` +
-      `<div class="paste"><textarea placeholder="서버에서 돌린 결과(spdown …; scrapy crawl sp번호)를 통째로 붙여 넣으세요. 여러 매체를 이어 붙여도 돼요."></textarea><div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="pri" data-act="srvgo">대조하기</button><span class="pmsg" style="color:#4b5563;font-size:13px"></span></div></div><main>` +
+      `<div class="paste"><textarea placeholder="서버에서 돌린 결과(spdown …; scrapy crawl sp번호) 또는 '뉴스 > 데이터' 화면(전체 선택 → 복사)을 통째로 붙여 넣으세요. 여러 매체를 이어 붙여도 돼요."></textarea><div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="pri" data-act="srvgo">대조하기</button><span class="pmsg" style="color:#4b5563;font-size:13px"></span></div></div><main>` +
       `<p class="note">${esc(kst(res.ts))} ${res.single ? (res.unsaved ? '아직 저장하지 않은 지금 화면 설정' : '지금 설정') : '일괄 점검에서 자동 저장한 매체를 저장된 설정'} 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버와 다를 수 있는 매체(AJAX·tbody·접속 실패 등)는 '🖥️ 서버 확인 필요'로 표시해요. 그런 매체와 ⚠️·❌만 서버 명령어로 확인하고, 결과를 [서버 결과 붙여 넣기]에 넣으면 기사별로 자동 대조해요.</p>` +
       list.map(card).join('') + `</main></body></html>`;
   }
@@ -4240,9 +4328,10 @@ const FILLER_SRC = String(async function () {
     const sp = d.querySelector('[data-act="srv"]'); if (sp) sp.onclick = () => { d.body.classList.toggle('ps'); const t = d.querySelector('.paste textarea'); if (t) t.focus(); };
     const go = d.querySelector('[data-act="srvgo"]'); if (go) go.onclick = () => {
       const ta = d.querySelector('.paste textarea'), msg = d.querySelector('.pmsg'), cur = pvCur; if (!ta || !cur) return;
-      const L = parseSrvLog(ta.value), list = cur.res.items.filter(it => it.pv); let hit = 0;
-      for (const it of list) { if (!it.mid) continue; const r = srvCompare(it, L); if (r) { it.srv = r; hit++; metric('srv', it, r.st); if (r.st === 'ok' && it.pv && it.pv.status === 'ok') goldenAdd({ cid: it.cid, media: it.media, url: it.url, mid: it.mid, cms: (it.d && it.d.cms) || [], cur: it.cur }, '서버 대조 ✅'); } }
-      if (!hit) { msg.textContent = L.items.length || L.spAll.length ? '로그의 매체 번호(' + (L.spAll.join(', ') || [...new Set(L.items.map(x => x.media))].join(', ')) + ')가 이 미리보기에 없어요.' : '서버 결과 형식을 못 읽었어요. 명령어 결과를 처음부터 끝까지 붙여 넣어 주세요.'; return; }
+      const L = parseSrvLog(ta.value), list = cur.res.items.filter(it => it.pv); let hit = 0; const isLog = L.items.length || L.spAll.length, typed = {};
+      for (const it of list) { if (!it.mid && isLog) continue; const r = isLog ? srvCompare(it, L) : dataCompare(it, ta.value); if (r) srvFailLog(it, r).forEach(x => { typed[x.type] = (typed[x.type] || 0) + 1; }); if (r) { it.srv = r; hit++; metric('srv', it, r.st); if (r.st === 'ok' && it.pv && it.pv.status === 'ok') goldenAdd({ cid: it.cid, media: it.media, url: it.url, mid: it.mid, cms: (it.d && it.d.cms) || [], cur: it.cur }, r.src === 'data' ? '뉴스 > 데이터 ✅' : '서버 대조 ✅'); } }
+      cur.res.srvSum = Object.keys(typed).length ? 'PC ✅·서버 ❌ 유형: ' + Object.entries(typed).sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ' + n).join(' · ') + ' (누적 ' + ls.get(SFK, []).length + '건 — 수정기록 내보내기에 담김)' : '';
+ if (!hit) { msg.textContent = isLog ? '로그의 매체 번호(' + (L.spAll.join(', ') || [...new Set(L.items.map(x => x.media))].join(', ')) + ')가 이 미리보기에 없어요.' : '서버 로그도 아니고, 미리보기 기사 제목도 붙여 넣은 글자에서 못 찾았어요. 서버 명령어 결과나 \'뉴스 > 데이터\' 화면(전체 선택 → 복사)을 붙여 넣어 주세요.'; return; }
       ls.set(cur.res.single ? PVK : BK, cur.res); pvShow(cur.res, cur.doneN, cur.total);
     };
     if (closeFn) closeFn(d);
@@ -4664,7 +4753,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v116';
+const FILLER_VER = 'v118';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
@@ -4708,7 +4797,9 @@ const FILLER_LOADER = 'javascript:' + encodeURIComponent("(async()=>{const G='ht
   const out = document.getElementById('out'); if (!out) return;
   const h = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   new MutationObserver(() => {
-    const R = window.__lastR; if (!R || !R.best || !(R.fieldWarns || []).length || out.querySelector('#fw-panel') || !out.querySelector('.card')) return;
+    const R = window.__lastR; if (!R || !R.best || out.querySelector('#fw-panel') || !out.querySelector('.card')) return;
+    if (R.repeatAuto && !out.querySelector('#rc-line')) { const ln = document.createElement('div'); ln.id = 'rc-line'; ln.title = R.repeatAuto.reps.join('\n'); ln.style.cssText = 'margin:0 0 8px;padding:3px 8px;border-left:3px solid #22c55e;font-size:12px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'; ln.textContent = '✂️ 반복 문단 ' + R.repeatAuto.reps.length + '개 뺌 (추가 기사 ' + R.repeatAuto.held + '건까지 확인): ' + R.repeatAuto.reps.map(t => '"' + (t.length > 28 ? t.slice(0, 28) + '…' : t) + '"').join(', '); const c = out.querySelector('.card'); c.parentNode.insertBefore(ln, c); }
+    if (!(R.fieldWarns || []).length) return;
     const box = document.createElement('div'); box.id = 'fw-panel';
     box.innerHTML = R.fieldWarns.map((w, i) => `<div class="alert warn" style="margin-bottom:8px">
       <div style="display:flex;gap:8px;align-items:flex-start;justify-content:space-between"><div>⚠️ ${h(w.msg)}${w.applied ? ' <b style="color:#16a34a">✅ 결과에 반영함</b>' : ''}</div>
@@ -4920,7 +5011,7 @@ async function checkCrawlerMain(job, progress) {
   const artRows = (C.parsed || []).filter(p => p.type === 'article' && p.via === 'xpath');
   const gateRows = (C.parsed || []).filter(p => p.type === 'gate' && p.via === 'xpath');
   let links = []; const startErr = [];
-  let uaAlt = null, startXml = false, startText = '';
+  let uaAlt = null, startXml = false, startText = '', startFull = '';
   for (const su of starts) {
     let r = await api(su);
     if (r && UA_DENY.includes(r.status) && !uaAlt) {
@@ -4931,7 +5022,7 @@ async function checkCrawlerMain(job, progress) {
     if (/Vercel Security Checkpoint|Just a moment\.\.\.|cf-chl|challenge-platform|Attention Required! \| Cloudflare/i.test((r.text || '').slice(0, 20000)) && (r.status >= 400 || r.status === 202 || (r.text || '').length < 30000)) { startErr.push(`${su} 도우미 접속이 봇 차단 화면에 막혀 점검할 수 없습니다 (브라우저 확인 화면·응답 ${r.status || '-'}). 크롤러 서버는 들어갈 수도 있으니 '뉴스 > 데이터'에서 매핑을 먼저 보세요 → 잘 들어오면 그대로 두고, 크롤러도 안 들어오면 우회하지 말고 차단 대응 정책대로 보고·'차단' 꼬리표`); continue; }
     if (!r.ok || r.status !== 200) { startErr.push(`${su} 접속 실패 (${r.status || r.err || '응답 없음'})`); continue; }
     if (/xml|rss|atom/i.test(r.ct || '') || /^\s*(<\?xml|<rss[\s>]|<urlset[\s>]|<feed[\s>]|<sitemapindex[\s>])/i.test((r.text || '').slice(0, 400))) startXml = true;
-    if (!startText) startText = (r.text || '').slice(0, 300000);
+    if (!startText) { startText = (r.text || '').slice(0, 300000); startFull = r.text || ''; }
     let pages = [{ doc: docOf(r), base: r.final || su }];
     if (gateRows.length) {
       const g = [...new Set(gateRows.flatMap(gr => xp(pages[0].doc, gr.val).vals.map(v => abs(String(v).trim(), pages[0].base)).filter(Boolean)))].slice(0, 2);
@@ -4953,6 +5044,35 @@ async function checkCrawlerMain(job, progress) {
     else { startBad = true; add('시작 페이지·파싱 링크', 'bad', `${startNow} + ${parsedNow}`, startErr.length ? startErr.join(' / ') : '기사 링크가 0건 나옵니다 (사이트 구조·주소 변경 의심)', 'start'); }
   } else if (offHost.length > links.length / 2) { startBad = true; add('시작 페이지·파싱 링크', 'bad', `${startNow} + ${parsedNow}`, `링크 ${links.length}건 중 ${offHost.length}건이 허용 도메인(${C.domains.join(', ')})과 다릅니다 (예: ${offHost[0]})`, 'start'); }
   else add('시작 페이지·파싱 링크', 'ok', `${startNow} + ${parsedNow}`, `링크 ${links.length}건 · 첫 링크 ${links[0]}`, 'start');
+  // 파싱 링크 범위 검사 (RSS·Atom·사이트맵): 뽑힌 링크들의 게재일로 지금 범위가 며칠치인지 계산 → 크롤링 주기 2회분·최소 크롤링 분량(2일)보다 짧으면
+  //   피드에 더 있는 경우 저장된 XPath의 position() 숫자만 바꿔 제안 (누락기사 댓글의 '파싱링크 범위 증가')
+  let rangeFix = null;
+  if (!startBad && startXml && startFull && artRows.length === 1 && starts.length === 1) {
+    const f = parseFeed(startFull);
+    if (f && f.kind !== 'index') {
+      const dmap = new Map(f.entries.map(e => [String(e.link || '').trim(), e.date]));
+      const sel = links.map(l => dmap.get(l)).filter(Boolean), all = f.entries.map(e => e.date).filter(Boolean);
+      const cyc = parseFloat(C.cycle) || 1, need = Math.max(2 * cyc / 24, 2);
+      if (sel.length >= 3) {
+        const cover = (Math.max(...sel) - Math.min(...sel)) / DAY, row = rep.find(x => x.key === 'start');
+        const show = d => d >= 1 ? '약 ' + (Math.round(d * 10) / 10) + '일' : '약 ' + Math.max(1, Math.round(d * 24)) + '시간';
+        if (cover < need) {
+          const cur = artRows[0].val, m = cur.match(/position\(\)\s*<=\s*(\d+)|position\(\)\s*>\s*last\(\)\s*-\s*(\d+)/);
+          // 피드 전체를 최신순으로 놓고 need일이 담기는 건수 (오래된 게 위인 피드는 뒤집어서 셈)
+          const ds = f.entries.map(e => e.date), asc = /last\(\)/.test(cur), od = asc ? [...ds].reverse() : ds, newest = Math.max(...all);
+          let n = od.length, mn = Infinity; for (let i = 0; i < od.length; i++) { if (od[i]) mn = Math.min(mn, od[i]); if (newest - mn >= need * DAY) { n = i + 1; break; } }
+          const nice = [10, 20, 30, 40, 50, 60, 80, 100, 150, 200, 300], cn = m ? +(m[1] || m[2]) : null;
+          let N = nice.find(x => x >= n) || n; N = Math.min(N, Math.max(od.length, n));
+          const feedCover = all.length >= 2 ? (newest - Math.min(...all)) / DAY : 0;
+          if (cn && N > cn) {
+            const to = m[1] ? cur.replace(/position\(\)\s*<=\s*\d+/, `position()<=${N}`).replace(/position\(\)\s*>\s*(\d+)\s+and\s+position\(\)\s*<=\s*(\d+)/, (z, k) => `position()>${k} and position()<=${+k + N}`) : cur.replace(/position\(\)\s*>\s*last\(\)\s*-\s*\d+/, `position()>last()-${N}`);
+            if (to !== cur) rangeFix = { from: cur, to, why: `지금 범위가 ${show(cover)}치(${links.length}건)라 크롤링 주기 2회분·최소 크롤링 분량 ${need >= 2.01 ? show(need) : '2일'}보다 짧아 누락될 수 있습니다 → ${cn}건을 ${N}건으로 (피드 전체는 ${show(feedCover)}치)` };
+          }
+          if (!rangeFix && row) { row.status = row.status === 'ok' ? 'warn' : row.status; row.detail += ` · 범위가 ${show(cover)}치로 짧습니다 (권장 ${need >= 2.01 ? show(need) : '2일'} 이상)${cn ? '' : ''}${feedCover < need ? ` · 피드 자체에 ${show(feedCover)}치뿐이라 더 늘릴 수 없음 → 크롤링 주기를 짧게 하거나 다른 목록 검토` : ''}`; }
+        } else if (row) row.detail += ` · 범위 ${show(cover)}치`;
+      }
+    }
+  }
 
   // 2) 기사 샘플 (링크가 없으면 새 분석의 기사로 확인)
   let R = null;
@@ -5028,7 +5148,7 @@ async function checkCrawlerMain(job, progress) {
   }
   if (C.minCrawlDays !== undefined && String(C.minCrawlDays) !== '2') {
     ch.minCrawlDays = '2'; add('최소 크롤링 분량', 'fixed', String(C.minCrawlDays || '비어 있음'), '기본값 2일로 맞춥니다.', 'mindays');
-    fixedNames.push('최소 크롤링 분량 2일 변경');
+    fixedNames.push('최소 크롤링 분량 2일 변경'); memoLines.push('- 최소 크롤링 분량 2일');
   }
   const contentRows = (C.fields || []).filter(f => String(f.type) === '5' && f.via === 'xpath');
   const cleanCand = samples.length && contentRows.length && (!C.ajaxArticle || hsOn) && (rep.find(x => x.key === undefined && x.item === 'content') || {}).status === 'ok';
@@ -5173,6 +5293,11 @@ async function checkCrawlerMain(job, progress) {
     if (miss.length) { ch.domains = miss; memoLines.push(`- 허용 도메인 추가: ${miss.join(', ')}`); fixedNames.push('허용 도메인 추가'); }
   }
   // 비어 있던 크롤러를 새로 채우면 신규 크롤러 → 크롤링 주기 1시간 고정 (일괄 등록 포함, 화면 기본값 3시간이 남지 않게)
+  if (rangeFix && !ch.start) {
+    ch.parsedVal = { from: rangeFix.from, to: rangeFix.to };
+    const r = rep.find(x => x.key === 'start'); if (r) { r.status = 'fixed'; r.detail += ' · ' + rangeFix.why; }
+    memoLines.push('- 파싱 링크 범위: ' + rangeFix.why); fixedNames.push('파싱링크 범위 증가');
+  }
   if (memoLines.length && !(C.startUrls || []).length && !String(C.urlPattern || '').trim() && !(C.fields || []).length && String(C.cycle || '') !== '1') ch.cycle = '1';
   if (memoLines.length) {
     // 비어 있던 크롤러를 채운 것이면 신규 등록 양식, 아니면 고친 핵심 항목만 (XPath 값은 적지 않음)
@@ -5209,6 +5334,7 @@ async function checkCrawlerMain(job, progress) {
       if (!ch.fields.some(f => String(f.code) === String(code))) ch.fields.push({ code: +code, name: FIELD_LABEL[code] || ('추출정보 ' + code), vals: fixed });
       add(FIELD_LABEL[code] || ('추출정보 ' + code), 'bad', vals.find((v, i) => v !== fixed[i]).slice(0, 120), 'XPath 글자("…") 안에 "|"·"/@"·"//"가 있어 크롤러 서버에서 "XPath error: Unfinished literal"이 납니다 (크롤러가 그 자리에서 XPath를 잘라 읽음). 그 앞뒤 중 긴 조각만 남긴 값으로 고쳤습니다.');
     } }
+  if (R && R.repeatAuto && out.changes && (out.changes.fields || []).some(f => (f.vals || []).includes(R.repeatAuto.to))) out.repeatCut = R.repeatAuto.reps;
   out.R = R;
   return out;
 }
