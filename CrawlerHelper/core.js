@@ -1,4 +1,4 @@
-/* rules-version: 131 */
+/* rules-version: 132 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -4549,11 +4549,18 @@ const FILLER_SRC = String(async function () {
   };
   function batchHome() {
     clearBtns(); P.style.width = 'min(640px,94vw)';
-    const pageIds = onEdit ? [] : [...new Set([...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => (a.href.match(/\/edit\/(\d+)/) || [])[1]).filter(Boolean))];
+    // 미디어 목록의 크롤러 칸: '+'(아직 크롤러 설정이 없는 신규)와 연필 아이콘(이미 등록된 크롤러)을 나눠 고를 수 있게 한다
+    const pageLinks = onEdit ? [] : [...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => ({ id: (a.href.match(/\/edit\/(\d+)/) || [])[1], plus: a.textContent.trim() === '+' })).filter(x => x.id);
+    const uniqIds = a => [...new Set(a.map(x => x.id))], pageNew = uniqIds(pageLinks.filter(x => x.plus)), pageReg = uniqIds(pageLinks.filter(x => !x.plus)).filter(id => !pageNew.includes(id));
+    let pkSel = 'new'; const pickKind = () => pageNew.length && pageReg.length ? pkSel : 'all'; // 섞여 있으면 매번 '신규만'으로 시작
+    const idsOfKind = k => k === 'new' ? pageNew : k === 'reg' ? pageReg : uniqIds(pageLinks);
+    const pageIds = idsOfKind(pickKind());
     say('<b>📚 여러 크롤러 일괄 점검</b><div style="opacity:.8;margin:4px 0">크롤러 설정 페이지를 하나씩 읽어 도우미로 점검만 합니다. 수정·저장은 하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div>' +
-      '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (미디어 화면의 기자뉴스 검색 → 솔루션)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">크롤러 관리자 메모에 이 글자가 있으면 빼기 (쉼표로 여러 개)</div><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"><div style="margin:8px 0 2px">최종 기사가 이 기간 넘게 없으면 빼기 <span style="opacity:.7">(도우미가 사이트에서 확인한 최종 기사 기준)</span></div><select class="fold" style="background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:3px"><option value="">사용 안 함</option></select></details>');
+      (pageNew.length && pageReg.length ? '<div class="pk" style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 6px"></div>' : '') + '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (미디어 화면의 기자뉴스 검색 → 솔루션)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">크롤러 관리자 메모에 이 글자가 있으면 빼기 (쉼표로 여러 개)</div><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"><div style="margin:8px 0 2px">최종 기사가 이 기간 넘게 없으면 빼기 <span style="opacity:.7">(도우미가 사이트에서 확인한 최종 기사 기준)</span></div><select class="fold" style="background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:3px"><option value="">사용 안 함</option></select></details>');
     const ta = P.querySelector('.ids'), cnt = P.querySelector('.cnt'); ta.value = pageIds.join('\n');
-    const upd = () => { const n = idsFrom(ta.value).length; cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageIds.length ? ' (이 화면의 크롤러 설정 링크 ' + pageIds.length + '개를 넣었어요)' : ''); };
+    const KL = { new: '＋ 신규(미등록)만', reg: '등록된 크롤러만', all: '전부' };
+    const upd = () => { const n = idsFrom(ta.value).length, k = pickKind(); cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageLinks.length ? ' (이 화면의 크롤러 설정 링크' + (pageNew.length && pageReg.length ? ' 중 ' + KL[k] : '') + ' ' + idsOfKind(k).length + '개를 넣었어요)' : ''); };
+    { const pk = P.querySelector('.pk'); if (pk) { const draw = () => { pk.innerHTML = ''; [['new', pageNew.length], ['reg', pageReg.length], ['all', uniqIds(pageLinks).length]].forEach(([k, n]) => { const b = document.createElement('button'); b.type = 'button'; const on = pickKind() === k; b.textContent = (on ? '● ' : '○ ') + KL[k] + ' ' + n; b.style.cssText = 'cursor:pointer;border-radius:999px;padding:3px 10px;font-size:12px;border:1px solid ' + (on ? '#60a5fa' : '#4b5563') + ';background:' + (on ? '#1e3a8a' : 'transparent') + ';color:#f9fafb'; b.onclick = () => { pkSel = k; ta.value = idsOfKind(k).join('\n'); draw(); upd(); }; pk.appendChild(b); }); }; draw(); } }
     ta.oninput = upd; upd();
     { const f = fltOf(), box = (sel, arr, key) => { const el = P.querySelector(sel); arr.forEach(([v, lb]) => { const L = document.createElement('label'); L.style.cssText = 'cursor:pointer;white-space:nowrap'; const c = document.createElement('input'); c.type = 'checkbox'; c.checked = (f[key] || []).includes(v); c.onchange = () => { const g = fltOf(); g[key] = (g[key] || []).filter(x => x !== v).concat(c.checked ? [v] : []); ls.set(FK, g); P.querySelector('.fsum').textContent = fltSum(g); }; L.append(c, ' ' + lb); el.appendChild(L); }); };
       box('.fcyc', CYC, 'cyc'); box('.fsol', msol().concat([NOSOL]).map(n => [n, n]), 'noSol');
@@ -4823,7 +4830,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v120';
+const FILLER_VER = 'v121';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
