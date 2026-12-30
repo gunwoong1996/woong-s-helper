@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 140 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 141 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -306,7 +306,7 @@ const FILLER_SRC = String(async function () {
       Object.keys({ ...b.v, ...now }).forEach(k => { const h = (b.v[k] || '').trim(), u = (now[k] || '').trim(); if (h !== u) diffs.push({ item: k, helper: h, saved: u }); });
       // 같은 📌 채우기에서 여러 번 저장하면(저장 → 데이터 확인 → author 추가 → 다시 저장) 기록을 새로 쌓지 않고 그 기록을 최신 상태로 고친다
       const log = ls.get(LOGK, []), filled = new Date(b.ts + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
-      const rec = { crawler: CID, media: b.media || mediaHost, filled, saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs, fillTs: b.ts, savedTs: Date.now(), cms: b.cms || [] };
+      const rec = { crawler: CID, media: b.media || mediaHost, filled, saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs, fillTs: b.ts, savedTs: Date.now(), cms: b.cms || [], v: xsnap(now) };
       const i = log.findIndex(r => r.crawler === CID && r.fillTs === b.ts);
       if (i >= 0) { rec.saves = (log[i].saves || 1) + 1; log[i] = rec; } else log.push(rec);
       ls.set(LOGK, log.slice(-1000));
@@ -352,6 +352,9 @@ const FILLER_SRC = String(async function () {
   }
   // ---- ⑤ 정답 사례: 사람이 고쳐 저장하고 서버 대조까지 ✅인 설정 (이 브라우저 'woong_golden', 최근 500곳) ----
   const GK = 'woong_golden';
+  // 저장한 설정 중 학습에 쓰는 값만 (아침 자동 학습이 '그대로 저장' 정답 추정·고친 값 비교에 씀)
+  const XSNAP = ['필드 입력방식', '시작 페이지', 'Gate URL', 'Gate 페이지', '{categ}', '파싱 링크', '기사 고유키', '비교 제외키', 'AJAX(Article)', 'AJAX(StartUrl)', 'AJAX(Gate)', 'title', 'author', 'inserted', 'content', 'category', 'email', 'email(cf)', 'nocontent'];
+  const xsnap = o => { const r = {}; XSNAP.forEach(k => { const v = String((o || {})[k] || '').trim(); if (v && v !== '~') r[k] = v; }); return r; };
   const goldenAdd = (g, why) => { if (!g || !g.cid || !g.cur || !(g.cur.fields || []).length) return false; const L = ls.get(GK, []).filter(x => x.cid !== g.cid); L.push({ cid: g.cid, media: g.media || '', url: g.url || '', mid: g.mid || '', cms: g.cms || [], fields: g.cur.fields, parsed: g.cur.parsed || [], start: g.cur.urlPattern || (g.cur.startUrls || [])[0] || '', why: why || '', ts: Date.now() }); ls.set(GK, L.slice(-500)); return true; };
   const goldenOf = () => ls.get(GK, []).slice(-150).map(g => ({ cid: g.cid, media: g.media, cms: g.cms, fields: g.fields }));
   // ---- ④ 장애 꼬리표 추천: 점검 결과에서 원인이 분명한 것만 (체크는 사람이 버튼으로, 저장도 사람이) ----
@@ -409,13 +412,16 @@ const FILLER_SRC = String(async function () {
   function learnAuto() {
     try {
       if (ls.get(LAK, 0) >= learnCut()) return;
-      const b = learnBundle(); if (!b.n) { ls.set(LAK, Date.now()); return; }
+      // 전날(지난 저장 뒤) 작업 전부: 수정 기록 원본(값 그대로 저장·일괄 자동 저장·저장 후 수정 포함, 저장한 값 v), 정답 사례 전부(👍·미리보기·서버 대조, why), 🙋, 서버에서만 실패
+      const b = learnBundle(), since = b.since, tOf = e => e.savedTs || kstTs(e.saved) || e.fillTs || 0;
+      const log = ls.get(LOGK, []).filter(e => tOf(e) > since), gold = ls.get(GK, []).filter(g => (g.ts || 0) > since), srv = ls.get(SFK, []).filter(x => (x.ts || 0) > since);
+      if (!b.n && !log.length && !gold.length && !srv.length) { ls.set(LAK, Date.now()); return; }
       const now = Date.now(), at = new Date(now + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
-      const text = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 (📌 ${VER}) · 오후 5시 자동 저장\n@@woong-learn@@` + JSON.stringify({ v: 1, at, ver: VER, auto: true, fixes: b.fixes, ok: b.ok, miss: b.miss });
+      const text = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 · 수정 기록 ${log.length}건 · 정답 사례 ${gold.length}건 · 서버만 실패 ${srv.length}건 (📌 ${VER}) · 오후 5시 자동 저장\n@@woong-learn@@` + JSON.stringify({ v: 2, at, ver: VER, auto: true, since, fixes: b.fixes, ok: b.ok, miss: b.miss, log, golden: gold, srvFail: srv });
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); a.download = '도우미_학습묶음_' + at.replace(/[-:]/g, '').replace(' ', '_') + '.txt';
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
       ls.set(LSK, now); ls.set(LAK, now); learnRefresh();
-      alertLine('⏰ 오늘 학습 거리 ' + b.n + '건을 다운로드 폴더에 저장했어요 (' + a.download + ') — 내일 아침 8시 30분에 자동으로 학습해요.');
+      alertLine('⏰ 오늘 작업 기록(수정 기록 ' + log.length + '건 · 정답 사례 ' + gold.length + '건 · 🙋 ' + b.miss.length + '건)을 다운로드 폴더에 저장했어요 (' + a.download + ') — 내일 아침 8시 30분에 자동으로 학습해요.');
     } catch (e) { }
   }
   // 📌 창이 열려 있으면 다음 오후 5시에 한 번 더 확인 (12시간 안일 때만)
@@ -733,7 +739,7 @@ const FILLER_SRC = String(async function () {
         const bk = ls.get('woong_batch_backup', []); bk.push({ cid: it.cid, media: it.media, ts: it.saved, before: r.before, after: r.after }); ls.set('woong_batch_backup', bk.slice(-200));
         const b = flat(r.before), a = flat(r.after), diffs = Object.keys({ ...b, ...a }).filter(k => (b[k] || '').trim() !== (a[k] || '').trim()).map(k => ({ item: k, helper: (a[k] || '').trim(), saved: (a[k] || '').trim(), before: (b[k] || '').trim() }));
         const lg = ls.get(LOGK, []), t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
-        lg.push({ crawler: it.cid, media: it.media, filled: t, saved: t, kind: '일괄 자동 저장', ver: VER, same: true, diffs, fillTs: it.saved, cms: (it.d && it.d.cms) || [] }); ls.set(LOGK, lg.slice(-1000));
+        lg.push({ crawler: it.cid, media: it.media, filled: t, saved: t, kind: '일괄 자동 저장', ver: VER, same: true, diffs, fillTs: it.saved, savedTs: it.saved, cms: (it.d && it.d.cms) || [], v: xsnap(a) }); ls.set(LOGK, lg.slice(-1000));
         // 일괄 저장 값을 이 크롤러의 '도우미 값'으로 기억 → 나중에 이 설정 페이지에서 📌를 열고 사람이 고쳐 저장하면 '일괄 저장 후 수정'으로 차이가 남는다
         //   (지금까지는 일괄 저장 기록이 늘 '같음'이라, 저장 뒤 사람이 고친 오류(예: 통영인뉴스 category //button[@class="login_btn"])가 기록에 안 보였음)
         { const all = ls.get(BASEK, {}); all[it.cid] = { ts: it.saved + 1, kind: '일괄 저장 후 수정', media: it.media, v: a, cms: (it.d && it.d.cms) || [] }; const ids = Object.keys(all).sort((x, y) => all[y].ts - all[x].ts); ids.slice(300).forEach(k => delete all[k]); ls.set(BASEK, all); }
@@ -1488,5 +1494,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v126';
+const FILLER_VER = 'v127';
 const FILLER_BOOKMARKLET = 0;
