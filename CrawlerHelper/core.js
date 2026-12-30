@@ -1,4 +1,4 @@
-/* rules-version: 138 */
+/* rules-version: 139 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -3926,7 +3926,7 @@ const FILLER_SRC = String(async function () {
   let P = document.getElementById('woong-panel'); if (P) P.remove();
   P = document.createElement('div'); P.id = 'woong-panel';
   P.style.cssText = 'position:fixed;top:12px;right:12px;z-index:2147483647;width:360px;max-height:80vh;overflow:auto;background:#1f2937;color:#f9fafb;border:2px solid #22c55e;border-radius:10px;padding:12px 14px;font:13px/1.55 sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);text-align:left';
-  P.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🛠️ 크롤러 도우미 ' + VER + '</b><span class="x" style="cursor:pointer;padding:0 4px">✕</span></div><div class="qbar"></div><div class="msg"></div><div class="btns" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div class="links" style="margin-top:6px;font-size:12px"></div><div class="foot"></div><div class="logbar" style="margin-top:8px;border-top:1px solid #374151;padding-top:5px;font-size:11px;opacity:.75"></div>';
+  P.innerHTML = '<div class="hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>🛠️ 크롤러 도우미 ' + VER + '</b><span class="x" style="cursor:pointer;padding:0 4px">✕</span></div><div class="qbar"></div><div class="msg"></div><div class="btns" style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"></div><div class="links" style="margin-top:6px;font-size:12px"></div><div class="foot"></div><div class="logbar" style="margin-top:8px;border-top:1px solid #374151;padding-top:5px;font-size:11px;opacity:.75"></div>';
   document.body.appendChild(P);
   P.querySelector('.x').onclick = () => P.remove();
   // ---- 서버 확인 명령어: 저장한 뒤 IDC 서버 ~/crawler 에서 붙여 넣어 실행 (도우미가 서버에 접속하지는 않음) ----
@@ -3947,7 +3947,14 @@ const FILLER_SRC = String(async function () {
     }
   }
   const say = h => { P.querySelector('.msg').innerHTML = h; const L = P.querySelector('.pvline'); if (L) L.remove(); }; // 새 결과가 나오면 지난 미리보기 상태 줄은 지운다
-  const clearBtns = () => { P.querySelector('.btns').innerHTML = ''; P.querySelector('.links').innerHTML = ''; };
+  // 화면 모양: 일괄 점검 첫 화면만 개편안 A(어두운 카드·접기 정리형)로 입히고, 다른 화면으로 넘어가면(clearBtns) 원래대로
+  const PSTYLE = P.style.cssText, HDSTYLE = P.querySelector('.hd').style.cssText;
+  const skinA = () => { const w = P.style.width; P.dataset.skin = 'a';
+    P.style.cssText = PSTYLE + ';background:#151a20;color:#eef1f4;border:1px solid #2a323b;border-radius:16px;padding:12px 22px 14px;box-shadow:0 24px 60px rgba(0,0,0,.5);font:14px/1.5 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;color-scheme:dark'; P.style.width = w;
+    P.querySelector('.hd').style.cssText = HDSTYLE + ';margin:0 -10px 0 0;padding:0 0 10px;border-bottom:1px solid #242c35;font-size:13px;color:#b6c0ca';
+    P.querySelector('.btns').style.display = 'none'; P.querySelector('.links').style.display = 'none'; P.querySelector('.logbar').style.borderTopColor = '#242c35'; };
+  const skinOff = () => { if (!P.dataset.skin) return; const w = P.style.width; P.style.cssText = PSTYLE; P.style.width = w; delete P.dataset.skin; P.querySelector('.hd').style.cssText = HDSTYLE; P.querySelector('.btns').style.display = 'flex'; P.querySelector('.links').style.display = ''; P.querySelector('.logbar').style.borderTopColor = ''; };
+  const clearBtns = () => { skinOff(); P.querySelector('.btns').innerHTML = ''; P.querySelector('.links').innerHTML = ''; };
   // 버튼: 주 버튼은 한 줄 전체 폭, 나머지는 같은 높이 / 덜 쓰는 동작은 작은 글자 링크(link)
   const btn = (label, fn, primary) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.style.cssText = 'min-height:34px;padding:6px 12px;border-radius:7px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (primary ? 'flex:1 1 100%;font-size:14px;background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); b.onclick = fn; P.querySelector('.btns').appendChild(b); return b; };
   const link = (label, fn) => { const L = P.querySelector('.links'); if (L.children.length) L.appendChild(document.createTextNode(' · ')); const a = document.createElement('a'); a.href = 'javascript:void(0)'; a.textContent = label; a.style.cssText = 'color:#86efac;text-decoration:underline;cursor:pointer'; a.onclick = e => { e.preventDefault(); fn(); }; L.appendChild(a); return a; };
@@ -4822,45 +4829,102 @@ const FILLER_SRC = String(async function () {
     if (rows.length) btn('⬇ 같은 파일 다시 받기', save); home();
   }
   // 일괄 점검 첫 화면의 설정 CSV 칸: 한 번에 몇 곳 · 이미 뽑은 것 건너뛰기
-  const setBox = ta => {
+  // ---- 일괄 점검 첫 화면 (개편안 A · 접기 정리형) ----
+  const UI = {
+    sub: '#a3afba', line: '#262e37', green: '#7fd8ae',
+    field: 'box-sizing:border-box;font:inherit;color:#eef1f4;background:#0f1317;border:1px solid #2e3741;border-radius:9px',
+    btn2: 'font:inherit;font-weight:600;color:#eef1f4;background:#2b343e;border:1px solid #3b4652;border-radius:9px;cursor:pointer',
+    chev: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none;transition:transform .15s"><path d="M4 6l4 4 4-4"/></svg>',
+    chip: on => 'height:32px;padding:0 12px;font:inherit;font-size:13px;border-radius:8px;cursor:pointer;color:' + (on ? '#a5ecca' : '#c3ccd5') + ';background:' + (on ? '#1d3a2f' : '#1c232b') + ';border:1px solid ' + (on ? '#3a7a5d' : '#303a45'),
+    row: (cls, title, right) => '<button type="button" class="' + cls + '" aria-expanded="false" style="width:100%;min-height:48px;padding:0;display:flex;align-items:center;gap:12px;font:inherit;text-align:left;color:#eef1f4;background:none;border:0;cursor:pointer"><span style="font-weight:600;flex:none">' + title + '</span>' + right + '<span class="cv" style="display:flex;color:#93a0ad">' + '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="transition:transform .15s"><path d="M4 6l4 4 4-4"/></svg></span></button>'
+  };
+  // 접는 줄: 머리를 누르면 아래 칸이 열리고 닫힘 (열림 상태는 기억하지 않음 — 매번 닫힌 채로 시작)
+  const foldRow = (head, body) => { head.onclick = () => { const open = body.style.display === 'none'; body.style.display = open ? 'flex' : 'none'; head.setAttribute('aria-expanded', String(open)); const sv = head.querySelector('.cv svg'); if (sv) sv.style.transform = open ? 'rotate(180deg)' : ''; }; };
+  // 📄 설정 CSV 추출 (도우미 학습용 · 읽기만): 접는 줄 안에 들어감
+  const setBox = (ta, body) => {
     const o = setOpt(), D = ls.get(SDK, {}), cnt = Object.keys(D).length, onList = /^\/admin\/crawler\/media/.test(location.pathname);
-    const b = document.createElement('div'); b.className = 'setcsv'; b.style.cssText = 'margin-top:8px;border:1px solid #374151;border-radius:6px;padding:8px';
-    b.innerHTML = '<b>📄 설정 CSV 추출</b> <span style="opacity:.75">(도우미 학습용 · 읽기만 함)</span><div style="margin:6px 0;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center"><label>한 번에 <input class="sn" type="number" min="1" max="2000" value="' + (+o.n || 100) + '" style="width:72px;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"> 곳</label><label style="cursor:pointer"><input class="sa" type="checkbox"' + (o.again ? ' checked' : '') + '> 이미 뽑은 것도 포함</label></div><div style="opacity:.75">이미 뽑은 매체 <b>' + cnt + '</b>곳' + (cnt ? ' · 뽑은 뒤 설정을 고친 매체는 다시 나와요 · <a href="javascript:void(0)" class="sc" style="color:#86efac">기록 지우기</a>' : '') + '</div><div class="sb" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"></div>';
-    const keep = () => { const n = Math.max(1, Math.min(2000, Math.round(+b.querySelector('.sn').value) || 100)); ls.set(SNK, { n, again: b.querySelector('.sa').checked }); };
-    b.querySelector('.sn').onchange = keep; b.querySelector('.sa').onchange = keep;
-    const sc = b.querySelector('.sc'); let arm = 0; if (sc) sc.onclick = e => { e.preventDefault(); if (Date.now() - arm > 4000) { arm = Date.now(); sc.textContent = '한 번 더 누르면 ' + cnt + '곳 기록 지움'; return; } ls.set(SDK, {}); batchHome(); };
-    const add = (t, f, main) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = t; x.style.cssText = 'min-height:32px;padding:5px 12px;border-radius:7px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (main ? 'background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); x.onclick = () => { keep(); f(); }; b.querySelector('.sb').appendChild(x); };
+    body.innerHTML = '<div style="color:' + UI.sub + '">도우미 학습용이에요. 설정을 읽기만 해요.' + (cnt ? ' 뽑은 뒤 설정을 고친 매체는 다시 나와요.' : '') + '</div>' +
+      '<div style="display:flex;align-items:center;gap:10px 24px;flex-wrap:wrap"><div style="display:flex;align-items:center;gap:8px;white-space:nowrap"><label>한 번에</label><input class="sn" type="number" min="1" max="2000" value="' + (+o.n || 100) + '" style="width:84px;height:38px;padding:0 10px;' + UI.field + '"><span>곳</span></div>' +
+      '<label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input class="sa" type="checkbox"' + (o.again ? ' checked' : '') + ' style="width:16px;height:16px;margin:0;accent-color:#43b883">이미 뽑은 것도 포함</label>' +
+      (cnt ? '<a href="javascript:void(0)" class="sc" style="margin-left:auto;font-size:12.5px;color:' + UI.sub + ';text-decoration:underline">뽑은 기록 지우기</a>' : '') + '</div>' +
+      '<div class="sb" style="display:grid;grid-template-columns:repeat(' + (onList ? 2 : 1) + ',minmax(0,1fr));gap:8px"></div>';
+    const keep = () => { const n = Math.max(1, Math.min(2000, Math.round(+body.querySelector('.sn').value) || 100)); ls.set(SNK, { n, again: body.querySelector('.sa').checked }); };
+    body.querySelector('.sn').onchange = keep; body.querySelector('.sa').onchange = keep;
+    const sc = body.querySelector('.sc'); let arm = 0; if (sc) sc.onclick = e => { e.preventDefault(); if (Date.now() - arm > 4000) { arm = Date.now(); sc.textContent = '한 번 더 누르면 ' + cnt + '곳 기록 지움'; return; } ls.set(SDK, {}); batchHome(); };
+    const add = (t, f, main) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = t; x.style.cssText = 'height:40px;' + UI.btn2 + (main ? '' : ';background:none'); x.onclick = () => { keep(); f(); }; body.querySelector('.sb').appendChild(x); };
     if (onList) add('이 검색 결과에서 뽑기', () => exportSet(null), true);
     add('위 칸의 번호로 뽑기', () => exportSet(idsFrom(ta.value)), !onList);
-    P.querySelector('.msg').appendChild(b);
+    return cnt;
   };
   function batchHome() {
-    clearBtns(); P.style.width = 'min(640px,94vw)';
+    clearBtns(); P.style.width = 'min(640px,94vw)'; skinA();
+    const onList = /^\/admin\/crawler\/media/.test(location.pathname) && !!document.getElementById('srchoptSubmit');
     // 미디어 목록의 크롤러 칸: '+'(아직 크롤러 설정이 없는 신규)와 연필 아이콘(이미 등록된 크롤러)을 나눠 고를 수 있게 한다
     const pageLinks = onEdit ? [] : [...document.querySelectorAll('a[href*="/admin/crawler/edit/"]')].map(a => ({ id: (a.href.match(/\/edit\/(\d+)/) || [])[1], plus: a.textContent.trim() === '+' })).filter(x => x.id);
     const uniqIds = a => [...new Set(a.map(x => x.id))], pageNew = uniqIds(pageLinks.filter(x => x.plus)), pageReg = uniqIds(pageLinks.filter(x => !x.plus)).filter(id => !pageNew.includes(id));
     let pkSel = 'new'; const pickKind = () => pageNew.length && pageReg.length ? pkSel : 'all'; // 섞여 있으면 매번 '신규만'으로 시작
     const idsOfKind = k => k === 'new' ? pageNew : k === 'reg' ? pageReg : uniqIds(pageLinks);
     const pageIds = idsOfKind(pickKind());
-    say('<b>📚 여러 크롤러 일괄 점검</b><div style="opacity:.8;margin:4px 0">크롤러 설정 페이지를 하나씩 읽어 도우미로 점검만 합니다. 수정·저장은 하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div>' +
-      (pageNew.length && pageReg.length ? '<div class="pk" style="display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 6px"></div>' : '') + '<textarea class="ids" rows="5" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요"></textarea><div class="cnt" style="opacity:.8"></div>' + '<details class="flt" style="margin-top:6px;border:1px solid #374151;border-radius:6px;padding:4px 8px"><summary style="cursor:pointer">⚙️ 거르기 <span class="fsum" style="color:#86efac"></span></summary><div style="margin:6px 0 2px">주기 (체크한 주기만 점검 · 아무것도 안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">솔루션 빼기 (미디어 화면의 기자뉴스 검색 → 솔루션)</div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:4px 10px"></div><div style="margin:8px 0 2px">크롤러 관리자 메모에 이 글자가 있으면 빼기 (쉼표로 여러 개)</div><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"><div style="margin:8px 0 2px">최종 기사가 이 기간 넘게 없으면 빼기 <span style="opacity:.7">(도우미가 사이트에서 확인한 최종 기사 기준)</span></div><select class="fold" style="background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:3px"><option value="">사용 안 함</option></select></details>');
-    const ta = P.querySelector('.ids'), cnt = P.querySelector('.cnt'); ta.value = pageIds.join('\n');
-    const KL = { new: '＋ 신규(미등록)만', reg: '등록된 크롤러만', all: '전부' };
-    const upd = () => { const n = idsFrom(ta.value).length, k = pickKind(); cnt.textContent = '크롤러 ' + n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageLinks.length ? ' (이 화면의 크롤러 설정 링크' + (pageNew.length && pageReg.length ? ' 중 ' + KL[k] : '') + ' ' + idsOfKind(k).length + '개를 넣었어요)' : ''); };
-    { const pk = P.querySelector('.pk'); if (pk) { const draw = () => { pk.innerHTML = ''; [['new', pageNew.length], ['reg', pageReg.length], ['all', uniqIds(pageLinks).length]].forEach(([k, n]) => { const b = document.createElement('button'); b.type = 'button'; const on = pickKind() === k; b.textContent = (on ? '● ' : '○ ') + KL[k] + ' ' + n; b.style.cssText = 'cursor:pointer;border-radius:999px;padding:3px 10px;font-size:12px;border:1px solid ' + (on ? '#60a5fa' : '#4b5563') + ';background:' + (on ? '#1e3a8a' : 'transparent') + ';color:#f9fafb'; b.onclick = () => { pkSel = k; ta.value = idsOfKind(k).join('\n'); draw(); upd(); }; pk.appendChild(b); }); }; draw(); } }
+    const last = ls.get(BK, null), hasLast = !!(last && last.items && last.items.length), G = ls.get(GK, []);
+    const fb = (cls, t, extra) => '<button type="button" class="' + cls + '" style="height:36px;padding:0 8px;font:inherit;font-size:13px;color:#b6c0ca;background:none;border:0;border-radius:8px;cursor:pointer' + (extra || '') + '">' + t + '</button>';
+    say('<div style="display:flex;flex-direction:column;gap:18px;padding-top:18px">' +
+      '<div><div style="font-size:21px;font-weight:700;letter-spacing:-.02em;line-height:1.3">여러 크롤러 일괄 점검</div><div style="margin-top:4px;font-size:13px;color:' + UI.sub + '">점검만 하고 저장하지 않아요. 한 번에 100개까지, 매체 사이에 잠깐씩 쉬어요.</div></div>' +
+      (onList ? '<div style="display:flex;align-items:center;gap:14px;padding:14px 14px 14px 18px;background:#1c232b;border-radius:12px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#e8c26a" stroke-width="1.6" stroke-linecap="round" style="flex:none"><circle cx="11" cy="11" r="4"/><path d="M11 2v2M11 18v2M2 11h2M18 11h2M4.6 4.6L6 6M16 16l1.4 1.4M4.6 17.4L6 16M16 6l1.4-1.4"/></svg>' +
+        '<div style="flex:1;min-width:0"><div style="font-weight:600">오늘 점검 한 번에</div><div style="font-size:12.5px;color:' + UI.sub + '">장애, 기사 수 감소, 2주 기사 없음</div></div><button type="button" class="today" style="flex:none;height:38px;padding:0 16px;font-size:13px;' + UI.btn2 + '">모아서 바로 점검</button></div>' : '') +
+      '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><label style="font-weight:600">점검할 크롤러</label>' +
+        (onList ? '<button type="button" class="pretg" style="height:32px;padding:0 4px;display:flex;align-items:center;gap:6px;font:inherit;font-size:13px;color:' + UI.green + ';background:none;border:0;cursor:pointer">이상 크롤러 불러오기 <span class="cv" style="display:flex">' + UI.chev + '</span></button>' : '') + '</div>' +
+        (onList ? '<div class="premenu" style="display:none;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px"></div>' : '') +
+        (pageNew.length && pageReg.length ? '<div class="pk" style="display:flex;gap:6px;flex-wrap:wrap"></div>' : '') +
+        '<textarea class="ids" rows="4" placeholder="크롤러 번호나 설정 페이지 주소를 줄마다 붙여 넣으세요" style="width:100%;padding:12px 14px;resize:vertical;font:13px/1.6 Consolas,monospace;' + UI.field + ';border-radius:10px"></textarea>' +
+        '<div class="cnt" style="font-size:12.5px;color:' + UI.sub + '"></div>' +
+      '</div>' +
+      '<div style="border-top:1px solid ' + UI.line + ';border-bottom:1px solid ' + UI.line + '">' +
+        UI.row('fhead', '거르기', '<span class="fsum" style="flex:1;min-width:0;font-size:13px;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></span>') +
+        '<div class="fbody" style="display:none;padding:4px 0 18px;flex-direction:column;gap:14px;font-size:13px">' +
+          '<div style="display:flex;flex-direction:column;gap:8px"><div style="color:' + UI.sub + '">점검할 주기 (안 고르면 전체)</div><div class="fcyc" style="display:flex;flex-wrap:wrap;gap:6px"></div></div>' +
+          '<div style="display:flex;flex-direction:column;gap:8px"><div style="color:' + UI.sub + '">뺄 솔루션 <span style="opacity:.8">(미디어 화면의 기자뉴스 검색 → 솔루션)</span></div><div class="fsol" style="display:flex;flex-wrap:wrap;gap:6px"></div></div>' +
+          '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">' +
+            '<div style="display:flex;flex-direction:column;gap:6px"><label style="color:' + UI.sub + '">메모에 이 글자가 있으면 빼기</label><input class="fmemo" placeholder="예: 크롤링 중단, 사이트 일시장애" style="height:38px;padding:0 12px;' + UI.field + '"></div>' +
+            '<div style="display:flex;flex-direction:column;gap:6px"><label style="color:' + UI.sub + '" title="도우미가 사이트에서 확인한 최종 기사 기준">새 기사가 이 기간 없으면 빼기</label><select class="fold" style="height:38px;padding:0 10px;' + UI.field + '"><option value="">사용 안 함</option></select></div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="height:1px;background:' + UI.line + '"></div>' +
+        UI.row('chead', '설정 CSV 추출', '<span class="csum" style="flex:1;font-size:13px;color:' + UI.sub + ';text-align:right"></span>') +
+        '<div class="cbody" style="display:none;padding:4px 0 18px;flex-direction:column;gap:14px;font-size:13px"></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="go" style="flex:1 1 220px;height:48px;font:inherit;font-size:15px;font-weight:700;color:#06281a;background:#56cf98;border:0;border-radius:11px;cursor:pointer">점검 시작</button>' +
+        (hasLast ? '<button type="button" class="lastb" style="flex:none;height:48px;padding:0 18px;font:inherit;font-size:13px;color:#d5dce3;background:none;border:1px solid #3b4652;border-radius:11px;cursor:pointer">지난 결과 <span style="color:' + UI.sub + '">' + esc(kst(last.ts)) + ', ' + last.items.length + '개</span></button>' : '') + '</div>' +
+      '<div style="display:flex;align-items:center;gap:2px;flex-wrap:wrap;padding:4px 8px;background:#11161b;border:1px solid #242c35;border-radius:10px">' +
+        (G.length ? fb('gre', '정답 사례 다시 점검 ' + Math.min(G.length, 100) + '곳') + fb('gex', '정답 사례 내보내기') : '') +
+        fb('lrnlink', esc(learnLabel()), ';color:#fcd34d;font-weight:600') + fb('stat', '주간 효과 수치', ';margin-left:auto') +
+      '</div>' +
+      '</div>');
+    const $q = s => P.querySelector(s);
+    const ta = $q('.ids'), cnt = $q('.cnt'), go = $q('.go'); ta.value = pageIds.join('\n');
+    const KL = { new: '신규(미등록)만', reg: '등록된 크롤러만', all: '전부' };
+    const upd = () => { const n = idsFrom(ta.value).length, k = pickKind();
+      cnt.textContent = n + '개' + (n > 100 ? ' → 앞의 100개만 점검' : '') + (pageLinks.length && n ? ', 이 화면에서 가져왔어요' + (pageNew.length && pageReg.length ? ' (' + KL[k] + ')' : '') : n ? '' : ' · 번호를 넣어 주세요');
+      go.textContent = n ? Math.min(n, 100) + '개 점검 시작' : '점검 시작'; go.style.opacity = n ? '1' : '.55'; };
+    { const pk = $q('.pk'); if (pk) { const draw = () => { pk.innerHTML = ''; [['new', pageNew.length], ['reg', pageReg.length], ['all', uniqIds(pageLinks).length]].forEach(([k, n]) => { const b = document.createElement('button'); b.type = 'button'; const on = pickKind() === k; b.textContent = KL[k] + ' ' + n; b.style.cssText = UI.chip(on); b.setAttribute('aria-pressed', String(on)); b.onclick = () => { pkSel = k; ta.value = idsOfKind(k).join('\n'); draw(); upd(); }; pk.appendChild(b); }); }; draw(); } }
     ta.oninput = upd; upd();
-    { const f = fltOf(), box = (sel, arr, key) => { const el = P.querySelector(sel); arr.forEach(([v, lb]) => { const L = document.createElement('label'); L.style.cssText = 'cursor:pointer;white-space:nowrap'; const c = document.createElement('input'); c.type = 'checkbox'; c.checked = (f[key] || []).includes(v); c.onchange = () => { const g = fltOf(); g[key] = (g[key] || []).filter(x => x !== v).concat(c.checked ? [v] : []); ls.set(FK, g); P.querySelector('.fsum').textContent = fltSum(g); }; L.append(c, ' ' + lb); el.appendChild(L); }); };
-      box('.fcyc', CYC, 'cyc'); box('.fsol', msol().concat([NOSOL]).map(n => [n, n]), 'noSol');
-      // 솔루션 선택지 새로 읽기: 이 화면의 첫 크롤러(=미디어 번호) 미디어 화면에서 한 번 (바뀌었으면 체크칸을 다시 그림·없어진 솔루션은 거르기에서 뺌)
+    foldRow($q('.fhead'), $q('.fbody')); foldRow($q('.chead'), $q('.cbody'));
+    // 거르기: 고른 것은 바로 저장 (머리 줄에 요약)
+    const fsumSet = g => { const t = fltSum(g), e = $q('.fsum'); e.textContent = t || '안 씀 · 전부 점검'; e.style.color = t ? UI.green : UI.sub; e.title = t; };
+    { const f = fltOf(), chips = (sel, arr, key) => { const el = $q(sel); el.innerHTML = ''; arr.forEach(([v, lb]) => { const b = document.createElement('button'); b.type = 'button'; let on = (fltOf()[key] || []).includes(v); const paint = () => { b.style.cssText = UI.chip(on); b.setAttribute('aria-pressed', String(on)); }; b.textContent = lb; paint();
+          b.onclick = () => { on = !on; paint(); const g = fltOf(); g[key] = (g[key] || []).filter(x => x !== v).concat(on ? [v] : []); ls.set(FK, g); fsumSet(g); }; el.appendChild(b); }); };
+      chips('.fcyc', CYC, 'cyc'); chips('.fsol', msol().concat([NOSOL]).map(n => [n, n]), 'noSol');
+      // 솔루션 선택지 새로 읽기: 이 화면의 첫 크롤러(=미디어 번호) 미디어 화면에서 한 번 (바뀌었으면 다시 그림·없어진 솔루션은 거르기에서 뺌)
       (async () => { const id = idsFrom(ta.value)[0]; if (!id) return; try { const d = new DOMParser().parseFromString(await (await fetch('/admin/media/edit/' + id, { credentials: 'same-origin' })).text(), 'text/html'); const L = solOptions(d); if (!L || L.join('|') === msol().join('|')) return;
-        ls.set(SLK, L); const g = fltOf(); g.noSol = (g.noSol || []).filter(x => x === NOSOL || L.includes(x)); ls.set(FK, g); const el = P.querySelector('.fsol'); if (!el) return; el.innerHTML = ''; f.noSol = g.noSol; box('.fsol', L.concat([NOSOL]).map(n => [n, n]), 'noSol'); P.querySelector('.fsum').textContent = fltSum(g); } catch (e) { } })();
-      const save = (k, v) => { const g = fltOf(); g[k] = v; ls.set(FK, g); P.querySelector('.fsum').textContent = fltSum(g); };
-      const fm = P.querySelector('.fmemo'); fm.value = f.memo || ''; fm.oninput = () => save('memo', fm.value);
-      const fo = P.querySelector('.fold'); PERIODS.forEach(([n]) => { const o = document.createElement('option'); o.value = n; o.textContent = n; fo.appendChild(o); }); fo.value = f.old || ''; fo.onchange = () => save('old', fo.value);
-      P.querySelector('.fsum').textContent = fltSum(f); }
+        ls.set(SLK, L); const g = fltOf(); g.noSol = (g.noSol || []).filter(x => x === NOSOL || L.includes(x)); ls.set(FK, g); if (!$q('.fsol')) return; chips('.fsol', L.concat([NOSOL]).map(n => [n, n]), 'noSol'); fsumSet(g); } catch (e) { } })();
+      const save = (k, v) => { const g = fltOf(); g[k] = v; ls.set(FK, g); fsumSet(g); };
+      const fm = $q('.fmemo'); fm.value = f.memo || ''; fm.oninput = () => save('memo', fm.value);
+      const fo = $q('.fold'); PERIODS.forEach(([n]) => { const o = document.createElement('option'); o.value = n; o.textContent = n; fo.appendChild(o); }); fo.value = f.old || ''; fo.onchange = () => save('old', fo.value);
+      fsumSet(f); }
+    { const n = setBox(ta, $q('.cbody')); $q('.csum').textContent = '이미 뽑은 매체 ' + n + '곳'; }
 
     // 크롤링 미디어 목록 화면: 이상 크롤러를 사이트 필터로 골라 앞의 100개까지 한 번에 넣는다 (목록 화면 필터를 바꾸고 검색만 함 · 저장 없음)
-    if (/^\/admin\/crawler\/media/.test(location.pathname) && document.getElementById('srchoptSubmit')) {
+    if (onList) {
       const zz = ms => new Promise(r => setTimeout(r, ms));
       const totalOf = () => { const b = [...document.querySelectorAll('button')].find(x => /Total/.test(x.textContent)); return b ? b.textContent.trim() : ''; };
       const on = (n, v) => document.querySelectorAll('input[name="' + n + '"]' + (v ? '[value="' + v + '"]' : '')).forEach(c => { if (!c.checked) c.click(); });
@@ -4881,38 +4945,33 @@ const FILLER_SRC = String(async function () {
         }
         return { ids, total: totalOf() };
       };
-      const preset = (label, fn) => btn(label, async () => { const r = await collect(label, fn); ta.value = r.ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + label + ' (' + r.total + ' 중 앞의 ' + Math.min(r.ids.length, 100) + '개)'; });
-      const P3 = [['장애', () => { on('spiderNeedChk'); on('edit', '1'); }], ['기사 수 감소', () => { base(); on('crawlDecrease'); on('crawlDaily'); }], ['2주 기사 없음', () => { base(); sel('noNewsPeriod', 'news2w'); }]];
+      // '장애'는 '활성'과 같은 묶음(크롤링 정보)이라 같이 체크하면 '활성 또는 장애'가 된다 → 장애 + 작업만
+      const P3 = [['장애', () => { on('spiderNeedChk'); on('edit', '1'); }, '장애 크롤러 (작업)'], ['기사 수 감소', () => { base(); on('crawlDecrease'); on('crawlDaily'); }, '기사 수가 크게 준 크롤러 (활성·작업)'], ['2주 기사 없음', () => { base(); sel('noNewsPeriod', 'news2w'); }, '2주 동안 기사 없는 크롤러 (활성·작업)']];
       // ☀️ 하루 예외 처리: 세 필터를 차례로 모아(겹치면 한 번만, 100개까지) 바로 일괄 점검 → 결과는 '예외만 보기'로
-      btn('☀️ 오늘 점검 한 번에 (장애 + 감소 + 2주 → 바로 점검)', async () => {
+      $q('.today').onclick = async () => {
         const w = laneWins(null); // 버튼을 누른 순간에 창을 잡아 둬야 팝업이 안 막힌다
         const all = [], src = {};
         for (const [lb, fn] of P3) { const r = await collect(lb, fn); r.ids.forEach(id => { if (!all.includes(id)) all.push(id); (src[id] = src[id] || []).push(lb); }); await zz(600); }
         const rs = document.getElementById('media-filter-reset'); if (rs) rs.click();
         if (!all.length) { cnt.textContent = '오늘 점검할 이상 크롤러가 없어요 🎉'; return; }
         ls.set('woong_today_src', src); runBatch(all.slice(0, 100), w);
-      }, true);
-      // '장애'는 '활성'과 같은 묶음(크롤링 정보)이라 같이 체크하면 '활성 또는 장애'가 된다 → 장애 + 작업만
-      // 이상 크롤러 불러오기: 버튼 하나 → 아래로 펼쳐지는 세 가지 (창을 단순하게)
-      const PRE = [['🛠️ 장애 크롤러 (작업)', P3[0][1]], ['📉 기사 수가 크게 준 크롤러 (활성·작업)', P3[1][1]], ['🚑 2주 동안 기사 없는 크롤러 (활성·작업)', P3[2][1]]];
-      const tg = btn('🚑 이상 크롤러 불러오기 ▾', () => {
-        const old = P.querySelector('.premenu'); if (old) { old.remove(); tg.textContent = '🚑 이상 크롤러 불러오기 ▾'; return; }
-        const m = document.createElement('div'); m.className = 'premenu'; m.style.cssText = 'flex:1 1 100%;display:flex;flex-direction:column;gap:4px;padding:6px;border:1px solid #374151;border-radius:7px;background:#111827';
-        PRE.forEach(([lb, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = lb; b.style.cssText = 'text-align:left;padding:6px 10px;border-radius:6px;border:0;cursor:pointer;background:#1f2937;color:#f9fafb;font-size:13px';
-          b.onclick = async () => { m.remove(); tg.textContent = '🚑 이상 크롤러 불러오기 ▾'; const r = await collect(lb, fn); ta.value = r.ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + lb + ' (' + r.total + ' 중 앞의 ' + Math.min(r.ids.length, 100) + '개)'; }; m.appendChild(b); });
-        tg.after(m); tg.textContent = '🚑 이상 크롤러 불러오기 ▴';
-      });
+      };
+      // 이상 크롤러 불러오기: 누르면 아래에 세 가지 버튼
+      const tg = $q('.pretg'), menu = $q('.premenu'), turn = open => { menu.style.display = open ? 'grid' : 'none'; const sv = tg.querySelector('svg'); if (sv) sv.style.transform = open ? 'rotate(180deg)' : ''; };
+      P3.forEach(([lb, fn, tip]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = lb; b.title = tip; b.style.cssText = 'height:40px;font:inherit;font-size:13px;color:#eef1f4;background:#222a33;border:1px solid #333d48;border-radius:9px;cursor:pointer';
+        b.onclick = async () => { turn(false); const r = await collect(lb, fn); ta.value = r.ids.slice(0, 100).join('\n'); upd(); cnt.textContent += ' · ' + tip + ' (' + r.total + ' 중 앞의 ' + Math.min(r.ids.length, 100) + '개)'; }; menu.appendChild(b); });
+      tg.onclick = () => turn(menu.style.display === 'none');
     }
-    setBox(ta);
-    btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), !/^\/admin\/crawler\/media/.test(location.pathname));
-    const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
+    go.onclick = () => runBatch(idsFrom(ta.value).slice(0, 100));
+    if (hasLast) $q('.lastb').onclick = () => showBatch(last);
     queueBtn();
     // ⑤ 정답 사례 다시 점검: 사람이 확인한 설정에 도우미가 '고칠 값'을 내면 도우미 쪽 회귀(나빠짐) → 바로 보이게
-    { const G = ls.get(GK, []); if (G.length) { link('🧪 정답 사례 다시 점검 (' + Math.min(G.length, 100) + '곳)', () => runBatch(G.slice(-100).map(g => g.cid), null, { golden: true }));
-      link('정답 사례 내보내기', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ src: 'woong-golden', exported: new Date().toISOString(), count: G.length, golden: G }, null, 1)], { type: 'application/json' })); a.download = '도우미 정답 사례 ' + new Date(Date.now() + 9 * 3600000).toISOString().slice(5, 16).replace(/[-T:]/g, '') + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }); } }
-    link('📈 효과 수치 (주간)', showStats);
-    { const la = link(learnLabel(), learnCopy); la.className = 'lrnlink'; la.style.color = '#fcd34d'; la.style.fontWeight = '700'; }
-    btn('닫기', () => P.remove());
+    if (G.length) {
+      $q('.gre').onclick = () => runBatch(G.slice(-100).map(g => g.cid), null, { golden: true });
+      $q('.gex').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ src: 'woong-golden', exported: new Date().toISOString(), count: G.length, golden: G }, null, 1)], { type: 'application/json' })); a.download = '도우미 정답 사례 ' + new Date(Date.now() + 9 * 3600000).toISOString().slice(5, 16).replace(/[-T:]/g, '') + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+    }
+    $q('.msg .lrnlink').onclick = learnCopy;
+    $q('.stat').onclick = showStats;
   }
   // ---- 📈 효과 수치: 수정기록(woong_edit_log)과 미리보기·서버 대조 기록으로 주마다 계산 (이 브라우저 기준) ----
   function weekOf(t) { const d = new Date(t + 9 * 3600000); const day = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - day); return d.toISOString().slice(0, 10); }
@@ -5121,7 +5180,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v124';
+const FILLER_VER = 'v125';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
