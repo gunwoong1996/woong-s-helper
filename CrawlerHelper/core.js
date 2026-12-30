@@ -1,4 +1,4 @@
-/* rules-version: 136 */
+/* rules-version: 137 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -133,6 +133,7 @@ const ART_GENERIC = /(view|read|detail|show|article|content|news_?view)\w*\.(php
 let LEARNED_ART = [];
 // 다국어 사이트의 외국어판 경로 (예: 타타타 저널 ['/en/','/es/','/zh/','/ja/']) → 이 경로의 주소는 기사로 세지 않는다 (한국어만 수집)
 let LANG_FOREIGN = [];
+let BYLINE_HINT = ''; // 홈페이지·목록에 "(지역=매체) 홍길동 기자 =" 표기가 여러 번 보이면 그 표기 (샘플 기사에 없어도 본문 첫 줄 빼기에 씀)
 let SITE_NAME = ''; // 홈페이지 <title>·og:site_name (기자명 자리에 매체명이 들어 있는지 볼 때)
 const ID_PARAM_SKIP = /^(page|page_id|p|pg|cpage|gotopage|start|offset|limit|cate|category|section|thread|sort|type|mode|year|month|day|date|sca|bo_table|tb)$/i;
 function learnArticlePatterns(doc, base) {
@@ -1162,6 +1163,15 @@ function refineContent(sel, samples, more) {
       pre.push(ex); extra = extra || ex;
     }
     notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 여러 줄로 입력합니다 → 첫 문장이 맨 앞에 오도록 ${pre.join(' , ')} (그 줄에서 "${tok}" 뒤 본문만) 줄을 본문 줄보다 위에 넣습니다`);
+  } else if (!tok && tail === 'p' && xpath.startsWith(cont + '/p')) {
+    // 샘플 기사에는 없지만 일부 기사만 "(청주=국제뉴스) 김민성 기자 = 본문…"으로 시작하는 매체: 추가 기사나 홈페이지 기사 요약에서 그 표기가 보이면 미리 넣는다 (예: 국제뉴스 — 짧은 사진 기사는 그 한 단락이 본문 전부)
+    const pm = (more || []).map(s => leadOf(s, tail)).filter(k => /=/.test(k));
+    const t2 = pm[0] || BYLINE_HINT;
+    if (t2) {
+      xpath = xpath.replace(new RegExp('^' + (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/p[not(contains(.,"${t2}"))]`).replace(new RegExp('^' + (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\[not\\(contains\\(\\.,"' + t2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"\\)\\)\\]\\[not\\('), `${cont}/p[not(contains(.,"${t2}") or `);
+      const ex = `substring-after(${cont}/p[contains(.,"${t2}")],"${t2}")`; pre.push(ex); extra = extra || ex;
+      notes.push(`샘플 기사에는 없지만 ${pm[0] ? '추가로 본 기사' : '홈페이지 기사 요약'}에 "(지역=매체) ○○ ${t2}" 표기가 있어, 그 표기가 붙은 단락은 "${t2}" 뒤 본문만 가져오게 줄을 하나 더 넣었습니다 → ${ex} (본문 줄보다 위)`);
+    }
   } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]|기자\)/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
   // 본문 상자 바로 아래 목록(<ul>·<ol>)도 기사 내용이면 함께 잡는다 (예: K-Study Times "지금 확인할 것" 번호 목록)
   //   메뉴·관련기사·태그·공유 같은 이름의 목록은 뺀다. 같은 제외 조건(구분선 아래 등)을 그대로 붙인다
@@ -1826,6 +1836,7 @@ async function analyzeMain(input, progress, hop) {
       R._ifr = got.filter(Boolean);
     }
   }
+  { const hs = (home.text || '').match(/[)\]]\s?[가-힣]{2,4}\s?(기자|특파원)\s?=/g) || []; const k = hs.map(h => h.match(/(기자|특파원)\s?=/)[0]); const top = Object.entries(k.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1])[0]; BYLINE_HINT = top && top[1] >= 3 ? top[0] : ''; }
   SITE_NAME = [homeDoc.title || '', (homeDoc.querySelector('meta[property="og:site_name"]') || { getAttribute: () => '' }).getAttribute('content') || ''].join(' ');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
   // netfu(넷퓨) 솔루션 매체는 User Agent를 "news w i r e"로 (프로젝트 지침) — 도우미는 UA를 바꾸지 않고 알린다
@@ -5686,6 +5697,9 @@ function contentCleanup(samples, oldX, newX, notes) {
     okN++;
     if (left.length) { changed++; left.forEach(t => { const o = ov.find(v => sq(v).includes(t) && sq(v).length < t.length + 40) || t; if (!seen.has(t)) { seen.add(t); removed.push(o); } }); }
   }
+  // 확인한 기사에는 없지만 일부 기사 첫 줄의 "(지역=매체) ○○ 기자 =" 표기를 빼는 줄이 새로 생긴 경우 (예: 국제뉴스 714) — 확인한 기사 본문은 그대로여야 함
+  const byl = newX.find(x => /^substring-after\(.*"(기자|특파원)\s?="\)$/.test(x) && !oldX.some(o => sq(o) === sq(x)));
+  if (!changed && byl && okN >= Math.max(1, Math.ceil(samples.length * 2 / 3))) return { vals: newX, reason: `본문 정리: 일부 기사 첫 줄의 "(지역=매체) ○○ ${byl.match(/"((?:기자|특파원)\s?=)"\)$/)[1]}" 표기 빼기 (확인한 기사 본문은 그대로)`, removed: [] };
   if (!changed || okN < Math.max(1, Math.ceil(samples.length * 2 / 3))) return null;
   const why = ((notes || []).find(n => n.startsWith('지침에 따라 제외: ')) || '').replace('지침에 따라 제외: ', '').split(' / ').map(t => t.split(':')[0].trim()).filter(Boolean);
   const ex = removed[0].length > 30 ? removed[0].slice(0, 30) + '…' : removed[0];
