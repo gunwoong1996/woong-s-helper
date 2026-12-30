@@ -1,4 +1,4 @@
-/* rules-version: 128 */
+/* rules-version: 129 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -854,6 +854,8 @@ function siteNameOf(samples) {
   const t = ((samples[0] && samples[0].doc.title) || '').split(/\s[-|:·–]\s|[|]/).map(x => x.trim()).filter(x => x.length >= 2 && x.length <= 12 && !/"/.test(x));
   return t.length > 1 ? t[t.length - 1] : (t[0] && t[0].length <= 8 ? t[0] : '');
 }
+// content 줄 전체(서버가 이 순서대로 이어 붙임): 앞 줄(첫 줄 살리기·중간 문단 앞) → 본문 → 뒤 줄(끝 문단 살리기)
+function contentRowsOf(f) { return [...((f && f.pre) || []), f.sel.xpath, ...((f && f.extras) || [])]; }
 function refineContent(sel, samples, more) {
   const notes = [];
   // 본문 상자 안에 관련기사·광고·기자 상자가 없는 사이트는 /p 대신 //p(하위 전체)로 잡는다
@@ -1041,7 +1043,13 @@ function refineContent(sel, samples, more) {
   if (left.length) notes.push('아직 남은 것으로 보이는 항목: ' + left.join(', ') + ' → 단락 안에 본문과 섞여 있으면 XPath로 분리할 수 없습니다.');
   const first = texts[0] || '';
   // 지침(본문 마지막 xxx기자 제외): "…말했다. /홍길동 기자"처럼 마지막 문단 끝에 붙은 기자명은 문단째 빼지 않고 "/" 앞 본문만 살린다
-  const extras = [];
+  const extras = [], pre = [], mids = [];
+  // 크롤러 서버는 content 줄을 입력한 순서대로 이어 붙인다 → 문단 일부만 살리는 줄(substring-*)은 그 문단 자리에 맞게 줄 순서를 정한다
+  //   첫 줄 → 본문 줄보다 위(pre), 모든 기사에서 마지막 문단 → 맨 아래(extras), 중간 문단 → 본문을 그 문단 앞·뒤 두 줄로 나눠 사이에 넣는다(mids, 끝에서 처리)
+  // 마지막 문단인지는 다 만든 본문 XPath로 판단한다 (그 뒤에 남는 본문 노드가 없으면 마지막 — 뒤에 빠지는 기자명 줄만 있어도 마지막)
+  const lastAll = (pred, xx) => { let any = false; const ok = samples.concat(more || []).every(s => { const h = xp(s.doc, `${cont}/p[${pred}]`).nodes[0]; if (!h) return true; any = true; return !xp(s.doc, xx).nodes.some(n => n !== h && !h.contains(n) && (h.compareDocumentPosition(n) & 4) && (n.nodeType === 3 ? n.nodeValue : n.textContent).replace(/[\s\u00a0]/g, '')); }); return any && ok; };
+  const salv = [];
+  const salvage = (pred, ex) => salv.push({ pred, ex });
   // "/ 커리어뉴스 문화종합", "/ ○○일보 편집국"처럼 기자명 대신 매체명·부서가 붙는 경우도 같은 방식으로 (지침: 본문 마지막 xxx기자, xxx미디어, xxx일보 제외)
   const siteName = siteNameOf(samples);
   const TAIL_ROLE = /(기자|특파원|통신원|뉴스|신문|일보|방송|종합|데스크|편집국|편집부|취재팀|취재부)$/;
@@ -1054,7 +1062,7 @@ function refineContent(sel, samples, more) {
     const pred = `string-length(substring-after(.,"/"))<22 and contains(substring-after(.,"/"),"${role}")`;
     xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(${pred})]`);
     const ex = `substring-before(${cont}/${tail}[${pred}],"/")`;
-    extras.push(ex);
+    if (tail === 'p') salvage(pred, ex); else extras.push(ex);
     const tailTxt = tailHits.find(Boolean).match(tailRe)[1].trim();
     notes.push(`마지막 문단 끝에 "/ ${tailTxt}"가 붙어 있어 content를 한 줄 더 입력하세요 → ${ex} (그 문단에서 "/" 앞 본문만)`);
   }
@@ -1078,7 +1086,7 @@ function refineContent(sel, samples, more) {
       xpath = xpath.startsWith(cont + '/p[not(') ? xpath.replace(new RegExp('^' + esc0 + '\\[not\\('), `${cont}/p[not(contains(.,"${lab}") or `) : xpath.replace(new RegExp('^' + esc0), `${cont}/p[not(contains(.,"${lab}"))]`);
       if (capLike) { notes.push(`사진 바로 아래 "${hit.slice(0, 30)}…" 같은 사진 설명 단락(끝에 ${what})은 단락째 뺐습니다.`); continue; }
       const ex = `substring-before(${cont}/p[contains(.,"${lab}")],"${lab}")`;
-      extras.push(ex);
+      salvage(`contains(.,"${lab}")`, ex);
       notes.push(`본문 단락 끝에 ${what}("${hit.match(re)[0].trim()}")가 붙은 기사가 있어 content를 한 줄 더 입력하세요 → ${ex} (그 단락에서 "${lab}" 앞 본문만)`);
     }
   }
@@ -1096,7 +1104,7 @@ function refineContent(sel, samples, more) {
       const pred = labs.map(l => `contains(.,"${l}")`).join(' or ');
       const esc0 = (cont + '/p').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       xpath = xpath.startsWith(cont + '/p[not(') ? xpath.replace(new RegExp('^' + esc0 + '\\[not\\('), `${cont}/p[not(${pred} or `) : xpath.replace(new RegExp('^' + esc0), `${cont}/p[not(${pred})]`);
-      labs.forEach(l => extras.push(`substring-before(${cont}/p[contains(.,"${l}")],"${l}")`));
+      labs.forEach(l => salvage(`contains(.,"${l}")`, `substring-before(${cont}/p[contains(.,"${l}")],"${l}")`));
       notes.push(`본문 마지막 단락 끝에 출처 표기(${labs.join(', ')})가 붙은 기사가 있어 content를 ${labs.length}줄 더 입력하세요 → ${labs.map(l => `substring-before(${cont}/p[contains(.,"${l}")],"${l}")`).join(' , ')} (그 단락에서 출처 앞 본문만). 다른 매체 이름이 붙는 기사는 그 줄만 남을 수 있으니 데이터에서 확인하세요.`);
     }
   }
@@ -1118,9 +1126,9 @@ function refineContent(sel, samples, more) {
       if (br === tail) xpath = xpath.replace(new RegExp('^' + (cont + '/' + tail).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `${cont}/${tail}[not(contains(.,"${tok}"))]`);
       else xpath = xpath.replace(` | ${at(br)}`, ` | ${at(br)}[not(contains(.,"${tok}"))]`);
       const ex = `substring-after(${at(br)}[contains(.,"${tok}")],"${tok}")`;
-      extras.unshift(ex); extra = extra || ex;
+      pre.push(ex); extra = extra || ex;
     }
-    notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 ${useBr.length > 1 ? '세 줄로' : '두 줄로'} 입력하세요 → ① 위 XPath (그 줄 제외) ② ${extras.slice(0, useBr.length).join(' , ')} (그 줄에서 "${tok}" 뒤 본문만)`);
+    notes.push(`첫 줄의 "○○ ${tok}" 표기를 빼기 위해 content를 여러 줄로 입력합니다 → 첫 문장이 맨 앞에 오도록 ${pre.join(' , ')} (그 줄에서 "${tok}" 뒤 본문만) 줄을 본문 줄보다 위에 넣습니다`);
   } else if (/^\[[^\]]{2,30}\]|기자\s?=|기자\]|기자\)/.test(first)) notes.push('첫 단락의 [매체/기자] 표기는 본문 첫 문장과 같은 단락이라 그대로 둡니다 (지침상 첫 문장이 있는 단락은 제외 금지).');
   // 본문 상자 바로 아래 목록(<ul>·<ol>)도 기사 내용이면 함께 잡는다 (예: K-Study Times "지금 확인할 것" 번호 목록)
   //   메뉴·관련기사·태그·공유 같은 이름의 목록은 뺀다. 같은 제외 조건(구분선 아래 등)을 그대로 붙인다
@@ -1146,7 +1154,16 @@ function refineContent(sel, samples, more) {
       }
     }
   }
-  return { xpath, notes, extra: extras[0] || null, extras };
+  // 중간 문단 살리기: 본문 줄을 그 문단 앞(following::p[조건])·뒤로 나누고 사이에 살리는 줄 — 서버가 줄 순서대로 붙여도 글 순서 유지
+  for (const z of salv) { if (lastAll(z.pred, xpath)) extras.push(z.ex); else mids.push(z); }
+  if (mids.length) {
+    const m0 = mids[0], brs = xpath.split(' | ');
+    pre.push(brs.map(b => `${b}[following::p[${m0.pred}]]`).join(' | '), m0.ex);
+    xpath = brs.map(b => `${b}[not(following::p[${m0.pred}])]`).join(' | ');
+    notes.push(`본문 중간 문단 끝의 표기를 빼고 그 문단 앞부분만 살리려고 content를 그 문단 앞 · 살린 부분 · 뒤 순서로 나눴습니다 (서버가 줄 순서대로 붙이므로 글 순서 유지)`);
+    if (mids.length > 1) notes.push(`중간 문단 표기가 ${mids.length}가지라 첫 번째만 살리고 나머지(${mids.slice(1).map(z => z.pred).join(' / ')}) 문단은 뺐습니다 → 데이터에서 확인하세요`);
+  }
+  return { xpath, notes, extra: pre[0] || extras[0] || null, extras, pre };
 }
 // 본문 영역 전체를 잡을 때: 단락 단위로 뺄 수 없으니 섞인 항목만 알려 준다
 function containerNoise(sel, samples) {
@@ -2094,7 +2111,7 @@ async function analyzeMain(input, progress, hop) {
       }
       const ref = refineContent(sel, samples, more);
       out.notes.push(...ref.notes);
-      out.extras = ref.extras || [];
+      out.extras = ref.extras || []; out.pre = ref.pre || [];
       if (ref.xpath !== sel.xpath) { const per = samples.map(s => xp(s.doc, ref.xpath).vals); out.sel = { ...sel, xpath: ref.xpath, per, base: sel.xpath }; }
     }
     lxmlGuard(out, samples);
@@ -2111,7 +2128,7 @@ async function analyzeMain(input, progress, hop) {
     for (const f of R.fields) {
       if (!f.sel) continue;
       const a = un(f.sel.xpath); if (a !== f.sel.xpath) { f.sel.xpath = a; hit = true; }
-      if (f.extras) f.extras = f.extras.map(un); if (f.extra) f.extra = un(f.extra); if (f.sel.nocontent) f.sel.nocontent = f.sel.nocontent.map(un);
+      if (f.extras) f.extras = f.extras.map(un); if (f.pre) f.pre = f.pre.map(un); if (f.extra) f.extra = un(f.extra); if (f.sel.nocontent) f.sel.nocontent = f.sel.nocontent.map(un);
     }
     if (R.best && R.best.xpath) { const a = un(R.best.xpath); if (a !== R.best.xpath) { R.best.xpath = a; hit = true; } }
     if (hit) R.notes.push('class 이름 뒤에 빌드 해시(__W0OB2 같은 글자)가 붙어 있어, 사이트를 다시 배포해도 맞도록 contains(@class,"이름__")로 바꿨습니다.');
@@ -2181,7 +2198,7 @@ async function verifyMore(R, samples, arts, getArt) {
   const isArtPage = s => !!(s.doc.querySelector('meta[property="og:title"],meta[name="title"]') || s.doc.querySelector('h1,h2,h3'));
   for (const f of R.fields) {
     if (!f.sel || f.sel.rendered || f.sel.type === 'cfemails' || !f.sel.per) continue;
-    const xs = [f.sel.xpath, ...(f.extras || [])];
+    const xs = contentRowsOf(f);
     const exVals = ex.map(s => { const v = []; xs.forEach(x => v.push(...xp(s.doc, x).vals)); return v; });
     f.sel.per = f.sel.per.concat(exVals.map(v => v)); // 결과 표에 4·5번째 기사로 보인다
     const baseOk = f.sel.per.slice(0, samples.length).every(nonEmpty);
@@ -2673,7 +2690,7 @@ async function jsonBodySim(R, out, samples) {
   const sel = pickField('content', [...new Set(cands)], sim); if (!sel) return;
   const ref = refineContent(sel, sim);
   out.sel = ref.xpath !== sel.xpath ? { ...sel, xpath: ref.xpath, per: sim.map(s => xp(s.doc, ref.xpath).vals), base: sel.xpath } : sel;
-  out.extras = ref.extras || []; delete out.why;
+  out.extras = ref.extras || []; out.pre = ref.pre || []; delete out.why;
   out.notes = [`본문을 기사마다 JSON 파일(${found.find(Boolean).u.replace(/^https?:\/\/[^/]+/, '')} 등)로 받아 화면에 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다. 아래 XPath는 JSON 내용을 화면 상자에 넣어 미리 확인한 값입니다.`];
   for (const fo of R.fields) {
     if (!['author', 'email', 'inserted'].includes(fo.field) || fo.sel) continue;
@@ -2694,7 +2711,7 @@ function hiddenSourceBody(R, out, samples) {
   if (!sel) return;
   const ref = refineContent(sel, sim);
   out.sel = ref.xpath !== sel.xpath ? { ...sel, xpath: ref.xpath, per: sim.map(s => xp(s.doc, ref.xpath).vals), base: sel.xpath } : sel;
-  out.extras = ref.extras || [];
+  out.extras = ref.extras || []; out.pre = ref.pre || [];
   delete out.why;
   out.notes = [`본문이 원본 소스의 숨은 입력칸(<${f0.src.tagName.toLowerCase()} id="${f0.sid}">)에 들어 있고, 페이지가 열린 뒤 스크립트가 #${f0.tid}로 옮겨 그립니다 → AJAX 렌더링(Article) 체크가 필요합니다. 아래 XPath는 숨은 칸의 내용을 #${f0.tid}에 넣어 미리 확인한 값입니다.`, ...ref.notes];
   // 기자명·이메일도 옮겨 그린 화면 기준으로 못 찾은 것만 다시 찾는다 (예: 랭크업 <font>편집인 차화숙 이메일</font>)
@@ -3409,7 +3426,7 @@ function shortFix(n) {
   let m;
   if ((m = n.match(/^(.+)\(추가\)$/))) return m[1] + ' 추가';
   if ((m = n.match(/^(.+)\((?:본문 누락 보완|본문 정리|꼬리 정리)\)$/))) return m[1] + '값 수정';
-  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크|최소 크롤링 분량 2일 변경|파싱링크 범위 증가|POST 시작 해제|AJAX 해제)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
+  if (/^(기사 고유키|비교 제외키|URL 수정|파싱링크 변경|nocontent 추가|허용 도메인 추가|AJAX\(Article\) 체크|직책 없는 언론인 맵핑 체크|최소 크롤링 분량 2일 변경|파싱링크 범위 증가|content 순서 수정|POST 시작 해제|AJAX 해제)$/.test(n)) return n === '기사 고유키' || n === '비교 제외키' ? n + ' 수정' : n;
   return n + '값 수정';
 }
 
@@ -3509,6 +3526,7 @@ function crawlerSettings(R) {
   const fields = [];
   for (const f of R.fields || []) {
     if (!f.sel) continue;
+    if (f.field === 'content') (f.pre || []).forEach(x => fields.push({ type: 5, name: 'content(앞 줄)', val: pipeSafe(x) }));
     fields.push({ type: f.sel.type === 'cfemails' ? 14 : FIELD_CODE[f.field], name: f.field, val: pipeSafe(f.sel.xpath) });
     if (f.field === 'content') {
       (f.extras || []).forEach(x => fields.push({ type: 5, name: 'content(추가 줄)', val: pipeSafe(x) }));
@@ -5176,7 +5194,7 @@ async function checkCrawlerMain(job, progress) {
       const r = rep.find(x => x.key === 'f' + b.code);
       if (!nf) { if (r) r.detail += ' → 새 분석에서도 찾지 못했습니다 (직접 확인)'; continue; }
       const newCode = nf.sel.type === 'cfemails' ? 14 : FIELD_CODE[b.name];
-      const vals = [nf.sel.xpath, ...(b.name === 'content' ? (nf.extras || []) : [])];
+      const vals = b.name === 'content' ? contentRowsOf(nf) : [nf.sel.xpath];
       const oldTxt = b.rows.map(x => x.val).join(' | ');
       if (!b.missing && vals[0] === b.rows[0].val) { if (r) r.detail += ' → 새 분석도 같은 값이라 바꾸지 않습니다 (사이트 일시 오류일 수 있음)'; continue; }
       (ch.fields = ch.fields || []).push({ code: newCode, name: FIELD_LABEL[newCode], vals });
@@ -5200,7 +5218,7 @@ async function checkCrawlerMain(job, progress) {
     const vdoc = hsOn ? fdoc : R.hiddenSim ? (s => s.__sim || (s.__sim = hiddenSimDoc(R.hiddenSim, s))) : (s => s.doc);
     for (const pt of partial) {
       const nf = R.fields.find(f => f.field === pt.name && f.sel); if (!nf || nf.sel.type === 'cfemails') continue;
-      const newX = [nf.sel.xpath, ...(pt.name === 'content' ? (nf.extras || []) : [])];
+      const newX = pt.name === 'content' ? contentRowsOf(nf) : [nf.sel.xpath];
       const oldX = pt.rows.map(r => r.val);
       if (newX.join(' | ') === oldX.join(' | ')) continue;
       const newPer = samples.map(s => newX.flatMap(x => xp(vdoc(s), x).vals).filter(Boolean));
@@ -5250,7 +5268,7 @@ async function checkCrawlerMain(job, progress) {
     // 본문은 정상이어도, 지금 값에 기자명·후원 문구·저작권 문구 같은 본문 외 문구가 섞여 있으면 정리된 값으로 바꾼다
     if (cleanCand && !recovered.has('content')) {
       const nf = R.fields.find(f => f.field === 'content' && f.sel);
-      const cl = nf && contentCleanup(hsOn ? samples.map(s => ({ ...s, doc: fdoc(s) })) : samples, contentRows.map(r => r.val), [nf.sel.xpath, ...(nf.extras || [])], nf.notes);
+      const cl = nf && contentCleanup(hsOn ? samples.map(s => ({ ...s, doc: fdoc(s) })) : samples, contentRows.map(r => r.val), contentRowsOf(nf), nf.notes);
       if (cl) {
         (ch.fields = ch.fields || []).push({ code: 5, name: 'content', vals: cl.vals });
         const r = rep.find(x => x.item === 'content' && x.status === 'ok');
@@ -5297,6 +5315,17 @@ async function checkCrawlerMain(job, progress) {
     ch.parsedVal = { from: rangeFix.from, to: rangeFix.to };
     const r = rep.find(x => x.key === 'start'); if (r) { r.status = 'fixed'; r.detail += ' · ' + rangeFix.why; }
     memoLines.push('- 파싱 링크 범위: ' + rangeFix.why); fixedNames.push('파싱링크 범위 증가');
+  }
+  // content 줄 순서: 서버는 입력 순서대로 이어 붙이므로 첫 줄 살리기(substring-after) 줄이 본문 줄 뒤에 있으면 기사 첫 문장이 본문 맨 끝으로 간다 → 맨 위로
+  if (!(ch.fields || []).some(f => String(f.code) === '5')) {
+    const cr = (C.fields || []).filter(f => String(f.type) === '5' && f.via === 'xpath').map(f => f.val || ''), isHead = v => /^\s*substring-after\(/.test(v);
+    const late = cr.findIndex((v, i) => isHead(v) && cr.slice(0, i).some(x => !isHead(x)));
+    if (late > 0) {
+      const vals = cr.filter(isHead).concat(cr.filter(v => !isHead(v)));
+      ch.fields = ch.fields || []; ch.fields.push({ code: 5, name: FIELD_LABEL[5] || 'content', vals });
+      add('content 줄 순서', 'fixed', cr[late].slice(0, 120), '첫 줄에서 기자 표기 뒤 본문만 살리는 줄(substring-after)이 본문 줄보다 아래에 있어 서버에서 기사 첫 문장이 본문 맨 끝에 붙습니다 → 그 줄을 맨 위로 옮깁니다', 'corder');
+      memoLines.push('- content 줄 순서: 첫 줄 살리기 줄을 맨 위로'); fixedNames.push('content 순서 수정');
+    }
   }
   if (memoLines.length && !(C.startUrls || []).length && !String(C.urlPattern || '').trim() && !(C.fields || []).length && String(C.cycle || '') !== '1') ch.cycle = '1';
   if (memoLines.length) {
