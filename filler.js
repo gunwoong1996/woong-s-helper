@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 137 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 138 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -299,7 +299,7 @@ const FILLER_SRC = String(async function () {
       Object.keys({ ...b.v, ...now }).forEach(k => { const h = (b.v[k] || '').trim(), u = (now[k] || '').trim(); if (h !== u) diffs.push({ item: k, helper: h, saved: u }); });
       // 같은 📌 채우기에서 여러 번 저장하면(저장 → 데이터 확인 → author 추가 → 다시 저장) 기록을 새로 쌓지 않고 그 기록을 최신 상태로 고친다
       const log = ls.get(LOGK, []), filled = new Date(b.ts + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
-      const rec = { crawler: CID, media: b.media || mediaHost, filled, saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs, fillTs: b.ts, cms: b.cms || [] };
+      const rec = { crawler: CID, media: b.media || mediaHost, filled, saved: new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), kind: b.kind, ver: VER, same: !diffs.length, diffs, fillTs: b.ts, savedTs: Date.now(), cms: b.cms || [] };
       const i = log.findIndex(r => r.crawler === CID && r.fillTs === b.ts);
       if (i >= 0) { rec.saves = (log[i].saves || 1) + 1; log[i] = rec; } else log.push(rec);
       ls.set(LOGK, log.slice(-1000));
@@ -374,7 +374,47 @@ const FILLER_SRC = String(async function () {
     alertLine('📤 ' + log.length + '건을 파일로 받았어요 (다운로드 폴더). 공개 저장소에는 올리지 마세요.');
     const c = btn('🗑 내보낸 기록 비우기', () => { ls.set(LOGK, []); alertLine('기록을 비웠어요.'); c.remove(); });
   }
-  const alertLine = t => { const lg = P.querySelector('.logline'); if (lg) lg.textContent = t; };
+  const alertLine = t => { const lg = P.querySelector('.logline'); if (lg) { lg.textContent = t; return; } let n = P.querySelector('.lnote'); if (!n) { n = document.createElement('div'); n.className = 'lnote'; n.style.cssText = 'margin:6px 0;padding:6px 8px;border-left:3px solid #fcd34d;font-size:12px'; const m = P.querySelector('.msg'); if (m) m.before(n); else P.appendChild(n); } n.textContent = t; };
+  // ---- 🧠 학습 묶음: 지난번에 보낸 뒤로 쌓인 것만 — 사람이 고친 값(수정 기록), 👍 맞음(정답 사례), 🙋 못 찾은 값 → '도우미 성장 기록' 학습함에 붙여 넣는다 ----
+  const MANK = 'woong_learn_manual', LSK = 'woong_learn_sent';
+  const kstTs = t => { const m = String(t || '').match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)/); return m ? Date.parse(m[1] + 'T' + m[2] + ':00+09:00') || 0 : 0; };
+  function learnBundle() {
+    const since = ls.get(LSK, 0);
+    const fixes = ls.get(LOGK, []).filter(e => (e.savedTs || kstTs(e.saved) || e.fillTs || 0) > since)
+      .map(e => ({ cid: e.crawler, media: e.media || '', kind: e.kind || '', cms: e.cms || [], at: e.saved || '', ver: e.ver || '', d: (e.diffs || []).filter(x => (x.helper || '') !== (x.saved || '')).map(x => ({ i: x.item, h: x.helper || '', s: x.saved || '' })) }))
+      .filter(x => x.d.length);
+    const ok = ls.get(GK, []).filter(g => (g.ts || 0) > since && /사람/.test(g.why || '')).map(g => ({ cid: g.cid, media: g.media, url: g.url, cms: g.cms, start: g.start, parsed: g.parsed, fields: g.fields }));
+    const miss = ls.get(MANK, []).filter(m => (m.ts || 0) > since);
+    return { since, fixes, ok, miss, n: fixes.length + ok.length + miss.length };
+  }
+  function learnCopy() {
+    const b = learnBundle(); if (!b.n) { alertLine('🧠 지난번에 보낸 뒤로 새로 쌓인 학습 거리가 없어요.'); return; }
+    const at = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+    const head = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 (📌 ${VER})`;
+    const text = head + '\n이 글을 그대로 \'도우미 성장 기록\' 페이지의 🧠 학습함에 붙여 넣으세요.\n@@woong-learn@@' + JSON.stringify({ v: 1, at, ver: VER, fixes: b.fixes, ok: b.ok, miss: b.miss });
+    copyText(text, () => { ls.set(LSK, Date.now()); learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건) → 도우미 성장 기록의 학습함에 붙여 넣으세요. 다음 복사는 이 뒤로 쌓인 것만.'); });
+  }
+  // 🙋 도우미가 못 찾은 값을 사람이 찾았을 때: 항목 + XPath(+메모)를 담아 두면 다음 학습 묶음에 들어간다
+  function learnMissForm() {
+    const old = P.querySelector('.learnf'); if (old) { old.remove(); return; }
+    const f = document.createElement('div'); f.className = 'learnf';
+    f.style.cssText = 'margin:8px 0;padding:8px;border:1px solid #4b5563;border-radius:8px;background:rgba(255,255,255,.04)';
+    const OPT = ['title', 'author', 'inserted', 'content', 'category', 'emails', '파싱 링크', '시작 페이지', '기타'];
+    f.innerHTML = '<b>🙋 도우미가 못 찾은 값 알려주기</b><div style="opacity:.8;font-size:12px;margin:2px 0 6px">직접 찾은 XPath를 담아 두면 다음 🧠 학습 묶음에 같이 들어가요.</div>' +
+      '<select class="lf" style="width:100%;margin-bottom:4px;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px">' + OPT.map(o => '<option>' + o + '</option>').join('') + '</select>' +
+      '<textarea class="lx" rows="3" placeholder="직접 찾은 XPath (여러 줄이면 줄마다)" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace"></textarea>' +
+      '<input class="lm" placeholder="메모 (선택) 예: 기사마다 위치가 달라요" style="width:100%;box-sizing:border-box;margin-top:4px;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:5px">' +
+      '<div style="margin-top:6px;display:flex;gap:6px"><button type="button" class="la" style="padding:4px 12px;border:0;border-radius:6px;background:#22c55e;color:#06210f;font-weight:700;cursor:pointer">담기</button><button type="button" class="lc" style="padding:4px 12px;border:0;border-radius:6px;background:#374151;color:#f9fafb;cursor:pointer">닫기</button><span class="ls" style="font-size:12px;opacity:.85;align-self:center"></span></div>';
+    P.querySelector('.msg').before(f);
+    f.querySelector('.lc').onclick = () => f.remove();
+    f.querySelector('.la').onclick = () => {
+      const x = f.querySelector('.lx').value.trim(); if (!x) { f.querySelector('.ls').textContent = 'XPath를 넣어 주세요.'; return; }
+      const L = ls.get(MANK, []); L.push({ cid: CID, media: mediaHost, url: mediaUrl, field: f.querySelector('.lf').value, x, memo: f.querySelector('.lm').value.trim(), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], ts: Date.now() }); ls.set(MANK, L.slice(-500));
+      f.querySelector('.ls').textContent = '✅ 담았어요 (보낼 것 ' + learnBundle().n + '건)'; learnRefresh(); f.querySelector('.lx').value = ''; f.querySelector('.lm').value = '';
+    };
+  }
+  const learnLabel = () => { const n = learnBundle().n; return '🧠 학습 묶음 복사' + (n ? ' (' + n + '건)' : ''); };
+  const learnRefresh = () => P.querySelectorAll('.lrnlink').forEach(a => { a.textContent = learnLabel(); });
 
   // 일괄 점검 대기열에서 열린 매체면 '닫기' 대신 대기열 버튼(다음 매체·새로 분석 등)을 단다 (점검 결과 버튼·🤖 Claude 요청은 그대로)
   let QNAV = null;
@@ -1156,6 +1196,7 @@ const FILLER_SRC = String(async function () {
     { const G = ls.get(GK, []); if (G.length) { link('🧪 정답 사례 다시 점검 (' + Math.min(G.length, 100) + '곳)', () => runBatch(G.slice(-100).map(g => g.cid), null, { golden: true }));
       link('정답 사례 내보내기', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ src: 'woong-golden', exported: new Date().toISOString(), count: G.length, golden: G }, null, 1)], { type: 'application/json' })); a.download = '도우미 정답 사례 ' + new Date(Date.now() + 9 * 3600000).toISOString().slice(5, 16).replace(/[-T:]/g, '') + '.json'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }); } }
     link('📈 효과 수치 (주간)', showStats);
+    { const la = link(learnLabel(), learnCopy); la.className = 'lrnlink'; la.style.color = '#fcd34d'; la.style.fontWeight = '700'; }
     btn('닫기', () => P.remove());
   }
   // ---- 📈 효과 수치: 수정기록(woong_edit_log)과 미리보기·서버 대조 기록으로 주마다 계산 (이 브라우저 기준) ----
@@ -1349,6 +1390,7 @@ const FILLER_SRC = String(async function () {
   { const n = ls.get(LOGK, []).length, b = baseOf(); const bar = P.querySelector('.logbar');
     bar.innerHTML = '<span class="logline">📝 수정 기록 ' + n + '건' + (b ? ' · ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + ' 📌 값과 [저장] 때 비교' : '') + '</span> · ';
     const ex = document.createElement('a'); ex.href = 'javascript:void(0)'; ex.textContent = '내보내기'; ex.style.cssText = 'color:#d1d5db;text-decoration:underline;cursor:pointer'; ex.onclick = e => { e.preventDefault(); exportLog(); }; bar.appendChild(ex);
+    bar.appendChild(document.createTextNode(' · ')); const lb = document.createElement('a'); lb.href = 'javascript:void(0)'; lb.textContent = learnLabel(); lb.className = 'lrnlink'; lb.style.cssText = 'color:#fcd34d;text-decoration:underline;cursor:pointer;font-weight:700'; lb.onclick = e => { e.preventDefault(); learnCopy(); }; bar.appendChild(lb);
     if (b) hookSave(); }
   hookLint();
   { const q = ls.get(QK, null); if (q && q.ids && q.ids.includes(CID)) { hookSave(); await queueStep(q); return; } }
@@ -1357,11 +1399,12 @@ const FILLER_SRC = String(async function () {
   if (hasValues) { btn('🔍 지금 설정 점검', () => start('check'), !clip); link('새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
   link('여러 크롤러 일괄 점검', batchHome);
-  link('⭐ 정답 사례로 표시', () => { const ok = goldenAdd({ cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], cur: current() }, '사람이 표시'); alertLine(ok ? '이 크롤러 설정을 정답 사례로 기억했어요 (같은 솔루션 매체 분석·도우미 회귀 점검에 씀).' : '추출정보가 없어 정답 사례로 기억하지 않았어요.'); });
+  link('🙋 못 찾은 값 알려주기', learnMissForm);
+  link('👍 맞음 (정답 사례로)', () => { setTimeout(learnRefresh, 0); const ok = goldenAdd({ cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], cur: current() }, '사람이 표시'); alertLine(ok ? '이 크롤러 설정을 정답 사례로 기억했어요 (같은 솔루션 매체 분석·도우미 회귀 점검에 씀).' : '추출정보가 없어 정답 사례로 기억하지 않았어요.'); });
   if (hasValues) link('📋 매핑 미리보기', pvClick);
   { const lp = ls.get(PVK, null); if (lp && lp.items && lp.items[0] && lp.items[0].cid === CID && lp.items[0].pv) link('지난 미리보기', () => pvShow(lp, 1, 1)); }
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v123';
+const FILLER_VER = 'v124';
 const FILLER_BOOKMARKLET = 0;
