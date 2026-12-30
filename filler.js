@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 139 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 140 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -401,6 +401,25 @@ const FILLER_SRC = String(async function () {
     const text = head + '\n이 글을 그대로 \'도우미 성장 기록\' 페이지의 🧠 학습함에 붙여 넣으세요.\n@@woong-learn@@' + JSON.stringify({ v: 1, at, ver: VER, fixes: b.fixes, ok: b.ok, miss: b.miss });
     copyText(text, () => { ls.set(LSK, Date.now()); learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건) → 도우미 성장 기록의 학습함에 붙여 넣으세요. 다음 복사는 이 뒤로 쌓인 것만.'); });
   }
+  // ⏰ 매일 오후 5시 자동 저장: 그날 쌓인 학습 거리를 '도우미_학습묶음_날짜_시각.txt'로 내려받는다 (다운로드 폴더)
+  //   아침 8시 30분 예약 작업(Claude)이 다운로드 폴더의 이 파일을 읽어 학습한다. 📌 창이 5시에 열려 있으면 그때, 아니면 5시 뒤 처음 📌를 쓸 때(다음 날 아침 포함) 한 번
+  //   내려받은 것은 '보냄'으로 쳐서 다음 파일·복사에 다시 넣지 않는다. 수정 기록 자체는 효과 수치·학습에 계속 쓰므로 지우지 않음(1000건 넘으면 원래대로 오래된 것부터 줄임)
+  const LAK = 'woong_learn_auto';
+  const learnCut = () => { const k = new Date(Date.now() + 9 * 3600000), d = Date.UTC(k.getUTCFullYear(), k.getUTCMonth(), k.getUTCDate(), 17) - 9 * 3600000; return Date.now() >= d ? d : d - 86400000; }; // 가장 최근의 오후 5시(한국 시각)
+  function learnAuto() {
+    try {
+      if (ls.get(LAK, 0) >= learnCut()) return;
+      const b = learnBundle(); if (!b.n) { ls.set(LAK, Date.now()); return; }
+      const now = Date.now(), at = new Date(now + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+      const text = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 (📌 ${VER}) · 오후 5시 자동 저장\n@@woong-learn@@` + JSON.stringify({ v: 1, at, ver: VER, auto: true, fixes: b.fixes, ok: b.ok, miss: b.miss });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })); a.download = '도우미_학습묶음_' + at.replace(/[-:]/g, '').replace(' ', '_') + '.txt';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      ls.set(LSK, now); ls.set(LAK, now); learnRefresh();
+      alertLine('⏰ 오늘 학습 거리 ' + b.n + '건을 다운로드 폴더에 저장했어요 (' + a.download + ') — 내일 아침 8시 30분에 자동으로 학습해요.');
+    } catch (e) { }
+  }
+  // 📌 창이 열려 있으면 다음 오후 5시에 한 번 더 확인 (12시간 안일 때만)
+  const learnTimer = () => { const next = learnCut() + 86400000, ms = next - Date.now(); if (ms > 0 && ms < 12 * 3600000) setTimeout(() => { if (document.body.contains(P)) learnAuto(); }, ms + 5000); };
   // 🙋 도우미가 못 찾은 값을 사람이 찾았을 때: 항목 + XPath(+메모)를 담아 두면 다음 학습 묶음에 들어간다
   function learnMissForm() {
     const old = P.querySelector('.learnf'); if (old) { old.remove(); return; }
@@ -1440,6 +1459,7 @@ const FILLER_SRC = String(async function () {
   }
   const DAYMS = 86400000;
 
+  learnAuto(); learnTimer();
   if (!onEdit) { batchHome(); return; }
   // 도우미 창에서 '결과 복사'한 내용이 있으면 바로 적용할지 묻는다 (자동 전달이 안 되는 환경 대비)
   let clip = null;
@@ -1450,6 +1470,11 @@ const FILLER_SRC = String(async function () {
     bar.innerHTML = '<span class="logline">📝 수정 기록 ' + n + '건' + (b ? ' · ' + new Date(b.ts + 9 * 3600000).toISOString().slice(5, 16).replace('T', ' ') + ' 📌 값과 [저장] 때 비교' : '') + '</span> · ';
     const ex = document.createElement('a'); ex.href = 'javascript:void(0)'; ex.textContent = '내보내기'; ex.style.cssText = 'color:#d1d5db;text-decoration:underline;cursor:pointer'; ex.onclick = e => { e.preventDefault(); exportLog(); }; bar.appendChild(ex);
     bar.appendChild(document.createTextNode(' · ')); const lb = document.createElement('a'); lb.href = 'javascript:void(0)'; lb.textContent = learnLabel(); lb.className = 'lrnlink'; lb.style.cssText = 'color:#fcd34d;text-decoration:underline;cursor:pointer;font-weight:700'; lb.onclick = e => { e.preventDefault(); learnCopy(); }; bar.appendChild(lb);
+    // 👍·🙋는 화면이 바뀌어도(📌 채우기·점검·저장 뒤) 남도록 맨 아래 줄에 둔다 (예전엔 첫 화면 링크 줄에만 있어 채우고 나면 사라짐)
+    { const row = document.createElement('div'); row.className = 'lrnrow'; row.style.cssText = 'margin-top:4px;font-size:12px';
+      const mk = (t, f) => { const a = document.createElement('a'); a.href = 'javascript:void(0)'; a.textContent = t; a.style.cssText = 'color:#86efac;text-decoration:underline;cursor:pointer;font-weight:700'; a.onclick = e => { e.preventDefault(); f(); }; return a; };
+      const goodMark = () => { setTimeout(learnRefresh, 0); const ok = goldenAdd({ cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], cur: current() }, '사람이 표시'); alertLine(ok ? '이 크롤러 설정을 정답 사례로 기억했어요 (같은 솔루션 매체 분석·도우미 회귀 점검에 씀).' : '추출정보가 없어 정답 사례로 기억하지 않았어요.'); };
+      row.append(mk('👍 맞음 (정답 사례로)', goodMark), document.createTextNode(' · '), mk('🙋 못 찾은 값 알려주기', learnMissForm)); bar.appendChild(row); }
     if (b) hookSave(); }
   hookLint();
   { const q = ls.get(QK, null); if (q && q.ids && q.ids.includes(CID)) { hookSave(); await queueStep(q); return; } }
@@ -1458,12 +1483,10 @@ const FILLER_SRC = String(async function () {
   if (hasValues) { btn('🔍 지금 설정 점검', () => start('check'), !clip); link('새로 분석해서 전체 채우기', () => start('new')); }
   else btn('🆕 분석해서 채우기', () => start('new'), !clip);
   link('여러 크롤러 일괄 점검', batchHome);
-  link('🙋 못 찾은 값 알려주기', learnMissForm);
-  link('👍 맞음 (정답 사례로)', () => { setTimeout(learnRefresh, 0); const ok = goldenAdd({ cid: CID, media: mediaHost, url: mediaUrl, mid: midOf(document), cms: ((ls.get(BASEK, {})[CID]) || {}).cms || [], cur: current() }, '사람이 표시'); alertLine(ok ? '이 크롤러 설정을 정답 사례로 기억했어요 (같은 솔루션 매체 분석·도우미 회귀 점검에 씀).' : '추출정보가 없어 정답 사례로 기억하지 않았어요.'); });
   if (hasValues) link('📋 매핑 미리보기', pvClick);
   { const lp = ls.get(PVK, null); if (lp && lp.items && lp.items[0] && lp.items[0].cid === CID && lp.items[0].pv) link('지난 미리보기', () => pvShow(lp, 1, 1)); }
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v125';
+const FILLER_VER = 'v126';
 const FILLER_BOOKMARKLET = 0;
