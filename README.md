@@ -4,7 +4,7 @@
 
 <b>크롤러 설정을 사람이 하던 일에서, 사람은 예외만 보는 일로.</b>
 
-`규칙 v133` · `📌 v122` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 45곳`
+`규칙 v134` · `📌 v122` · `도우미 프로그램 v1.6.1` · `규칙 + 솔루션별 학습 + 정답 사례 + 후보 채점기` · `회귀 허브 47곳`
 
 </div>
 
@@ -18,13 +18,13 @@
 | | |
 |---|---|
 | 기간 | 2026.12.17 ~ 2026.12.30 |
-| 업데이트 | 규칙 v29 → v133, <b>104번</b> |
-| 가장 최근 (2026.12.30) | v126 → v133, <b>7번</b> |
-| 패치노트 | 날짜 묶음 9개 · 상세 패치 53개 |
+| 업데이트 | 규칙 v29 → v134, <b>105번</b> |
+| 가장 최근 (2026.12.30) | v126 → v134, <b>8번</b> |
+| 패치노트 | 날짜 묶음 9개 · 상세 패치 54개 |
 | 알아보는 솔루션 | <b>15종</b> (ND소프트·그누보드·WordPress·해피CGI·랭크업·netfu 등, 5종은 솔루션별 기본 위치까지) |
 | 알려진 추출 위치 | 기본 XPath <b>78개</b> + 기사 구조를 보고 바로 만드는 규칙 |
-| 고쳐서 학습한 매체 | 규칙·패치노트에 기록된 매체 <b>124곳</b> |
-| 회귀 테스트 | 로컬 시험 12개 · 실제 매체 저장본 <b>45곳</b>(회귀 허브, 2026.12.30 다시 모음) · 📌 설정 화면 모의 시험 |
+| 고쳐서 학습한 매체 | 규칙·패치노트에 기록된 매체 <b>126곳</b> |
+| 회귀 테스트 | 로컬 시험 12개 · 실제 매체 저장본 <b>47곳</b>(회귀 허브, 2026.12.30 다시 모음) · 📌 설정 화면 모의 시험 |
 
 <details>
 <summary>📋 알아보는 솔루션 15종 보기</summary>
@@ -151,9 +151,9 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 </details>
 
 <details>
-<summary>📋 고쳐서 학습한 매체 124곳 보기</summary>
+<summary>📋 고쳐서 학습한 매체 126곳 보기</summary>
 
-365뉴스월드 (mgsjeonguk.co.kr) · AI교육투데이 · IBS뉴스 · IT포커스 (itfocus.kr) · KOREA ISSUE TIMES (koreaissuetimes.org) · TCG뉴스 (tcgnews.kr) · TIME Korea (timekorea.co.kr) · UBIResearchNet (ubiresearchnet.com) · YTN (ytn.co.kr) · hgnet (hgnet.co.kr) · sj상주시대 (sjgen.com) · 거제뉴스와이드 · 거제뉴스피플 (geojenp.com) · 거제인터넷뉴스 · 경기경제신문 · 경기도 뉴스포털 (gnews.gg.go.kr) · 경남25시 (kn25.kr) · 경남여성신문 (gnnews.newsk.com) · 경농신문 (knni.co.kr) · 경북교육문화신문 · 경북시대 (경북시대.com) · 고양ㆍ파주신보 (kpsinbo.kr) · 골프장·골프·파크골프 신문 (ggpnews.com) · 공유뉴스 · 광주불교방송 · 광주전남인사이트 (kjinsight.kr) · 교민일보 · 교육희망 · 굿퓨처데일리 · 글로벌에픽 · 기하성총회신문 (admin.yesonlove.net) · 남도타임즈 · 남북경제신문 (nknewsgroup.com) · 넥스트인사이트뉴스 (nextinsight.news) · 넥스트팀뉴스 · 뉴스닷 · 뉴스아이앤지 · 뉴스업미디어 (newsupmedia.kr) · 뉴스저널1 · 뉴스헤드라인 · 담양매일신문 · 대한지방자치뉴스 · 더위클리 (theweekly.co.kr) · 동남권24뉴스 (esznews.com) · 레슬미디어 · 로봇교육신문 (robotimes.co.kr) · 루미팩트 · 링크투데이 · 메가포네 · 무비스트 (movist.com) · 문경포커스뉴스 (focusinews.com) · 믜디일보 · 민정뉴스 · 복음기도신문 · 부사관저널 (rokncojournal.com) · 비즈니스포스트 · 빌보드코리아 (billboard.co.kr) · 상주일보 (상주일보.kr) · 새조선신문 (josun.kr) · 세종25시 · 스타일조선 (stylechosun.co.kr) · 시니어경제신문 (seniorenews.com) · 시사큐브 (sisacube.com) · 신앙신보 · 아트타임즈 (arttimesnews.com) · 안양희망신문 (anyanghopenews.net) · 양주시민방송 · 여약사신문 · 열린톱뉴스 (yltopnews.kr) · 영남문화채널 · 예산미디어뉴스 · 오피니언타임즈 (theopiniontimes.news) · 울산뉴스 · 울산예술 · 월간 사인문화 · 육아방송 (childcaretv.co.kr) · 이그린뉴스 · 이볼드 (kr.imboldn.com) · 이슈앤경남 (gjbs789.com) · 인슈시그널 · 인저리타임 (injurytime.kr) · 인천게릴라뉴스 · 인천사이다뉴스 · 인천핫이슈 (kyungkm.org) · 일간경찰신문 · 잇지제주 · 재경일보 (jkn.co.kr) · 재난포커스 · 전북오늘신문 · 전북헤럴드 (kantgel.com) · 전주일보 (jj1news.com) · 중국망 한글판 · 진도신문 (jindosinmun.co.kr) · 채널Q뉴스 · 커리어뉴스 · 컨슈머뉴스 · 키즈로 · 타타타 저널 · 토픽트리 (topictree.co.kr) · 통영광장 (tyib.kr) · 통영인뉴스 (tyinnews.com) · 파이브틸뉴스 · 파인뉴스 · 팩토스미디어 · 팩트공감뉴스 · 팩트코어뉴스 · 프랜사이트 · 한국산업안전뉴스 · 한국탄소신문 (carbonnews.co.kr) · 한반도투데이 (hbdtoday.com) · 한빛국제뉴스 · 해병대저널 · 해피군포 (happygunpo.net) · 헤일메리뉴스 (hailmarynews.co.kr) · 호남미디어연합 (hnma.kr) · 화순중앙신문 (화순중앙신문.kr)
+365뉴스월드 (mgsjeonguk.co.kr) · AI교육투데이 · IBS뉴스 · IT포커스 (itfocus.kr) · KOREA ISSUE TIMES (koreaissuetimes.org) · TCG뉴스 (tcgnews.kr) · TIME Korea (timekorea.co.kr) · UBIResearchNet (ubiresearchnet.com) · YTN (ytn.co.kr) · hgnet (hgnet.co.kr) · sj상주시대 (sjgen.com) · 거제뉴스와이드 · 거제뉴스피플 (geojenp.com) · 거제인터넷뉴스 · 경기경제신문 · 경기도 뉴스포털 (gnews.gg.go.kr) · 경남25시 (kn25.kr) · 경남여성신문 (gnnews.newsk.com) · 경기북부종합뉴스 (gbnews.net) · 경농신문 (knni.co.kr) · 경북교육문화신문 · 경북시대 (경북시대.com) · 고려일보 (koreailbo.com) · 고양ㆍ파주신보 (kpsinbo.kr) · 골프장·골프·파크골프 신문 (ggpnews.com) · 공유뉴스 · 광주불교방송 · 광주전남인사이트 (kjinsight.kr) · 교민일보 · 교육희망 · 굿퓨처데일리 · 글로벌에픽 · 기하성총회신문 (admin.yesonlove.net) · 남도타임즈 · 남북경제신문 (nknewsgroup.com) · 넥스트인사이트뉴스 (nextinsight.news) · 넥스트팀뉴스 · 뉴스닷 · 뉴스아이앤지 · 뉴스업미디어 (newsupmedia.kr) · 뉴스저널1 · 뉴스헤드라인 · 담양매일신문 · 대한지방자치뉴스 · 더위클리 (theweekly.co.kr) · 동남권24뉴스 (esznews.com) · 레슬미디어 · 로봇교육신문 (robotimes.co.kr) · 루미팩트 · 링크투데이 · 메가포네 · 무비스트 (movist.com) · 문경포커스뉴스 (focusinews.com) · 믜디일보 · 민정뉴스 · 복음기도신문 · 부사관저널 (rokncojournal.com) · 비즈니스포스트 · 빌보드코리아 (billboard.co.kr) · 상주일보 (상주일보.kr) · 새조선신문 (josun.kr) · 세종25시 · 스타일조선 (stylechosun.co.kr) · 시니어경제신문 (seniorenews.com) · 시사큐브 (sisacube.com) · 신앙신보 · 아트타임즈 (arttimesnews.com) · 안양희망신문 (anyanghopenews.net) · 양주시민방송 · 여약사신문 · 열린톱뉴스 (yltopnews.kr) · 영남문화채널 · 예산미디어뉴스 · 오피니언타임즈 (theopiniontimes.news) · 울산뉴스 · 울산예술 · 월간 사인문화 · 육아방송 (childcaretv.co.kr) · 이그린뉴스 · 이볼드 (kr.imboldn.com) · 이슈앤경남 (gjbs789.com) · 인슈시그널 · 인저리타임 (injurytime.kr) · 인천게릴라뉴스 · 인천사이다뉴스 · 인천핫이슈 (kyungkm.org) · 일간경찰신문 · 잇지제주 · 재경일보 (jkn.co.kr) · 재난포커스 · 전북오늘신문 · 전북헤럴드 (kantgel.com) · 전주일보 (jj1news.com) · 중국망 한글판 · 진도신문 (jindosinmun.co.kr) · 채널Q뉴스 · 커리어뉴스 · 컨슈머뉴스 · 키즈로 · 타타타 저널 · 토픽트리 (topictree.co.kr) · 통영광장 (tyib.kr) · 통영인뉴스 (tyinnews.com) · 파이브틸뉴스 · 파인뉴스 · 팩토스미디어 · 팩트공감뉴스 · 팩트코어뉴스 · 프랜사이트 · 한국산업안전뉴스 · 한국탄소신문 (carbonnews.co.kr) · 한반도투데이 (hbdtoday.com) · 한빛국제뉴스 · 해병대저널 · 해피군포 (happygunpo.net) · 헤일메리뉴스 (hailmarynews.co.kr) · 호남미디어연합 (hnma.kr) · 화순중앙신문 (화순중앙신문.kr)
 
 <b>주소만 남은 매체</b>: `ablenews.co.kr` · `dnnkorea.kr` · `gjin.co.kr` · `gni.krdom.kr` · `idge.co.kr` · `incheonilbo.com` · `neu.kr` · `newsis.com`
 
@@ -174,12 +174,12 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 | 2026.12.24 | v74 → v88 | 14번 ■■■■■■■■■ |
 | 2026.12.28 | v88 → v107 | 19번 ■■■■■■■■■■■■ |
 | 2026.12.29 | v107 → v126 | 19번 ■■■■■■■■■■■■ |
-| 2026.12.30 | v126 → v133 | 7번 ■■■■■ |
+| 2026.12.30 | v126 → v134 | 8번 ■■■■■ |
 
 </details>
 
 <details>
-<summary><b>📈 성장 기록</b> — 2주 104번 업데이트 · 학습 매체 124곳 · 특이 사례 91건 · 정확도(회귀 허브 41곳): 찾은 항목 99.5% · 필수값 87.8%</summary>
+<summary><b>📈 성장 기록</b> — 2주 105번 업데이트 · 학습 매체 126곳 · 특이 사례 93건 · 정확도(회귀 허브 43곳): 찾은 항목 99.5% · 필수값 88.4%</summary>
 
 | 버전 | 날짜 | 새로 생긴 능력 |
 |---|---|---|
@@ -195,6 +195,7 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 | v129 | 12.30 | content 글 순서 지키기 |
 | <b>v130</b> | 12.30 | <b>회귀 허브 45곳 다시 모으고 정확도 재기</b> — 찾은 항목 94.8% → 96.3%, 필수값 78.0% → 82.9% |
 | v133 | 12.30 | 허브에서 틀리던 5곳 일반 규칙으로 — 찾은 항목 99.5%, 필수값 87.8% |
+| <b>v134</b> | 12.30 | <b>구형 표·frame 사이트 읽기</b> — frame→meta refresh→iframe 목록, 이름표 칸, 번호 붙은 id |
 
 <sub>굵은 줄은 일하는 방식이 크게 바뀐 업데이트예요. 주마다 쌓이는 실제 업무 숫자(손본 매체·자동 저장 비율·사람 손 항목·통과율)는 사내 '도우미 성장 기록' 페이지에서 봐요.</sub>
 
@@ -202,11 +203,11 @@ ND소프트 · <b>jtnews형</b> · list.php 계열 · coenworks · WordPress · 
 
 <b>최근 업데이트</b>
 
+- <b>v134</b> · 학습 묶음: 고려일보(frame·iframe 목록)·경기북부종합뉴스(구형 표) 스스로 찾음 · 세션값 PHPSESSID 자동 제거
 - <b>v133</b> · [✅ 활성으로 저장] 두 번째 클릭이 빗나가던 문제 · 허브 틀리던 5곳 고침 (정확도 99.5% · 87.8%)
 - <b>v132</b> · 미디어 목록 일괄 점검: ＋ 신규(미등록) / 등록된 크롤러 / 전부 골라 넣기
 - <b>v131</b> · 매핑 미리보기 [✅ 활성으로 저장] · 권장 추출정보 → 기사 원문 링크 · 수정기록 분석 반영
 - <b>v130</b> · 회귀 허브 45곳 다시 모으고 정확도 재기 · 틀린 항목 4가지 일반 규칙으로 · 채점기 다시 학습 · '도우미 값 그대로' 지표
-- <b>v129</b> · content 여러 줄을 글 순서대로 (첫 줄 살리기는 맨 위, 중간 문단은 앞·뒤로 나눔)
 
 👉 <a href="#-날짜별-패치노트">전체 패치노트 보기</a>
 
@@ -2630,7 +2631,7 @@ v116에서 답으로만 드렸던 매체들을, 같은 구조 매체도 도우�
 </details>
 
 <details open>
-<summary><b>📅 2026.12.30</b> — 규칙 v126 → v133</summary>
+<summary><b>📅 2026.12.30</b> — 규칙 v126 → v134</summary>
 
 <details>
 <summary><b>🔎 v127 패치 — "점검에서 파싱 링크 범위 부족 고침 · 반복 문단 안전하게 자동 빼기 · 뉴스 > 데이터 붙여 넣기로 학습"</b></summary>
@@ -2779,6 +2780,32 @@ v116에서 답으로만 드렸던 매체들을, 같은 구조 매체도 도우�
 - 매체 대표 메일과 기자 메일이 같은 골프장골프파크골프신문도 그대로 기자 메일을 찾는 것을 확인했어요.
 - 모의 시험: 설정 화면 미리보기에서 [✅ 활성으로 저장]을 두 번 누르면 저장되고, 열린 화면의 활성 칸도 체크돼요. 실제 미디어패스 화면에서는 저장하지 않는 시험판으로 두 번 클릭이 들어가는 것만 확인했어요.
 - 📌가 v122로 바뀌었어요. 자동 최신 📌·확장판은 그대로 쓰면 되고, 예전 방식 📌는 다시 끌어다 놓으세요. push 뒤 열려 있는 도우미 창과 미리보기는 닫거나 새로 고침하세요.
+
+</details>
+
+<details>
+<summary><b>🔎 v134 패치 — "학습 묶음: 구형 표·frame 사이트를 스스로 찾기"</b></summary>
+
+학습 묶음 3곳 중 2곳(경기북부종합뉴스·고려일보)은 도우미가 필수값을 못 찾았어요. 두 곳 모두 사이트를 저장해 회귀 허브에 넣고(47곳), 원인별로 일반 규칙을 고쳤어요. 나머지 1곳(양평신문고)은 netfu UA 안내만 나온 것이라 고칠 것이 없어요.
+
+- <b>첫 화면 넘기기를 순서와 상관없이 4단계까지</b>: frame → meta refresh → 다시 frame 식으로 섞인 첫 화면을 끝까지 따라가요. frame 안 페이지가 다시 meta refresh로 넘기면 넘어간 페이지로 비교해요 (예: 고려일보 `/` → `start.htm` → `2019/main.htm`).
+- <b>첫 화면 기사 목록이 iframe 안에만 있을 때</b>: 크롤러는 iframe 안을 따라가지 않으므로, iframe 안 페이지를 목록 후보로 따로 봐요. 그 기사 주소에서 번호·보기 명령을 뺀 <b>게시판 목록</b>도 후보로 넣어요. 그 결과 최근 기사가 올라오는 게시판을 골라요.
+  > 고려일보 시작 페이지 `2019/board.php?board=mainnews` (다른 게시판은 2025년에 멈춤)
+- <b>세션값 자동 제거</b>: 쿠키 없이 접속하면 PHP가 링크마다 붙이는 `&PHPSESSID=…`(접속마다 다름)를 모든 링크에서 빼고 봐요.
+- <b>이름표가 &lt;td&gt;인 구형 게시판</b>: `ㆍ기사 작성일`·`ㆍ고려일보 기자` 같은 이름표 칸 옆 칸을 게재시간·기자명으로 써요.
+  > `//td[contains(text(),"기사 작성일")]/following-sibling::td[1]` · `//td[contains(text(),"고려일보 기자")]/following-sibling::td[1]`
+- <b>기사 번호가 붙은 id</b>: `bodytextID1173`처럼 기사마다 바뀌는 id는 앞 글자로 잡아요. 제목이 본문 상자 맨 앞 칸에 있으면 그 칸을 제목으로 써요.
+  > content `//td[starts-with(@id,"bodytextID")]/text()[…]` · title `//td[starts-with(@id,"bodytextID")]/span`
+- <b>id·class 없는 표 레이아웃 본문·제목</b>: 직계 `<p>`가 가장 많은 상자를 본문으로, 그 바로 위 글자 칸 중 기자·날짜 줄이 아닌 것을 제목으로 써요. 다른 기사에서도 제목 모양인지 확인해요.
+  > 경기북부종합뉴스 content `//td[@style="padding:30px;"]` · title `//font[@class="17pt_b"]`
+- <b>분야 메뉴만 있고 전체기사 메뉴가 없는 사이트</b>: `section=10·20…`처럼 분야 값만 다른 메뉴가 4개 이상이면, 분야 값을 비운 주소도 전체 목록 후보로 봐요. 그 목록에서 링크 안 글자 태그 class로 기사 링크를 골라요.
+  > `?doc=news/main.htm&section=` · `//a[font[@class="11pt_b"]]/@href`
+- <b>제목 앞 [분류]</b>: 제목이 기사마다 "[경기도의회] …"처럼 분류로 시작하면 `substring-after(…,"] ")`로 뒤만 가져오고, 카테고리가 없으면 괄호 안 글자를 카테고리로 써요. "[단독]" 같은 말머리만 있는 경우는 그대로 둬요.
+
+#### 🧪 이전 수정 영향
+- 회귀 허브 47곳 중 측정 가능한 43곳: 찾은 항목 <b>99.5%</b>, 필수값 모두 맞은 사이트 <b>88.4%</b>. 새로 넣은 두 곳은 필수값을 모두 맞혀요 (고려일보는 정답과 XPath가 같아요).
+- 기존 45곳은 결과가 v133과 같아요. IT포커스는 저장본 링크에 세션값이 붙어 있어, 재생할 때 세션값을 뺀 주소로도 찾게 했어요. 결과는 같아요.
+- 📌는 바뀌지 않았어요 (v122 그대로). push 뒤 열려 있는 도우미 창만 닫거나 새로 고침하세요.
 
 </details>
 

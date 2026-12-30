@@ -1,4 +1,4 @@
-/* rules-version: 133 */
+/* rules-version: 134 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -119,7 +119,8 @@ function parseDate(s) {
 const fmt = ms => ms ? new Date(ms + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '-';
 const fmtMD = ms => ms ? new Date(ms + 9 * 3600000).toISOString().slice(5, 10) : '-';
 function safeDec(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
-function abs(href, base) { try { return new URL(href, base).href; } catch (e) { return null; } }
+// 쿠키를 안 쓰는 접속(크롤러·도우미)에 PHP가 링크마다 붙이는 세션값(&PHPSESSID=…)은 빼고 본다 — 접속마다 달라 같은 기사가 다른 주소가 된다 (예: 고려일보)
+function abs(href, base) { try { const u = new URL(href, base); if (/[?&](PHPSESSID|jsessionid|sessionid)=/i.test(u.search)) { for (const k of [...u.searchParams.keys()]) if (/^(PHPSESSID|jsessionid|sessionid)$/i.test(k)) u.searchParams.delete(k); } return u.href; } catch (e) { return null; } }
 
 /* ---------- URL 분류 ---------- */
 // 중국 CMS 주소 /2026-12/28/content_118829932.html (중국망 한글판·신화망 등)도 기사
@@ -378,12 +379,24 @@ function buildListXPath(doc, baseUrl, homeHost, keep) {
     bullet.get(key).add(u);
   }
   for (const [key, set] of bullet) if (set.size >= 5 && (!best || set.size > best.n)) best = { key, n: set.size };
+  // 상자에 id·class가 없고 링크 안 글자 태그에만 class가 있는 목록 (예: 경기북부종합뉴스 <a href="?doc=news/read.htm&ns_id=…"><font class="11pt_b">제목</font></a>)
+  {
+    const inner = new Map();
+    for (const a of anchors) {
+      const u = abs(a.getAttribute('href'), baseUrl); if (!u || !isArt(u)) continue;
+      let h; try { h = new URL(u).host; } catch (e) { continue; } if (h.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue;
+      const ch = a.children.length === 1 ? a.children[0] : null, cl = ch && (ch.getAttribute('class') || '').trim();
+      if (!cl || /["\s=<>]/.test(cl)) continue;
+      const key = `//a[${ch.tagName.toLowerCase()}[@class="${cl}"]]`; if (!inner.has(key)) inner.set(key, new Set()); inner.get(key).add(u);
+    }
+    for (const [key, set] of inner) if (set.size >= 5 && (!best || set.size > best.n)) best = { key, n: set.size, inner: true };
+  }
   if (!best || best.n < 3) return keep ? null : hrefPrefixList(doc, anchors, baseUrl, homeHost);
   // 기사 링크들이 공통 class를 가지면(예: a.new_tit) 그 class로 좁힌 경로도 시도
   const artA = anchors.filter(a => { const u = abs(a.getAttribute('href'), baseUrl); return u && isArt(u); });
   const clsCount = {}; artA.forEach(a => { const c = (a.getAttribute('class') || '').trim(); if (c && !/["=<>]/.test(c)) clsCount[c] = (clsCount[c] || 0) + 1; });
   const topCls = Object.entries(clsCount).sort((a, b) => b[1] - a[1])[0];
-  const tails = ['/a/@href', '//a/@href'];
+  const tails = best.inner ? ['/@href'] : ['/a/@href', '//a/@href'];
   if (topCls && topCls[1] >= Math.max(3, artA.length * 0.6)) tails.push(`//a[@class="${topCls[0]}"]/@href`);
   let jsHit = null;
   for (const tail of tails) {
@@ -536,7 +549,8 @@ function dynamicCandidates(samples) {
     for (const b of bodies.slice(0, 3)) {
       const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
       let base = null;
-      if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
+      if (id && !/"/.test(id) && /^[A-Za-z_-]{4,}\d{2,}$/.test(id) && !(cl && stableToks(cl).length)) base = `//${tag}[starts-with(@id,"${id.replace(/\d+$/, '')}")]`; // 기사 번호가 붙은 id (예: 고려일보 bodytextID1173)
+      else if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
       else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
       else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
       // 본문이 광고를 사이에 두고 같은 class 상자 여러 개로 나뉜 경우 (예: 부사관저널 article > div.kIoOHW_body ×2, 사이에 광고)
@@ -652,11 +666,13 @@ function dynamicCandidates(samples) {
     c.author.push(`normalize-space(substring-before(substring-after(${X},"("),","))`); c.email.push(`normalize-space(substring-before(substring-after(${X},","),")"))`); break;
   }
   // 게시판 표의 '이름표 칸 + 값 칸' (예: 육아방송 <th>작성자</th><td>미국 통신원</td>, <th>E-mail</th><td>…</td>)
-  { const LB = { author: /^(작성자|글쓴이|기자명?|기고자)$/, email: /^(e-?mail|이메일|메일)$/i, inserted: /^(등록일시?|작성일시?|게재일시?|입력일시?)$/ };
-    for (const { doc: d } of samples) for (const f of ['author', 'email', 'inserted']) for (const el of d.querySelectorAll('th,dt')) {
-      const t = el.textContent.replace(/\s+/g, ' ').replace(/[:：]/g, '').trim(), nx = el.nextElementSibling;
-      if (!LB[f].test(t) || !nx || !/^(TD|DD)$/.test(nx.tagName) || el.closest('footer,header,nav,aside')) continue;
-      const x = `//${el.tagName.toLowerCase()}[contains(.,"${t}")]/following-sibling::${nx.tagName.toLowerCase()}[1]`;
+  //   이름표가 <td>인 구형 게시판도 (예: 고려일보 <td class=b_detail_left>ㆍ기사 작성일</td><td>2026-12-23 (수) 12:45</td>, <td>ㆍ고려일보 기자</td><td>신호선</td>)
+  { const LB = { author: /^(작성자|글쓴이|기자명?|기고자|[가-힣A-Za-z]{2,10}\s기자)$/, email: /^(e-?mail|이메일|메일)$/i, inserted: /^(기사\s?)?(등록일시?|작성일시?|게재일시?|입력일시?)$/ };
+    for (const { doc: d } of samples) for (const f of ['author', 'email', 'inserted']) for (const el of d.querySelectorAll('th,dt,td')) {
+      if (el.tagName === 'TD' && (el.children.length || el.textContent.trim().length > 16)) continue;
+      const t = el.textContent.replace(/\s+/g, ' ').replace(/[:：]/g, '').trim().replace(/^[ㆍ·•\-*▶■□◆◇○●]\s?/, ''), nx = el.nextElementSibling;
+      if (!LB[f].test(t) || !nx || !/^(TD|DD)$/.test(nx.tagName) || el.closest('footer,header,nav,aside') || /"/.test(t)) continue;
+      const x = el.tagName === 'TD' ? `//td[contains(text(),"${t}")]/following-sibling::td[1]` : `//${el.tagName.toLowerCase()}[contains(.,"${t}")]/following-sibling::${nx.tagName.toLowerCase()}[1]`;
       if (xp(d, x).nodes[0] === nx) { if (!c[f].includes(x)) c[f].push(x); break; }
     } }
   // 제목 바로 아래 한 줄에 날짜·기자·이메일이 같이 적힌 경우 (예: 빌보드코리아 <span><time>2026.12.15</time> | by 김수경 | ksk@…</span>)
@@ -1227,6 +1243,8 @@ const fbQ = s => s && !/["\n]/.test(s);
 function fbAttr(el) {
   const id = el.getAttribute('id');
   if (id && fbQ(id) && !/\s/.test(id) && !/\d{3,}/.test(id)) return `[@id="${id}"]`;
+  // 기사 번호가 붙은 id(bodytextID1173)는 앞 글자로 (예: 고려일보 <td id="bodytextID1173"> → starts-with(@id,"bodytextID"))
+  if (id && fbQ(id) && /^[A-Za-z_-]{4,}\d{3,}$/.test(id) && !el.getAttribute('class')) { const pre = id.replace(/\d+$/, ''), r = xp(el.ownerDocument, `//${el.tagName.toLowerCase()}[starts-with(@id,"${pre}")]`).nodes; if (r.length === 1 && r[0] === el) return `[starts-with(@id,"${pre}")]`; }
   const cl = (el.getAttribute('class') || '').trim();
   const tk = stableToks(cl);
   if (cl && fbQ(cl) && tk.length) return /\s/.test(cl) ? `[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]` : `[@class="${cl}"]`;
@@ -1332,6 +1350,16 @@ function fbNearH1(el) {
   out.push(`//h1/following-sibling::${tag}[${k + 1}]`);
   return out;
 }
+// 직계 <p>가 3개 이상이고 그 글이 가장 많은 상자 (class·id 없는 표 레이아웃에서 한글 문서를 붙여 넣은 본문 <td style="padding:30px;"><p><span>… 예: 경기북부종합뉴스)
+function fbParaBox(d) {
+  let best = null, bestN = 0;
+  for (const el of d.querySelectorAll('body td, body div, body article, body section')) {
+    const ps = [...el.children].filter(c => c.tagName === 'P'); if (ps.length < 3) continue;
+    const n = ps.reduce((a, c) => a + c.textContent.replace(/\s/g, '').length, 0);
+    if (n > bestN && n >= 200 && !fbInChrome(el)) { best = el; bestN = n; }
+  }
+  return best;
+}
 function fbDomCands(field, samples) {
   const d = samples[0].doc, out = [];
   // 글자를 직접 감싼 요소만 (자식 하나가 같은 글자를 통째로 갖고 있으면 그 자식 쪽을 쓴다)
@@ -1367,6 +1395,13 @@ function fbDomCands(field, samples) {
     if (ttl.length >= 5) leaves.filter(el => tx(el) === ttl && !fbInChrome(el) && !el.closest('a') && !fbPath(lift(el))).forEach(el => {
       for (let c = el; c && c.tagName !== 'BODY' && tx(c) === ttl; c = c.parentElement) { const p = fbPathStyle(c); if (p) { const n = xp(d, p).nodes; if (n.length && n[0] === c) { out.push(p); break; } } }
     });
+    // 제목 칸 이름도 <title>도 쓸 수 없는 구형 표 레이아웃: 본문(p 묶음 상자) 바로 위쪽 글자 칸 중 기자·날짜 줄이 아닌 것 (예: 경기북부종합뉴스 <td class="subbigtext"><font class="17pt_b">제목</font>)
+    { const box = fbParaBox(d);
+      if (box) leaves.filter(el => { const t = tx(el); return t.length >= 8 && t.length <= 200 && (el.compareDocumentPosition(box) & 4) && !box.contains(el) && !fbInChrome(el) && !el.closest('a') && !/기자|특파원|@|^(home|홈)\s*>/i.test(t) && !(/^[\s\d.:\-/년월일시분초입력수정등록]+$/.test(t)); })
+        .reverse().slice(0, 4).map(el => { const e = lift(el), p = fbPath(e) || fbPathStyle(e); if (!p) return null; const n = xp(d, p).nodes; return n.length && n[0] === e ? p : null; })
+        // 다른 기사에서도 같은 경로가 기자·날짜 줄이 아닌 제목 모양 글자를 가리키는 것만, 위치 번호([4]) 없는 경로 먼저
+        .filter(p => p && samples.every(sm => { const v = String(xp(sm.doc, p).vals[0] || '').replace(/\s+/g, ' ').trim(); return v.length >= 8 && v.length <= 200 && !/기자|특파원|@/.test(v); }))
+        .sort((x, y) => /\[\d+\]/.test(x) - /\[\d+\]/.test(y)).forEach(p => out.push(p)); }
     // class 없는 제목 태그 (예: <div class="view-head"><h2>제목</h2>)
     leaves.filter(el => /^H[1-4]$/.test(el.tagName) && tx(el).length >= 5 && tx(el).length <= 200 && !fbInChrome(el) && !el.closest('a')).forEach(push);
   }
@@ -1375,6 +1410,7 @@ function fbDomCands(field, samples) {
     const own = el => [...el.childNodes].reduce((n, c) => n + (c.nodeType === 3 ? c.nodeValue.replace(/\s/g, '').length : (/^(B|STRONG|SPAN|FONT|I|EM|U|A|BR)$/.test(c.nodeName) ? 0 : 0)), 0);
     [...d.querySelectorAll('body *')].filter(el => !/^(SCRIPT|STYLE|NOSCRIPT|A|TEXTAREA)$/.test(el.tagName) && own(el) > 150 && !fbInChrome(el))
       .sort((a, b) => own(b) - own(a)).slice(0, 5).forEach(el => { const p = fbPath(el) || fbPathStyle(el.parentElement && !fbPath(el) ? el.parentElement : el) || fbPathStyle(el); if (p && xp(d, p).nodes.length <= 3) out.push(p); }); // 같은 경로가 여러 곳(사이드바 목록 등)을 가리키면 본문 상자가 아님
+    { const box = fbParaBox(d); if (box) { const p = fbPath(box) || fbPathStyle(box); if (p && xp(d, p).nodes.length === 1) out.push(p); } }
     // 본문이 <span>·<br>·<p>·<div>가 섞여 직접 글자가 적은 상자: class·id가 본문 상자 이름인 요소 (예: 채널Q뉴스 div.article-prose)
     [...d.querySelectorAll('[class],[id]')].filter(el => /(^|[\s_-])(article[-_]?(body|content|text|prose|view|txt)|news[-_]?(body|content|text|view|txt)|entry-content|post-content|view[-_]?(content|body|cont|txt)|prose)($|[\s_-])/i.test((el.getAttribute('class') || '') + ' ' + (el.id || '')) && el.textContent.replace(/\s/g, '').length > 200 && !fbInChrome(el))
       .forEach(el => { const tok = ((el.id && !/\d{4,}/.test(el.id)) ? null : ((el.getAttribute('class') || '').split(/\s+/).find(c => /prose|content|body|text|view|txt/i.test(c) && !/[\[\]:()&%=!@#]/.test(c))));
@@ -1744,9 +1780,11 @@ async function analyzeMain(input, progress, hop) {
   let homeDoc = parseHTML(home.text);
   // <meta http-equiv="refresh" content="0;URL=/main/index.html">로 넘기는 첫 화면(링크가 거의 없음) → 넘어간 페이지를 홈으로 본다
   //   예) 민정뉴스(랭크업) http://www.민정뉴스.com/ → /main/index.html
-  for (let k = 0; k < 2; k++) {
+  // 첫 화면 넘기기: meta refresh(링크가 거의 없는 첫 화면)와 frame 구조를 순서와 상관없이 4단계까지 따라간다
+  //   예) 고려일보 / (frameset) → start.htm (meta refresh) → 2019/main.htm
+  for (let step = 0; step < 4; step++) {
     const mr = homeDoc.querySelector('meta[http-equiv="refresh" i]'), m = mr && (mr.getAttribute('content') || '').match(/url\s*=\s*['"]?([^'";\s]+)/i);
-    if (!m || homeDoc.querySelectorAll('a[href]').length >= 10) break;
+    if (m && homeDoc.querySelectorAll('a[href]').length < 10) {
     const to = abs(m[1], home.final || url); let toHost = ''; try { toHost = new URL(to).host; } catch (e) { break; }
     if (noWww(toHost) !== noWww(homeHost)) {
       // 다른 도메인으로 넘기는 첫 화면(예: gdib.kr → gdib.dkbsoft.com)은 도메인 이동으로 보고, 넘어간 주소로 한 번만 다시 분석한다
@@ -1760,17 +1798,31 @@ async function analyzeMain(input, progress, hop) {
     LOG('첫 화면이 meta refresh로 넘어감 → ' + to);
     R.notes.push(`홈페이지가 ${to}로 바로 넘어가는(meta refresh) 첫 화면이라 넘어간 페이지로 분석했습니다.`);
     home.text = r.text; home.final = r.final || to; homeDoc = parseHTML(r.text); R.homePage = to;
-  }
-  // frame 구조 홈페이지(예: 남도타임즈·파인뉴스 계열 구형 솔루션): 첫 화면에 링크가 없고 frame 안 페이지에 메뉴·기사가 있다 → frame 안 페이지를 홈으로 본다
-  for (let depth = 0; depth < 2; depth++) {
-    const frames = [...homeDoc.querySelectorAll('frame[src],iframe[src]')].map(f => abs(f.getAttribute('src'), fin.href)).filter(u => { try { return noWww(new URL(u).host) === noWww(homeHost); } catch (e) { return false; } });
+      continue;
+    }
+    const frames = [...homeDoc.querySelectorAll('frame[src],iframe[src]')].map(f => abs(f.getAttribute('src'), home.final || R.homePage || fin.href)).filter(u => { try { return noWww(new URL(u).host) === noWww(homeHost); } catch (e) { return false; } });
     const linkN = homeDoc.querySelectorAll('a[href]').length;
     if (!frames.length || (linkN >= 10 && !homeDoc.querySelector('frameset'))) break;
-    const got = (await pool([...new Set(frames)].slice(0, 4), 2, async u => { const r = await api(u); return r.ok && r.status === 200 ? { u, r, n: parseHTML(r.text).querySelectorAll('a[href]').length } : null; })).filter(Boolean).sort((a, b) => b.n - a.n)[0];
+    const got = (await pool([...new Set(frames)].slice(0, 4), 2, async u => { let r = await api(u); if (!(r.ok && r.status === 200)) return null;
+      // frame 안 페이지가 다시 meta refresh로 넘기면(예: 고려일보 start.htm → 2019/main.htm) 넘어간 페이지로 센다 (아래 '바닥 frame'의 링크 수에 밀리지 않게)
+      let dd = parseHTML(r.text); const mr2 = dd.querySelector('meta[http-equiv="refresh" i]'), m2 = mr2 && (mr2.getAttribute('content') || '').match(/url\s*=\s*['"]?([^'";\s]+)/i);
+      if (m2 && dd.querySelectorAll('a[href]').length < 10) { const to2 = abs(m2[1], r.final || u); try { if (noWww(new URL(to2).host) === noWww(homeHost)) { const r2 = await api(to2); if (r2 && r2.ok && r2.status === 200) { u = to2; r = r2; dd = parseHTML(r2.text); } } } catch (e) { } }
+      return { u, r, n: dd.querySelectorAll('a[href]').length }; })).filter(Boolean).sort((a, b) => b.n - a.n)[0];
     if (!got || got.n <= linkN) break;
     LOG('frame 구조 → 안쪽 페이지로 분석: ' + got.u);
     R.notes.push(`홈페이지가 frame 구조라 안쪽 페이지(${got.u})의 메뉴·기사 링크로 분석했습니다.`);
-    home.text = got.r.text; homeDoc = parseHTML(got.r.text); R.homePage = got.u; // 크롤러는 frame 안을 안 따라가므로 시작 페이지도 안쪽 주소로
+    home.text = got.r.text; home.final = got.r.final || got.u; homeDoc = parseHTML(got.r.text); R.homePage = got.u; // 크롤러는 frame 안을 안 따라가므로 시작 페이지도 안쪽 주소로
+  }
+  // 첫 화면 기사 목록이 같은 사이트의 iframe 안에만 있는 구형 사이트: iframe 안 페이지의 링크를 첫 화면 링크로 함께 본다 (예: 고려일보 2019/main.htm → main_news3.php)
+  {
+    const HB0 = home.final || R.homePage || fin.href;
+    const artN = [...homeDoc.querySelectorAll('a[href]')].filter(a => { const u = abs(a.getAttribute('href'), HB0); return u && classifyUrl(u) === 'article'; }).length;
+    const ifr = [...new Set([...homeDoc.querySelectorAll('iframe[src]')].map(f => abs(f.getAttribute('src'), HB0)).filter(u => { try { return u && noWww(new URL(u).host) === noWww(homeHost) && !/\.(jpe?g|png|gif|pdf)$/i.test(new URL(u).pathname); } catch (e) { return false; } }))].slice(0, 6);
+    if (artN < 3 && ifr.length) {
+      const got = await pool(ifr, 3, async u => { const r = await api(u); return r && r.ok && r.status === 200 ? { u, d: parseHTML(r.text) } : null; });
+      // 크롤러는 iframe 안을 따라가지 않으므로 첫 화면에 섞지 않고, iframe 안 페이지를 목록 후보로 따로 본다 (listCandidates)
+      R._ifr = got.filter(Boolean);
+    }
   }
   SITE_NAME = [homeDoc.title || '', (homeDoc.querySelector('meta[property="og:site_name"]') || { getAttribute: () => '' }).getAttribute('content') || ''].join(' ');
   R.cms = detectCMS(home.text); LOG('CMS 판별: ' + (R.cms.join(', ') || '알 수 없음'));
@@ -2138,6 +2190,16 @@ async function analyzeMain(input, progress, hop) {
   {
     const cf = R.fields.find(f => f.field === 'category'), af = R.fields.find(f => f.field === 'author'), nv = v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim();
     const tf = R.fields.find(f => f.field === 'title');
+    // 제목 앞에 분류가 "[경기도의회] 제목"처럼 붙는 사이트: 제목은 "] " 뒤만, 카테고리가 없으면 괄호 안 글자를 카테고리로 (예: 경기북부종합뉴스)
+    if (tf && tf.sel && !/^(substring|concat|normalize)/.test(tf.sel.xpath) && !/\|/.test(tf.sel.xpath)) {
+      const P = (tf.sel.per || []).map(v => String((v || [])[0] || '').trim()), br = P.map(v => (v.match(/^\[([^\]\[]{1,15})\]\s/) || [])[1]).filter(Boolean);
+      if (br.length >= Math.max(2, Math.ceil(P.length * 2 / 3)) && new Set(br).size >= 2 && !br.some(b => /단독|속보|종합|포토|영상|칼럼|사설|기고|인터뷰|기획|특집|오피니언|사진/.test(b) && br.filter(x => x === b).length === br.length)) {
+        const x0 = tf.sel.xpath;
+        tf.sel = { ...tf.sel, xpath: `substring-after(${x0},"] ")`, per: P.map(v => [v.replace(/^\[[^\]]{1,15}\]\s/, '')]) };
+        tf.notes = [...(tf.notes || []), '제목 앞에 붙은 "[분류]"는 빼고 그 뒤만 가져옵니다.'];
+        if (cf && !cf.sel) { cf.sel = { xpath: `substring-before(substring-after(${x0},"["),"]")`, type: 'category', per: P.map(v => [(v.match(/^\[([^\]]{1,15})\]/) || [])[1] || '']), pass: br.length }; cf.why = []; cf.notes = ['제목 앞 "[분류]"의 괄호 안 글자를 카테고리로 씁니다.']; }
+      }
+    }
     // 카테고리 XPath가 기사마다 여러 칸을 잡는데 뒤 칸이 모든 기사에서 같은 글자(사이드 '관련 기사' 제목 등)면 첫 칸만 (예: 로봇교육신문 h2 '로봇' + '관련 기사')
     if (cf && cf.sel && cf.sel.type !== 'cfemails' && !/^\(/.test(cf.sel.xpath) && !/\|/.test(cf.sel.xpath)) {
       const P = cf.sel.per || [], multi = P.filter(v => (v || []).length > 1);
@@ -2172,6 +2234,20 @@ async function analyzeMain(input, progress, hop) {
   }
   applyRenderedRules(R, samples);
   // class·id 없는 옛 게시판(그누보드4 등): 제목은 <title>의 마지막 칸과 같은 글자 칸, 게재시간은 HTML 주석 안에만 있는 경우 (예: 경농신문 knni.co.kr)
+  // 제목이 본문 상자 맨 앞 글자 칸에 들어 있는 구형 게시판 (예: 고려일보 <td id="bodytextID1173"><span style=…>제목</span><br>본문…)
+  { const tf = R.fields.find(f => f.field === 'title'), cf = R.fields.find(f => f.field === 'content');
+    if (tf && !tf.sel && cf && cf.sel) {
+      const box = cf.sel.xpath.split(' | ')[0].replace(/\/(p|text\(\))(\[.*\])?$/, '').replace(/\/\/p(\[.*\])?$/, '');
+      for (const tag of ['span', 'b', 'strong', 'font', 'h1', 'h2', 'h3', 'h4']) {
+        const x = `${box}/${tag}`;
+        const per = samples.map(sm => { const n = xp(sm.doc, x).nodes.find(e => e.textContent.trim()); return n ? n.textContent.replace(/\s+/g, ' ').trim() : ''; });
+        const ok = per.filter(v => v.length >= 8 && v.length <= 200 && !/기자|@|^\d/.test(v)).length;
+        if (ok >= Math.max(1, Math.ceil(samples.length * 2 / 3)) && new Set(per).size > 1 && xp(samples[0].doc, x).nodes.length <= 3) {
+          tf.sel = { xpath: x, type: 'title', per: per.map(v => v ? [v] : []), pass: ok }; tf.why = [];
+          tf.notes = [...(tf.notes || []), `제목 칸 이름이 따로 없어, 본문 상자 안 첫 ${tag} 칸(제목 글자)을 썼습니다 (기사 ${ok}/${samples.length}건).`]; break;
+        }
+      }
+    } }
   { const tf = R.fields.find(f => f.field === 'title'); if (tf && !tf.sel) { const r = titleFromDocTitle(samples); if (r) { tf.sel = { ...r, type: 'title' }; tf.why = []; tf.notes = [...(tf.notes || []), `제목 칸에 class·id가 없어, 문서 제목(<title>)의 마지막 부분과 글자가 같은 칸을 찾았습니다 (기사 ${r.pass}/${samples.length}건).`]; } } }
   { const inf = R.fields.find(f => f.field === 'inserted'); if (inf && !inf.sel) { const r = commentDate(samples); if (r) { inf.sel = { ...r, type: 'inserted' }; inf.why = []; inf.notes = [...(inf.notes || []), `게재시간이 화면에는 안 보이고 HTML 주석(<!-- ${r.label} … -->) 안에만 있어 주석에서 잘라 옵니다. 데이터에서 시간이 맞게 들어오는지 한 번 확인하세요.`]; } } }
   applyLearned(R, samples);
@@ -3052,6 +3128,37 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
         const c = await htmlCandidate({ label: '목록 페이지 여러 쪽 ' + path0, type: 'gate', typeName: 'Gate(목록 여러 쪽)', startUrl: pat, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: `목록 한 쪽에 ${b.links.length}건뿐이라 쪽 번호({page})로 여러 쪽을 받습니다.` });
         c.pages = 3; R.candidates.push(c);
       }
+    }
+  }
+  // 첫 화면 기사 목록이 iframe 안에만 있는 사이트: iframe 안 페이지 + 그 기사 주소에서 번호를 뺀 게시판 목록 (예: 고려일보 main_news3.php · board.php?board=mainnews)
+  if ((R._ifr || []).length) {
+    const seenU = new Set(), arts = [];
+    for (const g of R._ifr) {
+      const b = buildListXPath(g.d, g.u, homeHost); if (b) arts.push(...b.links);
+      if (b && b.links.length >= 3 && !seenU.has(g.u)) { seenU.add(g.u); const c = await htmlCandidate({ label: '첫 화면 iframe 목록 ' + new URL(g.u).pathname, type: 'html', typeName: '일반(목록)', startUrl: g.u, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '첫 화면은 iframe으로 이 페이지를 불러옵니다 (크롤러는 iframe 안을 따라가지 않아 이 주소를 시작 페이지로).' }); if (c) R.candidates.push(c); }
+    }
+    // 기사 주소(board.php?board=X&command=body&no=N)에서 번호·보기 명령을 빼면 그 게시판 목록 (게시판마다 하나, 많이 나온 순으로 3개)
+    const grp = {};
+    for (const u of new Set(arts)) { try { const x = new URL(u); const q = [...x.searchParams].filter(([k, v]) => !/^\d+$/.test(v) && !/^(command|mode|act|action|cmd|page|s|sca)$/i.test(k)); if (!q.length || q.length === [...x.searchParams].length) continue; const lu = x.origin + x.pathname + '?' + q.map(([k, v]) => k + '=' + encodeURIComponent(v)).join('&'); grp[lu] = (grp[lu] || 0) + 1; } catch (e) { } }
+    for (const [lu] of Object.entries(grp).sort((a, b) => b[1] - a[1]).slice(0, 3)) {
+      if (seenU.has(lu)) continue; seenU.add(lu);
+      const r = await api(lu); if (!r || r.status !== 200) continue;
+      const b = buildListXPath(parseHTML(r.text), lu, homeHost); if (!b || b.links.length < 3) continue;
+      const c = await htmlCandidate({ label: '기사 주소의 게시판 목록 ' + new URL(lu).search, type: 'html', typeName: '일반(게시판 목록)', startUrl: lu, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length }); if (c) R.candidates.push(c);
+    }
+  }
+  // 분야 메뉴만 있고 전체기사 메뉴가 없는 사이트: 분야 값(section=10·20…)만 다른 메뉴 링크가 4개 이상이면 분야 값을 비운 주소가 전체 목록인 경우가 많다 (예: 경기북부종합뉴스 ?doc=news/main.htm&section=)
+  {
+    const grp = {};
+    for (const a of homeDoc.querySelectorAll('a[href]')) { const u = abs(a.getAttribute('href'), HB); if (!u) continue; let x; try { x = new URL(u); if (x.host.replace(/^www\./, '') !== homeHost.replace(/^www\./, '')) continue; } catch (e) { continue; }
+      for (const [k, v] of x.searchParams) { if (!/^(section|sec|sect|cate|category|categ|cat|code|sc|part|kind|gubun)$/i.test(k) || !v) continue; const key = x.href.replace(new RegExp('([?&]' + k + '=)[^&#]*'), '$1'); /* searchParams.set은 doc=news/main.htm의 /를 %2F로 바꿔서 글자로 바꾼다 */ (grp[key] = grp[key] || new Set()).add(v); } }
+    for (const [lu] of Object.entries(grp).filter(([, v]) => v.size >= 4).sort((a, b) => b[1].size - a[1].size).slice(0, 1)) {
+      if (R.candidates.some(c => c.startUrl === lu)) continue;
+      LOG('분야를 비운 전체 목록 확인: ' + lu);
+      const r = await api(lu); if (!r || r.status !== 200) continue;
+      const b = buildListXPath(parseHTML(r.text), lu, homeHost); if (!b || b.links.length < 5) { LOG('  → 기사 링크 묶음 없음'); continue; }
+      const c = await htmlCandidate({ label: '분야를 비운 전체 목록 ' + new URL(lu).search, type: 'html', typeName: '일반(전체 목록)', startUrl: lu, xpath: b.xpath, links: b.links, homeHost, perPage: b.links.length, extra: '메뉴의 분야 링크에서 분야 값을 비운 주소입니다 (모든 분야 기사가 나오는지 확인하세요).' });
+      if (c) R.candidates.push(c);
     }
   }
   // 기사 게시판 메뉴 (예: 아임웹 /magazine "매거진") — RSS에 채용·행사 같은 다른 게시판이 섞일 때 기사 게시판만 받기 위한 후보
