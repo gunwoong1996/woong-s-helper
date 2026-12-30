@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 132 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 133 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -624,7 +624,8 @@ const FILLER_SRC = String(async function () {
       if (!$w || !w.spider || typeof w.spider.checkValid !== 'function' || typeof w.spider.getFormData !== 'function') throw new Error('설정 화면의 저장 기능을 찾지 못했습니다');
       const l = [...o.doc.querySelectorAll('#spider-edit label')].find(x => x.textContent.replace(/\s+/g, '') === '활성'), box = l && l.querySelector('input[type="checkbox"]');
       if (!box) throw new Error('설정 화면에서 활성 칸을 찾지 못했습니다');
-      if (box.checked) return { already: true };
+      const syncHere = () => { try { if (!onEdit || String(cid) !== String(CID)) return; const hl = [...document.querySelectorAll('#spider-edit label')].find(x => x.textContent.replace(/\s+/g, '') === '활성'), hb = hl && hl.querySelector('input[type="checkbox"]'); if (hb && !hb.checked) { hb.checked = true; if ($) $(hb).trigger('change'); mark(hb.parentElement); } } catch (e) { } };
+      if (box.checked) { syncHere(); return { already: true }; }
       const before = snap(o.doc);
       $w(box).prop('checked', true).trigger('change');
       if (!box.checked) throw new Error('활성 칸을 체크하지 못했습니다');
@@ -634,6 +635,7 @@ const FILLER_SRC = String(async function () {
       if (!data || data.result !== 'success') throw new Error('저장 실패: ' + ((data && data.error) || '응답 없음'));
       const t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), lg = ls.get(LOGK, []);
       lg.push({ crawler: cid, media: '', filled: t, saved: t, kind: '활성 체크', ver: VER, same: true, diffs: [{ item: '활성', helper: '체크', saved: '체크', before: before.active ? '체크' : '' }], fillTs: Date.now() }); ls.set(LOGK, lg.slice(-1000));
+      syncHere(); // 이 화면에서 아직 저장 안 한 값이 있어도, 나중에 이 화면에서 저장할 때 활성이 풀리지 않게
       return { done: true };
     } finally { o.f.remove(); }
   }
@@ -729,7 +731,7 @@ const FILLER_SRC = String(async function () {
         `<table>${row('title', v.title, has('title'))}${row('author', v.author, has('author'))}${row('inserted', v.inserted, has('inserted'))}${row('category', v.category, has('category'))}${row('email', v.email, has('email'))}` +
         `<tr${has('content') || has('본문') ? ' class="hot"' : ''}><th>content</th><td>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}</div>${v.tail ? `<div class="ct tail">… ${esc(v.tail)}</div>` : ''}` : '<span class="none">없음</span>'}</td></tr></table></div>`; };
     // 활성 버튼: 이미 활성이면 표시만, 아니면 두 번 눌러 저장 (미리보기·서버 확인 뒤 설정 페이지를 다시 열 필요 없이)
-    const actBtn = it => it.activated || (it.cur && it.cur.active === true) ? '<span class="tag okb">✅ 활성</span>' : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}">✅ 활성으로 저장</button>`;
+    const actBtn = it => it.activated || (it.cur && it.cur.active === true) ? '<span class="tag okb">✅ 활성</span>' : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}" style="min-width:10.5em;white-space:nowrap">✅ 활성으로 저장</button>`;
     const card = it => { const d = it.pv, st = PVST[d.status] || PVST.err, sv = it.srv, srvBad = sv && sv.st !== 'ok', open = (d.status !== 'ok' && d.status !== 'skip') || srvBad;
       const quiet = d.status === 'ok' && !(d.server || []).length && !srvBad; // 근거가 다 맞으면 접고 '예외만 보기'에서 숨김
       const tags = d.status === 'err' ? [d.msg] : [d.links ? `링크 ${d.links}건` : '', d.arts && d.arts.length ? `기사 ${d.arts.filter(a => !(a.flags || []).length).length}/${d.arts.length}건 이상 없음` : '', ...(d.flags || []), d.note].filter(Boolean);
@@ -825,11 +827,13 @@ const FILLER_SRC = String(async function () {
     };
     // ✅ 활성으로 저장 (두 번 눌러 확인 — 저장이라서)
     d.querySelectorAll('button[data-act="active"]').forEach(b => { b.onclick = async ev => { ev.preventDefault(); ev.stopPropagation(); if (b.disabled) return;
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '한 번 더 누르면 활성으로 저장'; clearTimeout(b.__t); b.__t = setTimeout(() => { delete b.dataset.sure; b.textContent = '✅ 활성으로 저장'; }, 4000); return; }
+      // 글자 길이를 비슷하게 유지: 길어지면 줄이 바뀌어 버튼이 아래로 밀리고 두 번째 클릭이 빗나간다 (12.30 사용자 제보)
+      const errBox = b.closest('details') && b.closest('details').querySelector('.acterr'); if (errBox) errBox.remove();
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '한 번 더 → 저장'; clearTimeout(b.__t); b.__t = setTimeout(() => { delete b.dataset.sure; b.textContent = '✅ 활성으로 저장'; }, 8000); return; }
       clearTimeout(b.__t); b.disabled = true; b.textContent = '저장하는 중…';
       const cur = pvCur, it = cur && cur.res.items.find(x => String(x.cid) === b.dataset.cid);
       try { const r = await activateOne(b.dataset.cid); if (it) { it.activated = Date.now(); if (it.cur) it.cur.active = true; ls.set(cur.res.single ? PVK : BK, cur.res); } b.outerHTML = '<span class="tag okb">✅ 활성' + (r.already ? ' (이미 활성)' : ' 저장함') + '</span>'; }
-      catch (e) { b.disabled = false; delete b.dataset.sure; b.textContent = '⚠️ ' + String(e.message || e).slice(0, 60) + ' — 다시 누르기'; }
+      catch (e) { b.disabled = false; delete b.dataset.sure; b.textContent = '⚠️ 저장 못 함 · 다시'; const sm = b.closest('summary'); if (sm) sm.insertAdjacentHTML('afterend', '<div class="acterr" style="margin:6px 12px;padding:6px 10px;border:1px solid #dc2626;border-radius:6px;color:#dc2626;font-size:13px">활성으로 저장하지 못했어요: ' + esc(String(e.message || e)) + '</div>'); }
     }; });
     if (closeFn) closeFn(d);
   };
@@ -1257,5 +1261,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v121';
+const FILLER_VER = 'v122';
 const FILLER_BOOKMARKLET = 0;

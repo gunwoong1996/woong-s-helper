@@ -1,4 +1,4 @@
-/* rules-version: 132 */
+/* rules-version: 133 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -165,6 +165,8 @@ function classifyUrl(u) {
   if (/^\/(index\.php)?\?(page_id|cat|tag|author|m|paged|s)=/.test(p)) return 'list';
   // 호(號)별 모아보기 주소(/weekly/2671/, /issue/45, /vol/12)는 기사가 아니라 그 호의 기사 목록 (예: 신앙신보 weekly-issues.xml)
   if (/^\/(weekly|issues?|vol|volumes?|editions?)\/\d{1,5}\/?$/i.test(url.pathname) && !url.search) return 'list';
+  // 그누보드 '내용 관리' 고정 페이지(/bbs/content.php?co_id=회사소개·약관)는 메뉴라 번호가 붙어도 기사가 아님 (예: 청주BBS 최신글 화면이 메뉴 링크만 남음)
+  if (/\/bbs\/content\.php$/i.test(url.pathname) && url.searchParams.has('co_id')) return 'list';
   if (LEARNED_ART.some(l => l.re.test(p))) return 'article';
   // 학습한 기사 주소(예: /h/contentxxx.html?idx=875137)와 다른 파일인데 번호가 한두 자리뿐이면 메뉴·목록 (예: 한반도투데이 /h/pview.html?idx=4&zcd=A)
   if (LEARNED_ART.length && url.search && !LEARNED_ART.some(l => l.path === url.pathname)) { const nums = [...url.searchParams.values()].filter(v => /^\d+$/.test(v)); if (nums.length && nums.every(v => v.length <= 2)) return 'list'; }
@@ -735,7 +737,9 @@ function pickField(field, cands, samples) {
     if ((field === 'title' || field === 'inserted') && samples.length > 1 && new Set(samples.map(s => s.url)).size > 1 && new Set(samples.map(s => (s.raw || '').length)).size > 1) { // 같은 페이지를 여러 번 받은 경우는 판단하지 않음
       const t0 = per.map(r => (r.vals[0] || '').trim()).filter(Boolean);
       // 게재시간은 같은 날 기사끼리 날짜만 같을 수 있어, 두 달 넘게 지난 날짜(창간·등록일)일 때만
-      if (t0.length > 1 && new Set(t0).size === 1 && (field === 'title' || !(parseDate(t0[0]) > Date.now() - 60 * DAY))) { tried.push(x + ` (모든 기사에서 "${t0[0].slice(0, 20)}"로 같음 → 기사 ${field === 'title' ? '제목' : '게재시간'} 아님)`); continue; }
+      // 단, 기사마다 <title>이 "그 값 | 매체명"(앞 칸 = 값, 뒤 칸 = 같은 매체명)이면 제목을 일부러 같게 단 글(사진 화보 'FASHION' 등)이라 제목으로 인정 (예: 스타일조선)
+      const docHead = field === 'title' && t0.length > 1 && samples.every(sm => { const pt = String(sm.doc.title || '').split(/\s+[|:\-–—]\s+/).map(z => z.trim()); return pt.length > 1 && pt[0] === t0[0] && pt.slice(1).join('|') !== t0[0]; }) && new Set(samples.map(sm => String(sm.doc.title || '').split(/\s+[|:\-–—]\s+/).slice(1).join('|').trim())).size === 1;
+      if (t0.length > 1 && new Set(t0).size === 1 && !docHead && (field === 'title' || !(parseDate(t0[0]) > Date.now() - 60 * DAY))) { tried.push(x + ` (모든 기사에서 "${t0[0].slice(0, 20)}"로 같음 → 기사 ${field === 'title' ? '제목' : '게재시간'} 아님)`); continue; }
     }
     // 기사(제목)는 서로 다른데 '본문'만 모든 기사에서 똑같으면 푸터 같은 공통 영역 (같은 페이지를 여러 번 받은 경우는 판단하지 않음)
     const heads = samples.map(s => { const h = s.doc.querySelector('h1,h2,title'); return (s.doc.title || '') + '|' + (h ? h.textContent.trim() : ''); });
@@ -775,6 +779,13 @@ function pickField(field, cands, samples) {
         if (pass >= need) return { xpath: x, type: field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried, skipped };
       }
     }
+    // 기자 메일 자리에 매체 제보·문의 메일만 나오면 기자 메일이 아니다 (예: 한국탄소신문 '작성자' 링크 = 상단 '문의/제보 carbonjebo@…')
+    if (field === 'email' && pass >= need) {
+      const ems = [...new Set(per.flatMap(r => r.vals.join(' ').match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []).map(e => e.toLowerCase()))];
+      const named = per.some(r => /기자|특파원|에디터|reporter/i.test(r.vals.join(' '))); // "○○○ 기자 : 메일"이면 매체 대표 메일과 같아도 기자 메일 (예: 골프장골프파크골프신문)
+      const tip = e => /jebo|^tips?@|^report@|^contact@|^webmaster@|^help@/.test(e) || !named && samples.some(sm => new RegExp('(제보|문의)[^<>@]{0,40}' + e.replace(/[.+]/g, '\\$&'), 'i').test(sm.raw || ''));
+      if (ems.length && ems.every(tip)) { tried.push(x + ` (매체 제보·문의 메일 ${ems[0]} → 기자 메일 아님)`); continue; }
+    }
     if (pass >= need) return { xpath: x, type: field === 'email' ? 'emails' : field, per: per.map(r => r.vals), nodes: per.map(r => r.nodes), pass, tried };
     tried.push(x);
   }
@@ -785,6 +796,8 @@ function pickField(field, cands, samples) {
 // [이름, 감지 정규식(단락 텍스트), XPath 조건, 짧은 단락에만 적용할 최대 길이]
 const NOISE = [
   ['해시태그', /^#/, 'starts-with(.,"#")', 0],
+  // 앞뒤를 '-'로 감싼 매체 안내·면책 문구 ("- ○○는 현장의 목소리를 우선합니다 -", "- 이 기사는 … 다를 수 있습니다 -", 예: KOREA ISSUE TIMES) — 끝도 '-'인 줄만 ("- 소제목" 줄은 본문)
+  ['앞뒤 - 안내 문구', /^\s*-.{4,250}-\s*$/, 'starts-with(.,"-") and contains(substring(.,string-length(.)-1),"-")', 260],
   // "○○ 바로가기☞" 같은 안내 링크 줄 (예: 경기도 뉴스포털 "경기주거복지포털 바로가기☞")
   ['바로가기 링크', /바로\s?가기/, 'contains(.,"바로가기")', 60],
   // 저작권 표기로 시작하는 단락은 길어도 뺀다 (뒤에 "제보 및 문의: (이메일 보호 스크립트)"가 붙어 길어진 경우, 예: 복음기도신문 "<저작권자 ⓒ … 출처를 기재하고 사용하세요.> 제보 및 문의: …")
@@ -2124,6 +2137,15 @@ async function analyzeMain(input, progress, hop) {
   // 카테고리가 기사마다 기자명과 똑같으면(예: 이볼드 entry-author를 카테고리로 잡음) 카테고리가 아니다 → 비운다
   {
     const cf = R.fields.find(f => f.field === 'category'), af = R.fields.find(f => f.field === 'author'), nv = v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim();
+    const tf = R.fields.find(f => f.field === 'title');
+    // 카테고리 XPath가 기사마다 여러 칸을 잡는데 뒤 칸이 모든 기사에서 같은 글자(사이드 '관련 기사' 제목 등)면 첫 칸만 (예: 로봇교육신문 h2 '로봇' + '관련 기사')
+    if (cf && cf.sel && cf.sel.type !== 'cfemails' && !/^\(/.test(cf.sel.xpath) && !/\|/.test(cf.sel.xpath)) {
+      const P = cf.sel.per || [], multi = P.filter(v => (v || []).length > 1);
+      const rest = new Set(multi.map(v => v.slice(1).map(z => String(z).trim()).join('|')));
+      if (multi.length >= Math.max(2, Math.ceil(P.length * 2 / 3)) && rest.size === 1) { cf.sel = { ...cf.sel, xpath: `(${cf.sel.xpath})[1]`, per: P.map(v => (v || []).slice(0, 1)) }; cf.notes = [...(cf.notes || []), '기사마다 뒤에 같은 글자(' + [...rest][0].slice(0, 20) + ')가 붙는 칸이 함께 잡혀 첫 칸만 쓰도록 했습니다.']; }
+    }
+    // 카테고리가 기사마다 제목과 똑같아도(제목 칸을 카테고리로 잡음) 카테고리가 아니다 (예: 스타일조선 h1.entry-title)
+    if (cf && cf.sel && tf && tf.sel) { const same = cf.sel.per.filter((v, i) => nv(v) && nv(v) === nv(tf.sel.per[i])).length; if (same >= Math.max(2, Math.ceil(cf.sel.per.length * 2 / 3))) { cf.sel = null; cf.notes = ['카테고리로 찾은 값이 기사마다 제목과 같아 비웠습니다 (제목 칸을 잘못 잡은 것).']; } }
     if (cf && cf.sel && af && af.sel) { const same = cf.sel.per.filter((v, i) => nv(v) && nv(v) === nv(af.sel.per[i])).length; if (same >= Math.max(2, Math.ceil(cf.sel.per.length * 2 / 3))) { cf.sel = null; cf.notes = ['카테고리로 찾은 값이 기사마다 기자명과 같아 비웠습니다 (기자 칸을 잘못 잡은 것).']; } }
   }
   tidyFields(R, samples);
@@ -4197,7 +4219,8 @@ const FILLER_SRC = String(async function () {
       if (!$w || !w.spider || typeof w.spider.checkValid !== 'function' || typeof w.spider.getFormData !== 'function') throw new Error('설정 화면의 저장 기능을 찾지 못했습니다');
       const l = [...o.doc.querySelectorAll('#spider-edit label')].find(x => x.textContent.replace(/\s+/g, '') === '활성'), box = l && l.querySelector('input[type="checkbox"]');
       if (!box) throw new Error('설정 화면에서 활성 칸을 찾지 못했습니다');
-      if (box.checked) return { already: true };
+      const syncHere = () => { try { if (!onEdit || String(cid) !== String(CID)) return; const hl = [...document.querySelectorAll('#spider-edit label')].find(x => x.textContent.replace(/\s+/g, '') === '활성'), hb = hl && hl.querySelector('input[type="checkbox"]'); if (hb && !hb.checked) { hb.checked = true; if ($) $(hb).trigger('change'); mark(hb.parentElement); } } catch (e) { } };
+      if (box.checked) { syncHere(); return { already: true }; }
       const before = snap(o.doc);
       $w(box).prop('checked', true).trigger('change');
       if (!box.checked) throw new Error('활성 칸을 체크하지 못했습니다');
@@ -4207,6 +4230,7 @@ const FILLER_SRC = String(async function () {
       if (!data || data.result !== 'success') throw new Error('저장 실패: ' + ((data && data.error) || '응답 없음'));
       const t = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' '), lg = ls.get(LOGK, []);
       lg.push({ crawler: cid, media: '', filled: t, saved: t, kind: '활성 체크', ver: VER, same: true, diffs: [{ item: '활성', helper: '체크', saved: '체크', before: before.active ? '체크' : '' }], fillTs: Date.now() }); ls.set(LOGK, lg.slice(-1000));
+      syncHere(); // 이 화면에서 아직 저장 안 한 값이 있어도, 나중에 이 화면에서 저장할 때 활성이 풀리지 않게
       return { done: true };
     } finally { o.f.remove(); }
   }
@@ -4302,7 +4326,7 @@ const FILLER_SRC = String(async function () {
         `<table>${row('title', v.title, has('title'))}${row('author', v.author, has('author'))}${row('inserted', v.inserted, has('inserted'))}${row('category', v.category, has('category'))}${row('email', v.email, has('email'))}` +
         `<tr${has('content') || has('본문') ? ' class="hot"' : ''}><th>content</th><td>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}</div>${v.tail ? `<div class="ct tail">… ${esc(v.tail)}</div>` : ''}` : '<span class="none">없음</span>'}</td></tr></table></div>`; };
     // 활성 버튼: 이미 활성이면 표시만, 아니면 두 번 눌러 저장 (미리보기·서버 확인 뒤 설정 페이지를 다시 열 필요 없이)
-    const actBtn = it => it.activated || (it.cur && it.cur.active === true) ? '<span class="tag okb">✅ 활성</span>' : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}">✅ 활성으로 저장</button>`;
+    const actBtn = it => it.activated || (it.cur && it.cur.active === true) ? '<span class="tag okb">✅ 활성</span>' : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}" style="min-width:10.5em;white-space:nowrap">✅ 활성으로 저장</button>`;
     const card = it => { const d = it.pv, st = PVST[d.status] || PVST.err, sv = it.srv, srvBad = sv && sv.st !== 'ok', open = (d.status !== 'ok' && d.status !== 'skip') || srvBad;
       const quiet = d.status === 'ok' && !(d.server || []).length && !srvBad; // 근거가 다 맞으면 접고 '예외만 보기'에서 숨김
       const tags = d.status === 'err' ? [d.msg] : [d.links ? `링크 ${d.links}건` : '', d.arts && d.arts.length ? `기사 ${d.arts.filter(a => !(a.flags || []).length).length}/${d.arts.length}건 이상 없음` : '', ...(d.flags || []), d.note].filter(Boolean);
@@ -4398,11 +4422,13 @@ const FILLER_SRC = String(async function () {
     };
     // ✅ 활성으로 저장 (두 번 눌러 확인 — 저장이라서)
     d.querySelectorAll('button[data-act="active"]').forEach(b => { b.onclick = async ev => { ev.preventDefault(); ev.stopPropagation(); if (b.disabled) return;
-      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '한 번 더 누르면 활성으로 저장'; clearTimeout(b.__t); b.__t = setTimeout(() => { delete b.dataset.sure; b.textContent = '✅ 활성으로 저장'; }, 4000); return; }
+      // 글자 길이를 비슷하게 유지: 길어지면 줄이 바뀌어 버튼이 아래로 밀리고 두 번째 클릭이 빗나간다 (12.30 사용자 제보)
+      const errBox = b.closest('details') && b.closest('details').querySelector('.acterr'); if (errBox) errBox.remove();
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = '한 번 더 → 저장'; clearTimeout(b.__t); b.__t = setTimeout(() => { delete b.dataset.sure; b.textContent = '✅ 활성으로 저장'; }, 8000); return; }
       clearTimeout(b.__t); b.disabled = true; b.textContent = '저장하는 중…';
       const cur = pvCur, it = cur && cur.res.items.find(x => String(x.cid) === b.dataset.cid);
       try { const r = await activateOne(b.dataset.cid); if (it) { it.activated = Date.now(); if (it.cur) it.cur.active = true; ls.set(cur.res.single ? PVK : BK, cur.res); } b.outerHTML = '<span class="tag okb">✅ 활성' + (r.already ? ' (이미 활성)' : ' 저장함') + '</span>'; }
-      catch (e) { b.disabled = false; delete b.dataset.sure; b.textContent = '⚠️ ' + String(e.message || e).slice(0, 60) + ' — 다시 누르기'; }
+      catch (e) { b.disabled = false; delete b.dataset.sure; b.textContent = '⚠️ 저장 못 함 · 다시'; const sm = b.closest('summary'); if (sm) sm.insertAdjacentHTML('afterend', '<div class="acterr" style="margin:6px 12px;padding:6px 10px;border:1px solid #dc2626;border-radius:6px;color:#dc2626;font-size:13px">활성으로 저장하지 못했어요: ' + esc(String(e.message || e)) + '</div>'); }
     }; });
     if (closeFn) closeFn(d);
   };
@@ -4830,7 +4856,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v121';
+const FILLER_VER = 'v122';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
