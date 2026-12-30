@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 135 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 136 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -978,6 +978,107 @@ const FILLER_SRC = String(async function () {
     if ((f.noSol || []).length) { const so = await mediaSol(mid || cid); if (so && f.noSol.includes(so)) return '거름: 솔루션 ' + so; if (!so) return '거름: 솔루션 확인 못 함 (' + (solWhy || '미디어 화면을 읽지 못함') + ' · 미디어 ' + (mid || cid) + ' → 직접 확인)'; }
     return '';
   };
+  // ---- 📄 설정 CSV 추출: 크롤러 설정 화면의 값을 '크롤러 설정 추출 양식' 23칸으로 뽑는다 (도우미 학습용 · 읽기만 하고 저장 안 함) ----
+  //   설정 화면 = 대부분의 칸 · 미디어 화면 = 솔루션 · 크롤링 미디어 목록 = 최종 크롤러 수정(마지막 칸)
+  const CSVH = ['크롤러 ID', '미디어 ID', '매체명', '홈페이지 URL', '크롤러 상태', '필드 입력방식', '시작 페이지', 'Gate 패턴', '시작 페이지 번호', '끝 페이지 번호', '파싱 링크', '추출정보', '기사 고유키', '비교 제외키', '허용 도메인', 'AJAX StartUrl', 'AJAX Gate', 'AJAX Article', 'User Agent', '크롤링 주기', '최소 크롤링 분량', '솔루션', '크롤러 최종 수정일'];
+  const csvText = rows => '\ufeff' + [CSVH, ...rows].map(r => r.map(v => '"' + String(v === null || v === undefined ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\r\n') + '\r\n';
+  const setRow = (d, cid) => {
+    const c = snap(d), F = n => d.querySelector('#spider-edit [name="' + n + '"]');
+    const opt = e => { const o = e && e.options && e.options[e.selectedIndex]; return o && o.value !== '' ? o.textContent.trim() : ''; };
+    const lines = p => [...d.querySelectorAll('#spider-edit [name="' + p + 'Val[]"]')].filter(i => !i.disabled && i.value.trim()).map(i => {
+      const row = i.closest('div.row'), via = opt(row.querySelector('[name="' + p + 'Via[]"]')); let t = opt(row.querySelector('[name="' + p + 'Type[]"]')); if (t === 'authors') t = 'author';
+      return t + (via && !/^(xpath|유형)$/i.test(via) ? '[' + via + ']' : '') + '=' + i.value.trim(); }).join('\n');
+    const lab = t => { const l = [...d.querySelectorAll('#spider-edit label')].find(x => x.textContent.replace(/\s+/g, '') === t), b = l && l.querySelector('input[type="checkbox"]'); return !!(b && b.checked); };
+    const a = d.querySelector('#sp-media-url'), gate = String(c.spiderTypeID) === '2', yn = b => b ? 'Y' : 'N', ua = F('userAgent');
+    const mode = opt(F('spiderTypeID')) || ({ 1: '일반', 2: 'Gate 패턴' }[String(c.spiderTypeID)] || '');
+    return [cid, midOf(d), (d.title || '').replace(/^\s*CR\.\s*/, '').trim(), a ? (a.getAttribute('href') || '').trim() : '', lab('장애') ? '장애' : c.active ? '활성' : '비활성', mode.replace(/\s*사용$/, ''),
+      gate ? '' : c.startUrls.join('\n'), gate ? c.urlPattern + (c.categs ? '\n{categ}=' + c.categs : '') : '', gate ? c.startNo : '', gate ? c.endNo : '', lines('parsed'), lines('field'), c.uniq, c.ignore, c.domains.join('\n'),
+      yn(c.ajaxStartUrl), yn(c.ajaxGate), yn(c.ajaxArticle), c.userAgent || (ua && ua.placeholder) || '', opt(F('cycle')).replace(/\s*(간격|주기)$/, ''), opt(F('min_crawl_days')), '', ''];
+  };
+  // 크롤링 미디어 목록 한 쪽에서 번호와 '최종 크롤러 수정' 날짜 (줄의 마지막 칸이 날짜일 때만)
+  const listRows = d => [...d.querySelectorAll('tr')].map(tr => { const a = tr.querySelector('a[href*="/admin/crawler/edit/"]'), t = tr.cells; if (!a || !t || !t.length) return null;
+    const id = (a.getAttribute('href').match(/\/edit\/(\d+)/) || [])[1], m = t[t.length - 1].textContent.trim().match(/^(\d{4}-\d\d-\d\d)(?:\s*(\d\d:\d\d))?/); return id ? { id, dt: m ? m[1] + (m[2] ? ' ' + m[2] : '') : '' } : null; }).filter(Boolean);
+  // 한 번 뽑은 크롤러는 다음에 건너뛴다: { 크롤러 번호: 뽑은 때 'YYYY-MM-DD HH:MM' } — 그 뒤에 설정을 고친 크롤러(목록의 최종 수정일이 더 나중)는 다시 뽑는다
+  const SDK = 'woong_set_done', SNK = 'woong_set_opt', LISTMAX = 500, LDATE = new Map();
+  const nowK = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  const setOpt = () => ({ n: 100, again: false, ...ls.get(SNK, {}) });
+  const isDone = (id, D) => { const t = D[id], m = LDATE.get(id); return !!t && !(m && (m.length > 10 ? m > t : m > t.slice(0, 10))); };
+  const zz3 = () => sleep(250);
+  // 지금 검색 조건의 목록을 앞에서부터 읽는다 (조건은 바꾸지 않음). enough(모은 번호)가 참이면 거기서 멈춘다
+  async function listScan(enough, prog) {
+    const seen = new Set();
+    for (let p = 1; p <= LISTMAX && !enough(seen); p++) {
+      let L; try { const r = await fetch('/admin/crawler/media/' + p, { credentials: 'same-origin' }); if (!r.ok) break; L = listRows(new DOMParser().parseFromString(await r.text(), 'text/html')); } catch (e) { break; }
+      const n0 = seen.size; L.forEach(x => { seen.add(x.id); if (x.dt) LDATE.set(x.id, x.dt); }); if (seen.size === n0) break; // 빈 쪽이거나 같은 쪽이 되풀이되면 끝
+      if (prog) prog(seen.size, p); await zz3();
+    }
+    return seen;
+  }
+  // 가볍게 읽기: 화면을 띄우지 않고 원본만 받는다. 처음 3곳은 화면으로 띄운 값과 견줘 똑같을 때만 그 뒤로 원본을 믿는다 (다르면 끝까지 화면으로)
+  const lite = { ok: 0, off: false, solOk: 0, solOff: false };
+  const rawDoc = async u => { const r = await fetch(u, { credentials: 'same-origin' }); if (!r.ok) throw new Error('응답 ' + r.status); return new DOMParser().parseFromString(await r.text(), 'text/html'); };
+  const readRow = async cid => {
+    let raw = null;
+    if (!lite.off) try { const d = await rawDoc(EDIT(cid)); if (d.querySelector('#spider-edit') && midOf(d)) raw = setRow(d, cid); } catch (e) { }
+    if (raw && lite.ok >= 3) return raw;
+    const o = await openCrawler(cid); let row; try { row = setRow(o.doc, cid); } finally { o.f.remove(); }
+    if (raw) { if (row[10] && raw.join('\u0001') === row.join('\u0001')) lite.ok++; else if (row[10]) lite.off = true; } // 빈 크롤러는 견줄 값이 없어 세지 않음
+    return row;
+  };
+  const readSol = async mid => {
+    if (solCache[mid]) return solCache[mid];
+    let v = null; try { v = solRead(await rawDoc('/admin/media/edit/' + mid), false); } catch (e) { }
+    if (v && v !== NOSOL) return (solCache[mid] = v);
+    if (v === NOSOL && !lite.solOff && lite.solOk >= 3) return (solCache[mid] = v);
+    const w = await solLive(mid); if (v === NOSOL && w) { if (w === NOSOL) lite.solOk++; else lite.solOff = true; }
+    v = w || v; if (v) solCache[mid] = v; return v;
+  };
+  let csvBusy = false;
+  // src: 번호 배열(칸에 넣은 번호) 또는 null(지금 목록 검색 결과에서 앞에서부터)
+  async function exportSet(src) {
+    if (csvBusy) return; csvBusy = true; const { n: max, again } = setOpt(), D = ls.get(SDK, {}), left = x => again || !isDone(x, D);
+    clearBtns(); let stop = false; const sb = btn('■ 멈추기 (여기까지 CSV로 받기)', () => { stop = true; sb.textContent = '읽던 매체까지만 하고 멈춰요…'; });
+    const note = '<div style="opacity:.7;margin-top:4px">설정 화면을 읽기만 해요. 수정·저장은 하지 않아요.</div>';
+    say('<b>📄 설정 CSV 추출</b><div class="prog" style="opacity:.8;margin-top:4px">뽑을 매체 고르는 중…</div>' + note);
+    const pr = (n, p) => { const e = P.querySelector('.prog'); if (e) e.textContent = '목록 ' + p + '쪽까지 ' + n + '곳 확인'; };
+    let pool;
+    if (src) { pool = src; if (src.some(x => !LDATE.has(x)) && /^\/admin\/crawler\/media/.test(location.pathname)) { let pg = 0; await listScan(m => stop || pg++ >= 10 || src.every(id => m.has(id)), pr); } } // 최종 수정일만 찾는 것이라 10쪽까지만
+    else pool = [...await listScan(m => stop || [...m].filter(left).length >= max, pr)];
+    const todo = pool.filter(left), ids = todo.slice(0, max), skip = pool.length - todo.length;
+    const home = () => { btn('처음으로', batchHome); btn('닫기', () => P.remove()); };
+    if (!ids.length) { csvBusy = false; clearBtns(); say('<b>📄 새로 뽑을 매체가 없어요</b><div style="margin-top:4px">' + (skip ? skip + '곳 모두 이미 뽑았어요. 다시 뽑으려면 처음 화면에서 <b>이미 뽑은 것도 포함</b>을 체크하세요.' : src ? '크롤러 번호를 먼저 넣어 주세요.' : '지금 검색 결과에 크롤러가 없어요.') + '</div>'); home(); return; }
+    const out = [], bad = [], noSol = [], t0 = Date.now();
+    const show = () => { const n = out.filter(Boolean).length + bad.length, m = n > 4 ? Math.ceil((Date.now() - t0) / n * (ids.length - n) / 60000) : 0; say('<b>📄 설정 CSV 추출 ' + n + '/' + ids.length + '</b><div style="opacity:.8;margin-top:4px">' + (skip ? '이미 뽑은 ' + skip + '곳 건너뜀' : '설정 읽는 중') + (m ? ' · 약 ' + m + '분 남음' : '') + '</div>' + note); };
+    show(); let next = 0;
+    const one = async () => { const i = next++, cid = ids[i];
+      try { const row = await readRow(cid), so = await readSol(row[1] || cid); if (so) row[21] = so; else noSol.push(cid); row[22] = LDATE.get(cid) || ''; out[i] = row; }
+      catch (e) { bad.push(cid + ' (' + String(e.message || e).slice(0, 60) + ')'); }
+      show(); await zz3(); };
+    while (!stop && next < ids.length && next < 3) await one(); // 처음 3곳은 견줘 보느라 하나씩
+    const lane = async () => { while (!stop && next < ids.length) await one(); }; await Promise.all([lane(), lane(), lane()]);
+    csvBusy = false; clearBtns(); const rows = out.filter(Boolean), noDt = rows.filter(r => !r[22]).length;
+    const save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' })); a.download = '크롤러_설정_추출_' + nowK().replace(/[-:]/g, '').replace(' ', '_') + '_' + rows.length + '곳.csv'; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+    let kept = true; if (rows.length) { save(); const D2 = ls.get(SDK, {}), t = nowK(); rows.forEach(r => { D2[r[0]] = t; }); kept = ls.set(SDK, D2); }
+    const more = src ? todo.length - rows.length - bad.length : ids.length === max ? max : 0;
+    say('<b>📄 설정 CSV ' + (rows.length ? '✅ ' + rows.length + '곳을 받았어요' : '❌ 읽은 매체가 없어요') + '</b>' + (rows.length ? ' (다운로드 폴더)<div style="margin-top:4px">' + (kept ? '이 매체들은 다음에 건너뛰어요.' : '⚠️ 뽑은 기록을 저장하지 못해 다음에 다시 나올 수 있어요 (저장 공간 부족).') + '</div>' : '') +
+      (noDt ? '<div style="margin-top:4px">· 최종 수정일을 못 찾아 빈칸: ' + noDt + '곳 (크롤링 미디어의 지금 검색 결과에서 뽑으면 채워져요)</div>' : '') + (noSol.length ? '<div>· 솔루션을 못 읽어 빈칸: ' + noSol.length + '곳 (' + esc(noSol.slice(0, 10).join(', ')) + (noSol.length > 10 ? ' …' : '') + ')</div>' : '') +
+      (bad.length ? '<div style="color:#fca5a5">· 설정 화면을 못 읽음: ' + bad.length + '곳 — ' + esc(bad.slice(0, 5).join(', ')) + (bad.length > 5 ? ' …' : '') + '</div>' : ''));
+    if (more > 0 && rows.length) btn('▶ 이어서 다음 ' + Math.min(more, max) + '곳 뽑기', () => exportSet(src), true);
+    if (rows.length) btn('⬇ 같은 파일 다시 받기', save); home();
+  }
+  // 일괄 점검 첫 화면의 설정 CSV 칸: 한 번에 몇 곳 · 이미 뽑은 것 건너뛰기
+  const setBox = ta => {
+    const o = setOpt(), D = ls.get(SDK, {}), cnt = Object.keys(D).length, onList = /^\/admin\/crawler\/media/.test(location.pathname);
+    const b = document.createElement('div'); b.className = 'setcsv'; b.style.cssText = 'margin-top:8px;border:1px solid #374151;border-radius:6px;padding:8px';
+    b.innerHTML = '<b>📄 설정 CSV 추출</b> <span style="opacity:.75">(도우미 학습용 · 읽기만 함)</span><div style="margin:6px 0;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center"><label>한 번에 <input class="sn" type="number" min="1" max="2000" value="' + (+o.n || 100) + '" style="width:72px;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:4px 6px"> 곳</label><label style="cursor:pointer"><input class="sa" type="checkbox"' + (o.again ? ' checked' : '') + '> 이미 뽑은 것도 포함</label></div><div style="opacity:.75">이미 뽑은 매체 <b>' + cnt + '</b>곳' + (cnt ? ' · 뽑은 뒤 설정을 고친 매체는 다시 나와요 · <a href="javascript:void(0)" class="sc" style="color:#86efac">기록 지우기</a>' : '') + '</div><div class="sb" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"></div>';
+    const keep = () => { const n = Math.max(1, Math.min(2000, Math.round(+b.querySelector('.sn').value) || 100)); ls.set(SNK, { n, again: b.querySelector('.sa').checked }); };
+    b.querySelector('.sn').onchange = keep; b.querySelector('.sa').onchange = keep;
+    const sc = b.querySelector('.sc'); let arm = 0; if (sc) sc.onclick = e => { e.preventDefault(); if (Date.now() - arm > 4000) { arm = Date.now(); sc.textContent = '한 번 더 누르면 ' + cnt + '곳 기록 지움'; return; } ls.set(SDK, {}); batchHome(); };
+    const add = (t, f, main) => { const x = document.createElement('button'); x.type = 'button'; x.textContent = t; x.style.cssText = 'min-height:32px;padding:5px 12px;border-radius:7px;border:0;cursor:pointer;font-weight:700;font-size:13px;' + (main ? 'background:#22c55e;color:#052e16' : 'background:#374151;color:#f9fafb'); x.onclick = () => { keep(); f(); }; b.querySelector('.sb').appendChild(x); };
+    if (onList) add('이 검색 결과에서 뽑기', () => exportSet(null), true);
+    add('위 칸의 번호로 뽑기', () => exportSet(idsFrom(ta.value)), !onList);
+    P.querySelector('.msg').appendChild(b);
+  };
   function batchHome() {
     clearBtns(); P.style.width = 'min(640px,94vw)';
     // 미디어 목록의 크롤러 칸: '+'(아직 크롤러 설정이 없는 신규)와 연필 아이콘(이미 등록된 크롤러)을 나눠 고를 수 있게 한다
@@ -1047,6 +1148,7 @@ const FILLER_SRC = String(async function () {
         tg.after(m); tg.textContent = '🚑 이상 크롤러 불러오기 ▴';
       });
     }
+    setBox(ta);
     btn('▶ 점검 시작', () => runBatch(idsFrom(ta.value).slice(0, 100)), !/^\/admin\/crawler\/media/.test(location.pathname));
     const last = ls.get(BK, null); if (last && last.items && last.items.length) btn('지난 결과 보기 (' + kst(last.ts) + ', ' + last.items.length + '개)', () => showBatch(last));
     queueBtn();
@@ -1261,5 +1363,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v122';
+const FILLER_VER = 'v123';
 const FILLER_BOOKMARKLET = 0;
