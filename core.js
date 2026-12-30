@@ -1,4 +1,4 @@
-/* rules-version: 134 */
+/* rules-version: 135 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -94,7 +94,8 @@ function xpRaw(doc, expr) {
   } catch (e) { return { ok: false, err: String(e.message || e), vals: [], nodes: [] }; }
 }
 function decodeEnt(s) {
-  return s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+  // 숫자 참조(&#038; = &)도 푼다 — 워드프레스 RSS link의 "?utm_source=rss&#038;utm_medium=…"를 그대로 두면 # 뒤가 잘린 주소가 된다 (예: 테크42)
+  return s.replace(/&#0*(\d{2,5});/g, (m, n) => String.fromCharCode(+n)).replace(/&#x([0-9a-f]{2,4});/gi, (m, h) => String.fromCharCode(parseInt(h, 16))).replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
 }
 function tagText(b, tag) {
   const t = tag.replace(':', '\\:');
@@ -525,7 +526,8 @@ function dynamicCandidates(samples) {
   for (const smp of samples.slice(0, 3)) {
   const d0 = smp.doc;
   const bodies = [];
-    d0.querySelectorAll('div,article,section,td').forEach(el => {
+    d0.querySelectorAll('div,article,section,td,span').forEach(el => { // span: 페이지 빌더 본문 상자 (예: 테크42 Oxygen <span class="ct-span oxy-stock-content-styles"><p>…)
+      if (el.tagName === 'SPAN' && !stableToks(el.getAttribute('class')).length) return; // 이름 없는 span(글자 감싸개)은 본문 상자로 보지 않는다 (예: 새조선신문 span[4])
       let pl = 0, tl = 0;
       for (const ch of el.childNodes) {
         if (ch.nodeType === 1 && ch.tagName === 'P') pl += ch.textContent.trim().length;
@@ -550,7 +552,7 @@ function dynamicCandidates(samples) {
       const el = b.el, tag = el.tagName.toLowerCase(), id = el.getAttribute('id'), cl = el.getAttribute('class');
       let base = null;
       if (id && !/"/.test(id) && /^[A-Za-z_-]{4,}\d{2,}$/.test(id) && !(cl && stableToks(cl).length)) base = `//${tag}[starts-with(@id,"${id.replace(/\d+$/, '')}")]`; // 기사 번호가 붙은 id (예: 고려일보 bodytextID1173)
-      else if (id && !/"/.test(id)) base = `//${tag}[@id="${id}"]`;
+      else if (id && !/"/.test(id) && !(/\d{3,}/.test(id) && cl && stableToks(cl).length)) base = `//${tag}[@id="${id}"]`; // 글 번호가 든 id(span-39-30019)는 class가 있으면 class로 (예: 테크42)
       else if (cl && !/"/.test(cl) && stableToks(cl).length) { const tk = stableToks(cl); base = !/\s/.test(cl.trim()) ? `//${tag}[@class="${cl.trim()}"]` : `//${tag}[contains(@class,"${tk.sort((a, b) => b.length - a.length)[0]}")]`; }
       else if (el.parentElement && el.parentElement.getAttribute('id')) base = `//${el.parentElement.tagName.toLowerCase()}[@id="${el.parentElement.getAttribute('id')}"]/${tag}`;
       // 본문이 광고를 사이에 두고 같은 class 상자 여러 개로 나뉜 경우 (예: 부사관저널 article > div.kIoOHW_body ×2, 사이에 광고)
