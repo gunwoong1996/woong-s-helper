@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 129 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 130 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -1015,17 +1015,17 @@ const FILLER_SRC = String(async function () {
   // ---- 📈 효과 수치: 수정기록(woong_edit_log)과 미리보기·서버 대조 기록으로 주마다 계산 (이 브라우저 기준) ----
   function weekOf(t) { const d = new Date(t + 9 * 3600000); const day = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - day); return d.toISOString().slice(0, 10); }
   function statsRows() {
-    const W = {}, g = k => W[k] || (W[k] = { media: new Set(), human: 0, humanItems: 0, auto: 0, fixAfter: 0, pv: 0, pvOk: 0, srv: 0, srvOk: 0, sc: 0, scOk: 0 });
+    const W = {}, g = k => W[k] || (W[k] = { media: new Set(), human: 0, humanItems: 0, asis: 0, auto: 0, fixAfter: 0, pv: 0, pvOk: 0, srv: 0, srvOk: 0, sc: 0, scOk: 0 });
     const tOf = r => { const m = String(r.saved || r.filled || '').match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - 9 * 3600000 : r.fillTs || 0; };
     const XF = ['title', 'author', 'inserted', 'content', 'category', 'email', 'email(cf)', 'nocontent', '파싱 링크', '시작 페이지', 'Gate URL'];
     for (const r of ls.get(LOGK, [])) {
       const t = tOf(r); if (!t) continue; const w = g(weekOf(t)); w.media.add(r.crawler);
       if (r.kind === '일괄 자동 저장') { w.auto++; continue; }
       if (r.kind === '일괄 저장 후 수정') w.fixAfter++;
-      w.human++; w.humanItems += (r.diffs || []).filter(d => XF.includes(d.item)).length;
+      w.human++; const di = (r.diffs || []).filter(d => XF.includes(d.item)).length; w.humanItems += di; if (!di) w.asis++; /* 📌 값 그대로 저장 */
     }
     for (const m of ls.get(MK, [])) { const w = g(weekOf(m.ts)); if (m.k === 'pv') { w.pv++; if (m.st === 'ok') w.pvOk++; } if (m.k === 'srv') { w.srv++; if (m.st === 'ok') w.srvOk++; } if (m.k === 'sc') { const [a, b] = String(m.st).split('/').map(Number); if (b) { w.sc += b; w.scOk += a; } } }
-    return Object.keys(W).sort().slice(-8).map(k => { const w = W[k], saves = w.auto + w.human; return { wk: k, media: w.media.size, saves, autoPct: saves ? Math.round(w.auto * 100 / saves) : null, touch: w.human ? Math.round(w.humanItems * 10 / w.human) / 10 : null, fixAfter: w.fixAfter, pv: w.pv, pvPct: w.pv ? Math.round(w.pvOk * 100 / w.pv) : null, srv: w.srv, srvPct: w.srv ? Math.round(w.srvOk * 100 / w.srv) : null, scPct: w.sc ? Math.round(w.scOk * 100 / w.sc) : null, sc: w.sc }; });
+    return Object.keys(W).sort().slice(-8).map(k => { const w = W[k], saves = w.auto + w.human; return { wk: k, media: w.media.size, saves, autoPct: saves ? Math.round(w.auto * 100 / saves) : null, asisPct: saves ? Math.round((w.auto + w.asis) * 100 / saves) : null, touch: w.human ? Math.round(w.humanItems * 10 / w.human) / 10 : null, fixAfter: w.fixAfter, pv: w.pv, pvPct: w.pv ? Math.round(w.pvOk * 100 / w.pv) : null, srv: w.srv, srvPct: w.srv ? Math.round(w.srvOk * 100 / w.srv) : null, scPct: w.sc ? Math.round(w.scOk * 100 / w.sc) : null, sc: w.sc }; });
   }
   function showStats() {
     clearBtns(); P.style.width = 'min(760px,96vw)';
@@ -1034,11 +1034,11 @@ const FILLER_SRC = String(async function () {
     const td = 'style="padding:4px 6px;border-bottom:1px solid #374151;text-align:right"';
     const used = lsUsage(), usedTxt = '<div style="margin-top:4px;opacity:.75">💾 도우미 기록 저장 공간: ' + Math.round(used / 1024) + 'KB / 약 5,000KB' + (used > 4e6 ? ' — 거의 찼어요. 차면 오래된 기록부터 자동으로 줄여요.' : '') + '</div>';
     say('<b>📈 프로젝트 혁명 · 효과 수치</b> <span style="opacity:.7">(이 브라우저 기록 기준, 최근 8주)</span>' + usedTxt +
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th><th>채점기·규칙 일치</th></tr></thead><tbody>' +
-      rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td><td ' + td + '>' + pc(r.scPct) + (r.sc ? ' (' + r.sc + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
-      '<div style="opacity:.75;margin-top:6px">· 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율 · 채점기·규칙 일치: 새 분석에서 채점기 1등 후보가 규칙이 고른 값과 같은 비율 (높아지면 2단계 검토)</div>');
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>도우미 값 그대로</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th><th>채점기·규칙 일치</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.asisPct) + '</b></td><td ' + td + '>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td><td ' + td + '>' + pc(r.scPct) + (r.sc ? ' (' + r.sc + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
+      '<div style="opacity:.75;margin-top:6px">· 도우미 값 그대로: 저장 중 도우미가 넣은 추출정보·수집 경로를 사람이 하나도 안 바꾸고 저장한 비율 (자동 저장 포함, 높을수록 좋음) · 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율 · 채점기·규칙 일치: 새 분석에서 채점기 1등 후보가 규칙이 고른 값과 같은 비율 (높아지면 2단계 검토)</div>');
     btn('📋 회의용 요약 복사', () => {
-      const t = ['주\t매체\t저장\t자동 저장 비율\t매체당 사람 손 항목\t자동 저장 후 사람 수정\t미리보기 통과\t서버 대조 통과\t채점기·규칙 일치'].concat(rows.map(r => [r.wk, r.media, r.saves, pc(r.autoPct), nv(r.touch), r.fixAfter, pc(r.pvPct), pc(r.srvPct), pc(r.scPct)].join('\t'))).join('\n');
+      const t = ['주\t매체\t저장\t도우미 값 그대로\t자동 저장 비율\t매체당 사람 손 항목\t자동 저장 후 사람 수정\t미리보기 통과\t서버 대조 통과\t채점기·규칙 일치'].concat(rows.map(r => [r.wk, r.media, r.saves, pc(r.asisPct), pc(r.autoPct), nv(r.touch), r.fixAfter, pc(r.pvPct), pc(r.srvPct), pc(r.scPct)].join('\t'))).join('\n');
       copyText(t, () => alertLine('표를 복사했어요 (엑셀·게시판에 붙여 넣기).'));
     }, true);
     btn('처음으로', batchHome);
@@ -1217,5 +1217,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v118';
+const FILLER_VER = 'v119';
 const FILLER_BOOKMARKLET = 0;

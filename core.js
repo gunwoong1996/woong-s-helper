@@ -1,4 +1,4 @@
-/* rules-version: 129 */
+/* rules-version: 130 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -868,7 +868,8 @@ function refineContent(sel, samples, more) {
       if (pure && pool.length >= 3) { sel.xpath = mm[1] + '//p'; sel.nodes = samples.map(s => xp(s.doc, sel.xpath).nodes); notes.push('본문 상자 안에 관련기사·광고 같은 다른 상자가 없어 //p(하위 전체)로 잡았습니다 → 본문이 한 단계 안쪽 상자에 들어간 기사(한글 문서 붙여넣기 등)도 나옵니다.'); }
     }
   }
-  const m = sel.xpath.match(/^(.*)\/(p|text\(\))$/);
+  // 끝에 조건이 붙은 경로(…//p[not(starts-with(.,"#"))])도 정리한다 — 조건은 그대로 두고 그 앞 상자·단락으로 나눈다 (예: 시사큐브 첫 줄 [시사큐브=○○ 기자])
+  const m = sel.xpath.match(/^(.*)\/(p|text\(\))$/) || sel.xpath.match(/^(.*?)\/(p|text\(\))((?:\[(?:[^\[\]]|\[[^\[\]]*\])*\])+)$/);
   if (!m || /\|/.test(sel.xpath)) { notes.push(...containerNoise(sel, samples)); return { xpath: sel.xpath, notes }; }
   const cont = m[1], tail = m[2];
   // //div[@id="x"]//p 처럼 하위 전체(//)로 잡은 경우 cont가 "/"로 끝난다 → 줄바꿈 글자(text())는 상자 바로 아래 것만 잡아야 <p> 글자와 겹치지 않는다
@@ -1112,9 +1113,10 @@ function refineContent(sel, samples, more) {
   //   "루미팩트 홍길동 기자 | 본문…"처럼 "|"로 이어 쓴 경우도 같다. 첫 줄이 <p> 없이 상자 바로 아래 글자(text())인 기사도 있어 두 갈래 모두 본다
   // "[매체명 홍길동 기자] 본문…"(기자]), "[호남미디어연합] 본문…"(매체명 꺾쇠)도 같다 — 첫 줄에서 그 표기 뒤 본문만 (지침 예: xal-body 기자])
   // "(동남권24뉴스=이정희 기자) 본문…"처럼 괄호로 닫는 표기(기자))도 같다 (예: 동남권24뉴스 esznews.com)
-  const tokOf = t => { const m = t.match(/(기자|특파원|통신원|객원기자)\s?[=|｜\])]/); if (m && m.index < 60) return m[0]; const b = t.match(/^\s*(\[[^\[\]"]{2,30}\])/); return b && !/사진|인터뷰|단독|속보|기고|칼럼|사설|포토|영상|종합|특집|기획|오피니언|논평|해설|주장|시론|기자수첩|편집자|알림|공지|안내|정정|반론|부고|인사/.test(b[1]) ? b[1] : null; };
+  const tokOf = t => { const m = t.match(/(기자|특파원|통신원)\s?[=|｜\])]/); /* '객원기자]'도 '기자]'로 — 기사마다 객원·일반이 섞여도 같은 표기로 센다 (예: 시사큐브) */ if (m && m.index < 60) return m[0]; const b = t.match(/^\s*(\[[^\[\]"]{2,30}\])/); return b && !/사진|인터뷰|단독|속보|기고|칼럼|사설|포토|영상|종합|특집|기획|오피니언|논평|해설|주장|시론|기자수첩|편집자|알림|공지|안내|정정|반론|부고|인사/.test(b[1]) ? b[1] : null; };
   const branches = [tail, ...(tail === 'p' && xpath.includes(` | ${contT}/text()`) ? ['text()'] : [])];
-  const leadOf = (s, br) => tokOf(xp(s.doc, at(br)).vals.find(v => v && v.length > 15) || '');
+  // 첫 긴 단락이 사진 설명이고 기자 표기는 둘째 단락에 있는 기사도 있다 → 앞쪽 긴 단락 2개까지 본다
+  const leadOf = (s, br) => { for (const v of xp(s.doc, at(br)).vals.filter(v => v && v.length > 15).slice(0, 2)) { const k = tokOf(v); if (k) return k; } return ''; };
   const perS = samples.map(s => branches.map(br => leadOf(s, br)));
   const tok = perS.flat().find(Boolean);
   let extra = null;
@@ -2119,6 +2121,11 @@ async function analyzeMain(input, progress, hop) {
     R.fields.push(out);
   }
   titleWithoutSuffix(R, samples);
+  // 카테고리가 기사마다 기자명과 똑같으면(예: 이볼드 entry-author를 카테고리로 잡음) 카테고리가 아니다 → 비운다
+  {
+    const cf = R.fields.find(f => f.field === 'category'), af = R.fields.find(f => f.field === 'author'), nv = v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim();
+    if (cf && cf.sel && af && af.sel) { const same = cf.sel.per.filter((v, i) => nv(v) && nv(v) === nv(af.sel.per[i])).length; if (same >= Math.max(2, Math.ceil(cf.sel.per.length * 2 / 3))) { cf.sel = null; cf.notes = ['카테고리로 찾은 값이 기사마다 기자명과 같아 비웠습니다 (기자 칸을 잘못 잡은 것).']; } }
+  }
   tidyFields(R, samples);
   // class 이름 뒤에 빌드 해시가 붙는 사이트(Next.js·CSS Modules, 예: article_body__W0OB2)는 다시 배포하면 해시가 바뀐다
   //   → @class="이름__해시"를 contains(@class,"이름__")로 바꾼다 (예: K-Study Times)
@@ -2155,10 +2162,16 @@ async function analyzeMain(input, progress, hop) {
   const cn = (R.candidates || []).filter(c => c.usable && c.hostMatch !== false && (c.articleLinks || []).length >= 3 && c.newest && c.newest < Date.now() + DAY).map(c => c.newest);
   R.lastArticle = Math.max(R.best.newest || 0, ...sd, ...cn) || null;
   // 최신 기사 목록을 자바스크립트로만 그리는 사이트는 옛 사이트맵 기사로 분석하게 된다 → 최근 기사 화면이 다를 수 있다고 알린다 (예: 인천핫이슈 — 최근 기사엔 기자명·"무단 전재" 꼬리 줄이 있음)
-  if (R.csrStart && !R.freshInput && sd.length && Date.now() - Math.max(...sd) > 30 * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 (최신 목록은 자바스크립트로만 그려져 원본 소스에 없음). 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
+  if (!R.freshInput && sd.length && Date.now() - Math.max(...sd) > (R.csrStart ? 30 : 365) * DAY) R.warns.push(`분석에 쓴 기사가 모두 ${Math.round((Date.now() - Math.max(...sd)) / DAY)}일 넘게 지난 옛 기사입니다 ${R.csrStart ? '(최신 목록은 자바스크립트로만 그려져 원본 소스에 없음)' : '(고른 목록 앞쪽이 옛 기사 — 최신 기사가 앞에 오는 RSS·전체기사 목록인지, 사이트가 개편됐는지 확인하세요)'}. 최근 기사는 기자명 칸·본문 끝 저작권 줄처럼 화면이 다를 수 있으니, 최근 기사 하나를 열어 author·content를 직접 확인하세요.`);
   // 추가 확인: 다른 모양·다른 위치의 기사 2건에 같은 XPath를 돌려 본다 (기사 형태가 둘 이상인 사이트, 예: 비즈니스포스트 일반 기사/인물 기사)
   if (!R.ajax) await verifyMore(R, samples, arts, getArt);
   repeatCheck(R, samples.concat(R._exDocs || []), samples.length); delete R._exDocs;
+  // 시작 페이지 주소에 세션값(PHPSESSID 등)이 붙어 있으면 뺀다 — 세션은 곧 만료되고 크롤러마다 달라야 한다 (예: IT포커스 목록 주소 …&PHPSESSID=…)
+  if (R.best && R.best.startUrl && /[?&;](PHPSESSID|jsessionid|sessionid|sid)=/i.test(R.best.startUrl)) {
+    const was = R.best.startUrl; R.best.startUrl = was.replace(/([?&;])(PHPSESSID|jsessionid|sessionid|sid)=[^&#]*(&|$)/ig, (m, a, k, e) => e ? a : '').replace(/[?&;]$/, '');
+    if (R.best.label) R.best.label = R.best.label.replace(/([?&;])(PHPSESSID|jsessionid|sessionid|sid)=[^&#\s]*(&|$)/ig, (m, a, k, e) => e ? a : '').replace(/[?&;](?=\s|$)/, '');
+    R.notes.push(`시작 페이지 주소의 세션값을 뺐습니다 (${was.length - R.best.startUrl.length}자).`);
+  }
   parseLinkCheck(R);
   // 주기·메모
   cycleAndMemo(R);
@@ -2331,6 +2344,7 @@ function parseLinkCheck(R) {
 // 메타 제목(og:title·<title>) 뒤에 " > 뉴스 | 매체명-슬로건"처럼 게시판·사이트 이름이 붙어 있으면, 기사 화면의 제목 요소를 쓴다
 //   예) 파이브틸뉴스: og:title "집행유예 제도는 … > 뉴스 | 파이브틸뉴스-세상을 향한 따뜻한 잔소리" → //div[@class="rb_bbs_wrap"]/h2
 function titleWithoutSuffix(R, samples) {
+  const norm0 = t => String(t || '').replace(/\s+/g, '').toLowerCase();
   const out = R.fields.find(f => f.field === 'title');
   if (!out || !out.sel || !/\/\/(meta|title)\b/.test(out.sel.xpath) || samples.length < 1) return;
   const vals = out.sel.per.map(v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim());
@@ -2340,7 +2354,9 @@ function titleWithoutSuffix(R, samples) {
   if (vals.length > 1) { let k = 0; const a = vals[0]; while (k < a.length && vals.every(v => v.length > k && v[v.length - 1 - k] === a[a.length - 1 - k])) k++; suf = a.slice(a.length - k); const m = suf.match(/(\s(>|\||-|::|·|–)\s|\s?(::|:|\|)\s?)\S.*$/); suf = m && m[0].length >= 4 ? m[0] : ''; }
   const site = siteNameOf(samples);
   const cut = v => { if (suf && v.endsWith(suf)) return v.slice(0, -suf.length).trim(); if (site) { const i = v.search(new RegExp('(\\s(>|\\||-|::|·|–)\\s|\\s?(::|:|\\|)\\s?)[^>|]*' + site.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))); if (i > 10) return v.slice(0, i).trim(); } return null; };
-  const heads = vals.map(cut);
+  // 앞머리 "[매체명] "도 같다 (예: sj상주시대 og:title "[sj 상주시대] 상주시 신흥동 목요회, …") — 모든 기사에 똑같이 붙은 괄호 머리만
+  const pm = vals[0].match(/^\s*[\[［【(]([^\]］】)]{2,20})[\]］】)]\s*/), pre = pm && vals.every(v => v.startsWith(pm[0])) && (!site || norm0(pm[1]).includes(norm0(site).slice(0, 4)) || vals.length > 1) ? pm[0] : '';
+  const heads = vals.map(v => { const c = cut(v); const b = c || (pre ? v : ''); return pre && b.startsWith(pre) ? b.slice(pre.length).trim() : c; });
   if (heads.filter(Boolean).length < Math.max(1, Math.ceil(samples.length * 2 / 3))) return;
   const norm = t => String(t || '').replace(/\s+/g, ' ').trim();
   const cands = [];
@@ -2349,13 +2365,14 @@ function titleWithoutSuffix(R, samples) {
     s.doc.querySelectorAll('h1,h2,h3,h4,strong,div,p,span,td,b').forEach(el => { if (el.children.length > 2 || fbInChrome(el)) return; if (norm(el.textContent) === h) { const x = fbPath(el); if (x) cands.push(x); } });
   });
   const tried = [...new Set(cands)].sort((a, b) => cands.filter(x => x === b).length - cands.filter(x => x === a).length);
+  if (pre) tried.push('//meta[@itemprop="name"]/@content', '//meta[@name="title"]/@content'); /* 화면 제목이 스크립트로 그려지는 사이트는 머리 없는 메타 제목 */
   for (const x of tried) {
     const sel = pickField('title', [x], samples);
     if (!sel) continue;
     const okN = sel.per.filter((v, i) => heads[i] && norm((v || [])[0]) === heads[i]).length;
     if (okN < Math.max(1, Math.ceil(samples.length * 2 / 3))) continue;
-    const tail = suf || vals[0].slice(heads[0] ? heads[0].length : 0);
-    out.sel = sel; out.notes = [`메타 제목 뒤에 "${tail.trim()}"가 붙어 있어 기사 화면의 제목(${x})을 씁니다.`];
+    const tail = pre && !suf ? pre : (suf || vals[0].slice(heads[0] ? heads[0].length : 0));
+    out.sel = sel; out.notes = [`메타 제목 ${pre && !suf ? '앞' : '뒤'}에 "${tail.trim()}"가 붙어 있어 ${/^\/\/meta/.test(x) ? '그 머리가 없는 제목' : '기사 화면의 제목'}(${x})을 씁니다.`];
     lxmlGuard(out, samples);
     return;
   }
@@ -2818,8 +2835,9 @@ function scorerFeat(f, x, samples) {
     avg(nv.map(v => /기자|특파원|에디터|통신원/.test(v) ? 1 : 0)), avg(per.map(r => Math.min(1, Math.max(0, (r.vals || []).length - 1) / 10))), 1 / (1 + x.length / 60), avg(per.map(r => (r.vals || []).length && VALID[f](r.vals) ? 1 : 0)), pos];
 }
 const SC_N = 21;
-// 기본 가중치: 회귀 허브 41곳(공개 뉴스 사이트) 후보 348개로 학습 (2026.12.29). 한 곳씩 빼고 학습해 맞혀 본 규칙 일치율 102/115 (89%)
-const SCORER_BASE = {"title": [-0.554, -0.051, 0.258, -0.006, -0.594, 0, -0.274, -0.184, -0.075, -0.364, 0.528, 0, 0.015, -0.105, -0.086, 0, -0.072, -0.063, -0.079, 0.212, -0.096], "author": [-0.387, -0.101, 0.25, -0.151, -0.554, 0, -0.145, 0, 0, -0.298, 0, 0.298, 0.24, 0, 0, -0.194, 0.329, 0, -0.05, 0.481, 0.19], "inserted": [-0.381, -0.04, 0.031, -0.008, 1.03, -0.493, 0.524, -0.107, -0.319, 0, 0, 0.265, 0.335, -0.04, 0.067, 0, 0, -0.258, -0.073, -0.04, 0.524], "content": [-1.842, -0.151, 0.096, -0.207, 0, 0, -0.027, -0.11, -0.237, -0.02, 0, 0.374, 0, -0.252, -0.041, -0.254, -0.212, 0.489, -0.095, -0.116, -0.293], "category": [0.306, 0.013, -0.099, -0.01, 1.11, 0, -0.37, -0.093, 0.293, 0.459, 0.116, 0, -0.225, 0, -0.395, 0, 0, 0.029, -0.097, 0.529, -0.168], "email": [0.073, 0.262, 0.121, -0.019, 0, 0, -0.495, -0.034, -1.218, -0.422, 0, 0.264, 0, 0, 0, -0.002, 0.641, -0.152, 0.411, 0.723, -0.567]};
+// 기본 가중치: 회귀 허브 41곳 후보 348개로 학습 (2026.12.29) → 새 회귀 허브 45곳(2026.12.30, 사람 판정으로 틀린 항목 뺌) 후보 378개로 다시 학습.
+//   새 허브에서 한 곳씩 빼고 맞혀 본 규칙 일치율: 예전 가중치 102/118 (86.4%) → 다시 학습 103/118 (87.3%)
+const SCORER_BASE = {"author": [-0.113, 0.174, 0.711, -0.523, -0.689, 0.297, 0.012, 0.0, 0.0, 0.188, 0.0, 0.298, -2.15, 0.0, 0.0, 0.072, -0.243, 0.0, -0.93, 1.207, 0.974], "category": [0.635, 0.261, -1.282, 0.284, 1.154, 0.0, -0.777, -1.23, 0.329, -0.648, 0.116, 0.162, 0.63, 0.0, -0.395, 0.0, -0.136, 0.055, 0.043, 0.777, 0.63], "content": [-1.356, 0.884, 0.792, -0.56, 0.0, 0.0, -0.569, -0.11, -0.771, -0.06, 0.0, -0.035, 0.0, -1.347, -0.191, -0.908, -0.615, 1.73, -0.013, 0.109, -1.346], "email": [-0.129, -0.349, 0.669, -0.262, 0.0, 0.703, -1.466, -0.81, -0.993, -0.128, 0.0, -0.512, 0.547, 0.0, 0.0, 1.004, 0.892, -0.369, 0.872, 1.225, -1.815], "inserted": [-0.392, -0.097, 0.205, 0.096, 1.419, -1.278, 0.8, -0.391, -0.603, 0.0, 0.0, 0.443, 0.57, -0.055, 0.143, 0.0, 0.0, -0.799, 0.021, -0.097, 1.779], "title": [-0.315, 0.067, 1.332, 0.179, -0.984, 0.0, -1.208, -0.392, -0.996, -0.896, 1.164, 0.0, -0.113, -0.136, -0.086, 0.0, -0.072, -0.063, -0.829, 0.33, 0.164]};
 function scorerW(f) { try { const o = JSON.parse(localStorage.getItem('woong_scorer') || '{}'); if (Array.isArray(o[f]) && o[f].length === SC_N) return o[f]; } catch (e) { } return SCORER_BASE[f] || null; }
 const scSig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const scP = (w, v) => scSig(w.reduce((a, b, i) => a + b * v[i], 0));
@@ -4569,17 +4587,17 @@ const FILLER_SRC = String(async function () {
   // ---- 📈 효과 수치: 수정기록(woong_edit_log)과 미리보기·서버 대조 기록으로 주마다 계산 (이 브라우저 기준) ----
   function weekOf(t) { const d = new Date(t + 9 * 3600000); const day = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - day); return d.toISOString().slice(0, 10); }
   function statsRows() {
-    const W = {}, g = k => W[k] || (W[k] = { media: new Set(), human: 0, humanItems: 0, auto: 0, fixAfter: 0, pv: 0, pvOk: 0, srv: 0, srvOk: 0, sc: 0, scOk: 0 });
+    const W = {}, g = k => W[k] || (W[k] = { media: new Set(), human: 0, humanItems: 0, asis: 0, auto: 0, fixAfter: 0, pv: 0, pvOk: 0, srv: 0, srvOk: 0, sc: 0, scOk: 0 });
     const tOf = r => { const m = String(r.saved || r.filled || '').match(/(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - 9 * 3600000 : r.fillTs || 0; };
     const XF = ['title', 'author', 'inserted', 'content', 'category', 'email', 'email(cf)', 'nocontent', '파싱 링크', '시작 페이지', 'Gate URL'];
     for (const r of ls.get(LOGK, [])) {
       const t = tOf(r); if (!t) continue; const w = g(weekOf(t)); w.media.add(r.crawler);
       if (r.kind === '일괄 자동 저장') { w.auto++; continue; }
       if (r.kind === '일괄 저장 후 수정') w.fixAfter++;
-      w.human++; w.humanItems += (r.diffs || []).filter(d => XF.includes(d.item)).length;
+      w.human++; const di = (r.diffs || []).filter(d => XF.includes(d.item)).length; w.humanItems += di; if (!di) w.asis++; /* 📌 값 그대로 저장 */
     }
     for (const m of ls.get(MK, [])) { const w = g(weekOf(m.ts)); if (m.k === 'pv') { w.pv++; if (m.st === 'ok') w.pvOk++; } if (m.k === 'srv') { w.srv++; if (m.st === 'ok') w.srvOk++; } if (m.k === 'sc') { const [a, b] = String(m.st).split('/').map(Number); if (b) { w.sc += b; w.scOk += a; } } }
-    return Object.keys(W).sort().slice(-8).map(k => { const w = W[k], saves = w.auto + w.human; return { wk: k, media: w.media.size, saves, autoPct: saves ? Math.round(w.auto * 100 / saves) : null, touch: w.human ? Math.round(w.humanItems * 10 / w.human) / 10 : null, fixAfter: w.fixAfter, pv: w.pv, pvPct: w.pv ? Math.round(w.pvOk * 100 / w.pv) : null, srv: w.srv, srvPct: w.srv ? Math.round(w.srvOk * 100 / w.srv) : null, scPct: w.sc ? Math.round(w.scOk * 100 / w.sc) : null, sc: w.sc }; });
+    return Object.keys(W).sort().slice(-8).map(k => { const w = W[k], saves = w.auto + w.human; return { wk: k, media: w.media.size, saves, autoPct: saves ? Math.round(w.auto * 100 / saves) : null, asisPct: saves ? Math.round((w.auto + w.asis) * 100 / saves) : null, touch: w.human ? Math.round(w.humanItems * 10 / w.human) / 10 : null, fixAfter: w.fixAfter, pv: w.pv, pvPct: w.pv ? Math.round(w.pvOk * 100 / w.pv) : null, srv: w.srv, srvPct: w.srv ? Math.round(w.srvOk * 100 / w.srv) : null, scPct: w.sc ? Math.round(w.scOk * 100 / w.sc) : null, sc: w.sc }; });
   }
   function showStats() {
     clearBtns(); P.style.width = 'min(760px,96vw)';
@@ -4588,11 +4606,11 @@ const FILLER_SRC = String(async function () {
     const td = 'style="padding:4px 6px;border-bottom:1px solid #374151;text-align:right"';
     const used = lsUsage(), usedTxt = '<div style="margin-top:4px;opacity:.75">💾 도우미 기록 저장 공간: ' + Math.round(used / 1024) + 'KB / 약 5,000KB' + (used > 4e6 ? ' — 거의 찼어요. 차면 오래된 기록부터 자동으로 줄여요.' : '') + '</div>';
     say('<b>📈 프로젝트 혁명 · 효과 수치</b> <span style="opacity:.7">(이 브라우저 기록 기준, 최근 8주)</span>' + usedTxt +
-      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th><th>채점기·규칙 일치</th></tr></thead><tbody>' +
-      rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td><td ' + td + '>' + pc(r.scPct) + (r.sc ? ' (' + r.sc + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
-      '<div style="opacity:.75;margin-top:6px">· 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율 · 채점기·규칙 일치: 새 분석에서 채점기 1등 후보가 규칙이 고른 값과 같은 비율 (높아지면 2단계 검토)</div>');
+      '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:8px;color:#f9fafb"><thead><tr style="text-align:right;border-bottom:1px solid #4b5563"><th style="text-align:left">주(월요일)</th><th>매체</th><th>저장</th><th>도우미 값 그대로</th><th>자동 저장 비율</th><th>매체당 사람 손 항목</th><th>자동 저장 후 사람 수정</th><th>미리보기 통과</th><th>서버 대조 통과</th><th>채점기·규칙 일치</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td style="padding:4px 6px;border-bottom:1px solid #374151">' + r.wk + '</td><td ' + td + '>' + r.media + '</td><td ' + td + '>' + r.saves + '</td><td ' + td + '><b>' + pc(r.asisPct) + '</b></td><td ' + td + '>' + pc(r.autoPct) + '</b></td><td ' + td + '><b>' + nv(r.touch) + '</b></td><td ' + td + '>' + r.fixAfter + '</td><td ' + td + '>' + pc(r.pvPct) + (r.pv ? ' (' + r.pv + ')' : '') + '</td><td ' + td + '><b>' + pc(r.srvPct) + '</b>' + (r.srv ? ' (' + r.srv + ')' : '') + '</td><td ' + td + '>' + pc(r.scPct) + (r.sc ? ' (' + r.sc + ')' : '') + '</td></tr>').join('') + '</tbody></table>' +
+      '<div style="opacity:.75;margin-top:6px">· 도우미 값 그대로: 저장 중 도우미가 넣은 추출정보·수집 경로를 사람이 하나도 안 바꾸고 저장한 비율 (자동 저장 포함, 높을수록 좋음) · 자동 저장 비율: 저장 중 💾 일괄 자동 저장 몫 · 매체당 사람 손 항목: 📌 값과 다르게 저장한 추출정보·수집 경로 항목 수 평균 (낮을수록 좋음) · 서버 대조 통과: 붙여 넣은 서버 로그가 미리보기와 일치한 비율 · 채점기·규칙 일치: 새 분석에서 채점기 1등 후보가 규칙이 고른 값과 같은 비율 (높아지면 2단계 검토)</div>');
     btn('📋 회의용 요약 복사', () => {
-      const t = ['주\t매체\t저장\t자동 저장 비율\t매체당 사람 손 항목\t자동 저장 후 사람 수정\t미리보기 통과\t서버 대조 통과\t채점기·규칙 일치'].concat(rows.map(r => [r.wk, r.media, r.saves, pc(r.autoPct), nv(r.touch), r.fixAfter, pc(r.pvPct), pc(r.srvPct), pc(r.scPct)].join('\t'))).join('\n');
+      const t = ['주\t매체\t저장\t도우미 값 그대로\t자동 저장 비율\t매체당 사람 손 항목\t자동 저장 후 사람 수정\t미리보기 통과\t서버 대조 통과\t채점기·규칙 일치'].concat(rows.map(r => [r.wk, r.media, r.saves, pc(r.asisPct), pc(r.autoPct), nv(r.touch), r.fixAfter, pc(r.pvPct), pc(r.srvPct), pc(r.scPct)].join('\t'))).join('\n');
       copyText(t, () => alertLine('표를 복사했어요 (엑셀·게시판에 붙여 넣기).'));
     }, true);
     btn('처음으로', batchHome);
@@ -4771,7 +4789,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v118';
+const FILLER_VER = 'v119';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
