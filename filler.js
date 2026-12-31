@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 149 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 150 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -690,6 +690,11 @@ const FILLER_SRC = String(async function () {
   };
   const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], cut: ['⏭', '거름'], err: ['❌', '점검 못 함'] };
   const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', fp: d.fp || null, media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), pathSuggest: d.pathSuggest || null, report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
+  // 결과 표 칸: 신뢰도는 따로 배지로 — 90 이상은 크게 초록, 70~89 노랑, 70 미만 회색 (복사용 글자는 whyOf 그대로)
+  const trustBadge = it => { if (!(it.st === 'fix' && it.d)) return ''; const t = trustOf(it), s = t.s;
+    const st = s >= 90 ? 'background:#16a34a;color:#fff;font-size:14px;padding:2px 9px' : s >= 70 ? 'background:#fbbf24;color:#1a1200;font-size:12.5px;padding:1px 7px' : 'background:#4b5563;color:#e5e7eb;font-size:12px;padding:1px 6px';
+    return ' <span style="display:inline-block;border-radius:999px;font-weight:800;white-space:nowrap;' + st + '" title="' + esc(t.why.join(', ') || '감점 없음') + '">' + (s >= 90 ? '★ ' : '') + '신뢰도 ' + s + '</span>' + (t.why.length ? '<span style="opacity:.75;font-size:11.5px"> (' + esc(t.why.join(', ')) + ')</span>' : ''); };
+  const whyHTML = it => esc(String(whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '')).slice(0, 200)) + trustBadge(it);
   const whyOf = it => whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '') + (it.st === 'fix' && it.d ? (t => ' · 신뢰도 ' + t.s + (t.why.length ? ' (' + t.why.join(', ') + ')' : ''))(trustOf(it)) : '');
   const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' || it.st === 'cut' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
@@ -1431,7 +1436,7 @@ const FILLER_SRC = String(async function () {
     say('<b>📚 일괄 점검 결과</b> <span style="opacity:.7">(' + kst(res.ts) + ', ' + items.length + '개)</span><div style="margin:4px 0 8px">' + esc(sum) + (res.filter ? ' <span style="opacity:.75">(거르기: ' + esc(res.filter) + ')</span>' : '') + '</div>' +
       '<div style="opacity:.8;margin-bottom:6px">💾 <b>자동으로 고치고 저장</b>: 체크한 매체 중 🔧 고칠 값이 있고 🤖·🚨·주의가 없고 신뢰도 70 이상인 매체만 설정 페이지 저장 검사를 거쳐 저장해요 (관리자 메모에 기록). 🔧 <b>하나씩 고치기</b>: 설정 페이지를 열어 📌로 채우고 직접 저장해요.</div>' +
       '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #4b5563"><th style="padding:4px"><input type="checkbox" class="all"></th><th>크롤러</th><th>매체</th><th>결과</th><th>내용</th></tr></thead><tbody>' +
-      items.map(it => '<tr data-st="' + it.st + '" style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d && it.st !== 'saved' ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px;opacity:.9">' + (it.fpChg ? '<span style="color:#93c5fd" title="최근 점검 때와 사이트 칸 모양이 달라졌어요. 값이 이상하면 새로 분석하세요.">🔄 구조 바뀜(' + esc(it.fpChg.join('·')) + ') </span>' : '') + esc(String(whyOf(it)).slice(0, 200)) + ((it.ai || []).length ? '<div style="color:#fcd34d">🤖 AI 재점검 권장: ' + esc(it.ai.join(' · ').slice(0, 200)) + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>');
+      items.map(it => '<tr data-st="' + it.st + '" style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d && it.st !== 'saved' ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px">' + (it.fpChg ? '<span style="color:#93c5fd" title="최근 점검 때와 사이트 칸 모양이 달라졌어요. 값이 이상하면 새로 분석하세요.">🔄 구조 바뀜(' + esc(it.fpChg.join('·')) + ') </span>' : '') + whyHTML(it) + ((it.ai || []).length ? '<div style="color:#fcd34d">🤖 AI 재점검 권장: ' + esc(it.ai.join(' · ').slice(0, 200)) + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>');
     const picks = () => [...P.querySelectorAll('.pick:checked')].map(x => x.value);
     const go = btn('🔧 체크한 매체 고치기', () => {
       const ids = picks(); if (!ids.length) return;
@@ -1552,5 +1557,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v133';
+const FILLER_VER = 'v134';
 const FILLER_BOOKMARKLET = 0;
