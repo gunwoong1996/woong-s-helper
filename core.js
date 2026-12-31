@@ -1,4 +1,4 @@
-/* rules-version: 151 */
+/* rules-version: 152 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1875,7 +1875,9 @@ async function analyzeMain(input, progress, hop) {
     const cnt = {}; homeDoc.querySelectorAll('a[href]').forEach(a => { const u = abs(a.getAttribute('href'), fin.href); if (!u || classifyUrl(u) !== 'article') return; try { const h = new URL(u).host; cnt[h] = (cnt[h] || 0) + 1; } catch (e) { } });
     const base = h => noWww(h).split('.').slice(/\.(co|or|go|ne|re|pe|ac)\.kr$/.test(h) ? -3 : -2).join('.');
     const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
-    if (top && top[1] >= 5 && noWww(top[0]) !== noWww(homeHost) && base(top[0]) === base(homeHost) && top[1] > 2 * (cnt[homeHost] || 0)) {
+    //   뉴스 전용 하위 도메인(news.·article.)이면 홈페이지 자체 글(공지 몇 건)보다 많기만 해도 넘어간다 (예: 타이젬 www.tygem.com 공지 5건 · news.tygem.com 기사 8건)
+    const own = cnt[homeHost] || cnt[noWww(homeHost)] || cnt['www.' + noWww(homeHost)] || 0;
+    if (top && top[1] >= 5 && noWww(top[0]) !== noWww(homeHost) && base(top[0]) === base(homeHost) && (top[1] > 2 * own || (/^(news|article|articles)\./i.test(top[0]) && top[1] > own))) {
       LOG(`기사가 ${top[0]}에 있어 그 주소로 다시 분석`);
       const R2 = await analyze(`${fin.protocol}//${top[0]}/`, progress, 1);
       R2.warns.unshift(`홈페이지(${homeHost})의 기사 링크가 모두 ${top[0]}에 있어 ${top[0]} 기준으로 분석했습니다 → 미디어 홈페이지 URL과 허용 도메인을 ${top[0]}로 맞추세요 (다르면 크롤링이 멈춥니다).`);
