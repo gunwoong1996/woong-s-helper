@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 144 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 146 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -426,11 +426,12 @@ const FILLER_SRC = String(async function () {
     return { since, fixes, ok, miss, n: fixes.length + ok.length + miss.length };
   }
   function learnCopy() {
-    const b = learnBundle(); if (!b.n) { alertLine('🧠 지난번에 보낸 뒤로 새로 쌓인 학습 거리가 없어요.'); return; }
+    const b = learnBundle(); if (!b.n) { alertLine('🧠 지난번 오후 5시 자동 저장 뒤로 새로 쌓인 학습 거리가 없어요.'); return; }
     const at = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
     const head = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 (📌 ${VER})`;
     const text = head + '\n이 글을 그대로 \'도우미 성장 기록\' 페이지의 🧠 학습함에 붙여 넣으세요.\n@@woong-learn@@' + JSON.stringify({ v: 1, at, ver: VER, fixes: b.fixes, ok: b.ok, miss: b.miss });
-    copyText(text, () => { ls.set(LSK, Date.now()); learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건) → 도우미 성장 기록의 학습함에 붙여 넣으세요. 다음 복사는 이 뒤로 쌓인 것만.'); });
+    // 직접 누른 복사는 '보냄' 표시를 하지 않는다 — 쌓인 기록은 그대로 남아 오후 5시 자동 저장(→ 아침 자동 학습)에 들어간다 (사용자 지시 2026.12.31)
+    copyText(text, () => { learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건). 기록은 지우지 않아 오후 5시 자동 저장에도 그대로 들어가요.'); });
   }
   // ⏰ 매일 오후 5시 자동 저장: 그날 쌓인 학습 거리를 '도우미_학습묶음_날짜_시각.txt'로 내려받는다 (다운로드 폴더)
   //   아침 8시 30분 예약 작업(Claude)이 다운로드 폴더의 이 파일을 읽어 학습한다. 📌 창이 5시에 열려 있으면 그때, 아니면 5시 뒤 처음 📌를 쓸 때(다음 날 아침 포함) 한 번
@@ -1536,5 +1537,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v130';
+const FILLER_VER = 'v131';
 const FILLER_BOOKMARKLET = 0;

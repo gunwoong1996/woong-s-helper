@@ -1,4 +1,4 @@
-/* rules-version: 144 */
+/* rules-version: 146 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -172,7 +172,7 @@ function classifyUrl(u) {
   if (/\/bbs\/content\.php$/i.test(url.pathname) && url.searchParams.has('co_id')) return 'list';
   if (LEARNED_ART.some(l => l.re.test(p))) return 'article';
   // 학습한 기사 주소(예: /h/contentxxx.html?idx=875137)와 다른 파일인데 번호가 한두 자리뿐이면 메뉴·목록 (예: 한반도투데이 /h/pview.html?idx=4&zcd=A)
-  if (LEARNED_ART.length && url.search && !LEARNED_ART.some(l => l.path === url.pathname)) { const nums = [...url.searchParams.values()].filter(v => /^\d+$/.test(v)); if (nums.length && nums.every(v => v.length <= 2)) return 'list'; }
+  if (LEARNED_ART.length && url.search && !LEARNED_ART.some(l => l.path === url.pathname) && !ART_RE.test(p)) { /* 기사 주소 모양(view.do?articleId= 등)이면 쪽 번호(pageIndex=1)만 짧아도 기사 */ const nums = [...url.searchParams.values()].filter(v => /^\d+$/.test(v)); if (nums.length && nums.every(v => v.length <= 2)) return 'list'; }
   if (LIST_RE.test(p)) return 'list';
   if (ART_RE.test(p) || ART_GENERIC.test(p)) return 'article';
   // 기사 번호가 UUID·긴 해시인 주소 (예: 인슈시그널 /article?id=9de87eea-9f22-4b8f-beaf-cc0f578e943b)
@@ -2223,6 +2223,7 @@ async function analyzeMain(input, progress, hop) {
     if (cf && cf.sel && tf && tf.sel) { const same = cf.sel.per.filter((v, i) => nv(v) && nv(v) === nv(tf.sel.per[i])).length; if (same >= Math.max(2, Math.ceil(cf.sel.per.length * 2 / 3))) { cf.sel = null; cf.notes = ['카테고리로 찾은 값이 기사마다 제목과 같아 비웠습니다 (제목 칸을 잘못 잡은 것).']; } }
     if (cf && cf.sel && af && af.sel) { const same = cf.sel.per.filter((v, i) => nv(v) && nv(v) === nv(af.sel.per[i])).length; if (same >= Math.max(2, Math.ceil(cf.sel.per.length * 2 / 3))) { cf.sel = null; cf.notes = ['카테고리로 찾은 값이 기사마다 기자명과 같아 비웠습니다 (기자 칸을 잘못 잡은 것).']; } }
   }
+  fixCatEmail(R, samples);
   tidyFields(R, samples);
   // class 이름 뒤에 빌드 해시가 붙는 사이트(Next.js·CSS Modules, 예: article_body__W0OB2)는 다시 배포하면 해시가 바뀐다
   //   → @class="이름__해시"를 contains(@class,"이름__")로 바꾼다 (예: K-Study Times)
@@ -2266,6 +2267,7 @@ async function analyzeMain(input, progress, hop) {
   applyLearned(R, samples);
   try { applyTemplates(R, samples); } catch (e) { }
   try { genFields(R, samples); } catch (e) { }
+  try { fixCatEmail(R, samples); } catch (e) { }
   try { scorerOpinion(R, samples); } catch (e) { } // 1단계: 결과는 그대로, 의견·일치율만
   // 최종 기사 날짜: 수집 경로의 최신 기사 날짜와 기사 게재시간 중 가장 늦은 것
   const insF = R.fields.find(f => f.field === 'inserted' && f.sel && !f.sel.rendered);
@@ -3070,6 +3072,26 @@ function fpChain(doc, x) {
     return parts.join('>').slice(0, 200);
   } catch (e) { return ''; }
 }
+// 카테고리 경로 표시("뉴스 > 군위뉴스") → 마지막 칸, 가짜 이메일(1@s.com)만 나오면 비움 — 필드를 다 고른 뒤와 뒤늦게 채운 뒤(학습·추정 값) 두 번 부른다
+function fixCatEmail(R, samples) {
+  const cf = R.fields.find(f => f.field === 'category'), nv = v => String((v || [])[0] || '').replace(/\s+/g, ' ').trim();
+  // 카테고리가 "뉴스 > 군위뉴스"처럼 경로 표시(한 번 꺾임)면 마지막 칸만 (예: 군위의성인터넷뉴스 location_area) — 원본에서 실제로 잘리는지 확인
+  if (cf && cf.sel && cf.sel.type !== 'cfemails' && !/^(substring|concat|normalize)/.test(cf.sel.xpath) && !/\|/.test(cf.sel.xpath)) {
+    const P = (cf.sel.per || []).map(nv), ix = P.map((v, k) => v ? k : -1).filter(k => k >= 0), m = P.map(v => v ? v.match(/^(.{1,15}?)\s([>›»])\s(.{1,20})$/) : null);
+    if (ix.length >= 2 && ix.every(k => m[k]) && new Set(ix.map(k => m[k][2])).size === 1) {
+      const nx = `substring-after(${cf.sel.xpath},"${m[ix[0]][2]} ")`, per2 = samples.map(s => xp(s.doc, nx).vals.map(z => String(z).replace(/\s+/g, ' ').trim()));
+      if (ix.every(k => per2[k] && per2[k][0] === m[k][3])) { cf.sel = { ...cf.sel, xpath: nx, per: per2 }; cf.notes = [...(cf.notes || []), `카테고리가 "${P[ix[0]]}"처럼 경로로 나와 마지막 칸만 가져옵니다.`]; }
+    }
+  }
+  // 이메일이 기사마다 가짜 주소(1@s.com·test@test.com 같은 자리 채움)뿐이면 넣지 않는다 (예: 군위의성인터넷뉴스 기자 줄 "(1@s.com)")
+  { const ef = R.fields.find(f => f.field === 'email');
+    if (ef && ef.sel && ef.sel.type !== 'cfemails') {
+      const ems = (ef.sel.per || []).map(v => String((v || []).join(' ')).match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []);
+      const fake = e => { const [l, d] = e.toLowerCase().split('@'); return l.length <= 1 || /^(test|email|mail|abc|aaa|xxx|sample|example|id|user)$/.test(l) || /^(s|a|b|x|test|example|email|mail|domain|abc|aaa)\.(com|net|co\.kr|kr)$/.test(d); };
+      if (ems.some(a => a.length) && ems.every(a => !a.length || a.every(fake))) { const ex = ems.flat()[0]; ef.sel = null; ef.why = []; ef.notes = [`기사에 나오는 이메일이 가짜 주소(${ex})뿐이라 넣지 않습니다.`]; }
+    }
+  }
+}
 function applyTemplates(R, samples) {
   const G = goldenList(), cms = R.cmsAll || R.cms || []; if (!G.length || !samples.length || !R.fields.some(f => !f.sel && FIELD_CODE[f.field])) return;
   const okAll = (f, x) => { const per = samples.map(s => xp(s.doc, x).vals.filter(Boolean)); return per.every(v => v.length && (!VALID[f] || VALID[f](v))) ? per : null; };
@@ -3368,6 +3390,35 @@ async function listCandidates(R, home, homeDoc, origin, homeHost) {
         c.categs = ok.map(g => g.v); c.noPage = true;
         R.candidates.push(c);
         break;
+      }
+      // 메뉴 게시판 주소가 기사 주소와 아예 다른 사이트: 메뉴 링크 중 '같은 주소 + 값만 다른 파라미터 하나'(3개 이상)를 게시판으로 보고,
+      //   기사 목록이 나오는 게시판 중 최근 기사가 올라오는 게시판만 {categ}로 돈다 (몇 달째 멈춘 게시판은 뺌, 다른 게시판으로 넘어가는 메뉴도 뺌)
+      //   예) 군위의성인터넷뉴스(JSP) 기사 /front/news/view.do?articleId=ARTICLE_00029339 ↔ 게시판 /index.do?menu_id=00000012·00000021·00000031
+      if (!R.candidates.some(c => c.categs)) {
+        const groups = {}, idOf = u => { const ns = (String(u).match(/\d{4,}/g) || []).filter(x => !/^(19|20)\d\d$/.test(x) && !/0000$/.test(x)); return ns.length ? +ns[ns.length - 1] : null; };
+        allMenu.forEach(m => { let x; try { x = new URL(m.u); } catch (e) { return; } if (x.pathname === path) return; const ks = [...x.searchParams.keys()]; if (ks.length !== 1) return; const k = ks[0], v = (x.searchParams.get(k) || '').trim(); if (!/^[\w-]{1,24}$/.test(v)) return;
+          const g = groups[x.pathname + '?' + k] || (groups[x.pathname + '?' + k] = { lp: x.pathname, P: k, vals: new Map() }); if (!g.vals.has(v)) g.vals.set(v, m.t); });
+        const g0 = Object.values(groups).filter(g => g.vals.size >= 3).sort((a, b) => b.vals.size - a.vals.size)[0];
+        if (g0) {
+          const news = [...g0.vals].filter(([v, t]) => !NON_NEWS_STRONG.test(t) && !/채용|구인|구직|쇼핑|이벤트|연혁|회사\s?소개|인사말|오시는\s?길|광고|구독|개인정보|약관|윤리|강령|로그인|회원/i.test(t)).slice(0, 16);
+          const keepArt = x => { try { return new URL(x).pathname === path; } catch (e) { return false; } };
+          const got = (await pool(news, 1, async ([v, t]) => { /* 한 번에 하나씩 — 동시에 여러 페이지를 열면 오류 화면을 주는 사이트가 있음(군위의성인터넷뉴스 eGovFrame) */ const u = `${origin}${g0.lp}?${g0.P}=${v}`; const r = await api(u); if (r.status !== 200) return null; try { const fv = new URL(r.final || u).searchParams.get(g0.P); if (fv && fv !== v) return null; } catch (e) { } /* 다른 게시판으로 넘어가는 메뉴(뉴스 → 군위뉴스)는 뺌 */ const doc = parseHTML(r.text); const b = buildListXPath(doc, u, homeHost, keepArt); return b && b.links.length >= 3 ? { v, t, b, doc, u } : null; })).filter(Boolean);
+          if (got.length) {
+            const cnt = {}; got.forEach(g => cnt[g.b.xpath] = (cnt[g.b.xpath] || 0) + 1);
+            const xp0 = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0];
+            const ok = got.map(g => ({ ...g, links: xp(g.doc, xp0).vals.map(h => abs(h, g.u)).filter(u => u && keepArt(u)) })).filter(g => g.links.length >= 3);
+            // 모든 게시판을 합친 최신 기사(번호 큰 순으로 목록 한 화면의 3배)에 목록의 1/4 이상(최소 2건) 든 게시판만 — 몇 달째 멈춘 게시판·가끔 한두 건 겹쳐 올리는 게시판은 뺌
+            const per = Math.max(...ok.map(g => g.links.length)), allIds = [...new Set(ok.flatMap(g => g.links.map(idOf)).filter(Boolean))].sort((x, y) => y - x), top = new Set(allIds.slice(0, per * 3));
+            const act = allIds.length >= 5 ? ok.filter(g => new Set(g.links.map(idOf).filter(i => top.has(i))).size >= Math.max(2, Math.ceil(g.links.length / 4))) : [];
+            if (act.length) {
+              const links = [...new Set(act.flatMap(g => g.links))];
+              const c = await htmlCandidate({ label: `게시판 ${act.length}개 ({categ}: ${act.map(g => g.t || g.v).join('·')})`, type: 'gate', typeName: 'Gate(게시판별 {categ})', startUrl: `${origin}${g0.lp}?${g0.P}={categ}`, xpath: xp0, links, homeHost, perPage: Math.max(...act.map(g => g.links.length)),
+                extra: `전체기사·RSS·사이트맵이 없어 메뉴 게시판 ${ok.length}개 중 최근 기사가 올라오는 ${act.length}개를 {categ}로 돕니다: ${act.map(g => g.v).join(', ')}` + (ok.length > act.length ? ` (최근 기사 없는 ${ok.length - act.length}개는 뺌)` : '') });
+              c.categs = act.map(g => g.v); c.noPage = true;
+              R.candidates.push(c);
+            }
+          }
+        }
       }
     }
   }
@@ -4226,11 +4277,12 @@ const FILLER_SRC = String(async function () {
     return { since, fixes, ok, miss, n: fixes.length + ok.length + miss.length };
   }
   function learnCopy() {
-    const b = learnBundle(); if (!b.n) { alertLine('🧠 지난번에 보낸 뒤로 새로 쌓인 학습 거리가 없어요.'); return; }
+    const b = learnBundle(); if (!b.n) { alertLine('🧠 지난번 오후 5시 자동 저장 뒤로 새로 쌓인 학습 거리가 없어요.'); return; }
     const at = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
     const head = `[도우미 학습 묶음] ${at} · 고친 값 ${b.fixes.length}곳 · 맞음 ${b.ok.length}곳 · 못 찾음 ${b.miss.length}건 (📌 ${VER})`;
     const text = head + '\n이 글을 그대로 \'도우미 성장 기록\' 페이지의 🧠 학습함에 붙여 넣으세요.\n@@woong-learn@@' + JSON.stringify({ v: 1, at, ver: VER, fixes: b.fixes, ok: b.ok, miss: b.miss });
-    copyText(text, () => { ls.set(LSK, Date.now()); learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건) → 도우미 성장 기록의 학습함에 붙여 넣으세요. 다음 복사는 이 뒤로 쌓인 것만.'); });
+    // 직접 누른 복사는 '보냄' 표시를 하지 않는다 — 쌓인 기록은 그대로 남아 오후 5시 자동 저장(→ 아침 자동 학습)에 들어간다 (사용자 지시 2026.12.31)
+    copyText(text, () => { learnRefresh(); alertLine('🧠 학습 묶음을 복사했어요 (' + b.n + '건). 기록은 지우지 않아 오후 5시 자동 저장에도 그대로 들어가요.'); });
   }
   // ⏰ 매일 오후 5시 자동 저장: 그날 쌓인 학습 거리를 '도우미_학습묶음_날짜_시각.txt'로 내려받는다 (다운로드 폴더)
   //   아침 8시 30분 예약 작업(Claude)이 다운로드 폴더의 이 파일을 읽어 학습한다. 📌 창이 5시에 열려 있으면 그때, 아니면 5시 뒤 처음 📌를 쓸 때(다음 날 아침 포함) 한 번
@@ -5336,7 +5388,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v130';
+const FILLER_VER = 'v131';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
