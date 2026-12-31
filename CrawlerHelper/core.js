@@ -1,4 +1,4 @@
-/* rules-version: 152 */
+/* rules-version: 153 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2213,8 +2213,12 @@ async function analyzeMain(input, progress, hop) {
       const P = (tf.sel.per || []).map(v => String((v || [])[0] || '').trim()), br = P.map(v => (v.match(/^\[([^\]\[]{1,15})\]\s/) || [])[1]).filter(Boolean);
       if (br.length >= Math.max(2, Math.ceil(P.length * 2 / 3)) && new Set(br).size >= 2 && !br.some(b => /단독|속보|종합|포토|영상|칼럼|사설|기고|인터뷰|기획|특집|오피니언|사진/.test(b) && br.filter(x => x === b).length === br.length)) {
         const x0 = tf.sel.xpath;
+        /* v153: 사이트에 따로 카테고리 칸이 있으면 "[분류]"는 제목의 말머리 — 제목을 자르지 않는다(사람이 3곳에서 되돌림: dmb24 ND소프트·muan-senior·환경연합방송 WordPress). 자를 때도 대괄호 없는 기사는 제목이 비므로 카테고리 칸이 없을 때(괄호 안이 곧 분류)만 */
+        if (cf && cf.sel) { tf.notes = [...(tf.notes || []), '제목 앞에 "[분류]"가 붙지만 카테고리 칸이 따로 있어 제목은 그대로 가져옵니다.']; }
+        else {
         tf.sel = { ...tf.sel, xpath: `substring-after(${x0},"] ")`, per: P.map(v => [v.replace(/^\[[^\]]{1,15}\]\s/, '')]) };
-        tf.notes = [...(tf.notes || []), '제목 앞에 붙은 "[분류]"는 빼고 그 뒤만 가져옵니다.'];
+        tf.notes = [...(tf.notes || []), '제목 앞에 붙은 "[분류]"는 빼고 그 뒤만 가져옵니다. 대괄호가 없는 기사는 제목이 비니 미리보기로 확인하세요.'];
+        }
         if (cf && !cf.sel) { cf.sel = { xpath: `substring-before(substring-after(${x0},"["),"]")`, type: 'category', per: P.map(v => [(v.match(/^\[([^\]]{1,15})\]/) || [])[1] || '']), pass: br.length }; cf.why = []; cf.notes = ['제목 앞 "[분류]"의 괄호 안 글자를 카테고리로 씁니다.']; }
       }
     }
