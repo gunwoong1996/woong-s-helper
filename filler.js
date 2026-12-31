@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 150 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 151 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -79,7 +79,11 @@ const FILLER_SRC = String(async function () {
     const fixMinDays = () => { const mcd = F('min_crawl_days'); if (mcd && String(mcd.value) !== '2') { setVal(mcd, '2'); done.push('최소 크롤링 분량 2일'); } };
     const ckOn = (n, label) => { const el = F(n); if (el && !el.checked) { el.checked = true; $(el).trigger('change'); mark(el.parentElement); done.push(label); } };
     // 관리자 메모: 뒤에 추가하되, 같은 날 도우미가 남긴 기록이 이미 있으면 그 기록(제목 줄과 아래 '- ' 줄들)만 새 내용으로 바꾼다 (사람이 쓴 메모는 그대로)
-    const addMemo = t => {
+    // 관리자 메모에는 늘 '- 최종 기사: 날짜 (N일 전)' 줄을 붙인다 — 나중에 추출정보는 맞는데 매핑이 안 될 때 원래 기사가 없던 건지 바로 알 수 있게 (사용자 지시 2026.12.31)
+    let LAST = '';
+    const lastLine = () => '- 최종 기사: ' + (LAST ? String(LAST).replace(/\s*·.*$/, '') : '확인 못 함');
+    const addMemo = t0 => {
+      const t = t0 ? t0.replace(/\n- 최종 기사:[^\n]*/g, '') + '\n' + lastLine() : t0;
       const memo = doc.querySelector('#spider-edit textarea[name="memo"]'); if (!memo || !t || memo.value.includes(t)) return;
       const day = t.slice(0, 10), L = memo.value.replace(/\r/g, '').split('\n');
       // 오늘 도우미가 쓴 줄: 예전 말머리(도우미·신규 등록)가 있거나, 날짜 뒤가 고친 항목 이름만으로 된 줄 ("2026.12.24 title값 수정, 파싱링크 변경")
@@ -116,6 +120,7 @@ const FILLER_SRC = String(async function () {
     const look = () => { const fv = {}; Q('[name="fieldVal[]"]').filter(i => !i.disabled && i.value.trim()).forEach(i => { const r = i.closest('div.row'), t = ((r && r.querySelector('[name="fieldType[]"]')) || {}).value || ''; (fv[t] = fv[t] || []).push(i.value.trim()); });
       return { fv, start: [(F('spiderTypeID') || {}).value || '', (F('urlPattern') || {}).value || '', ...Q('[name="startUrls[]"]').map(i => i.value.trim()).filter(Boolean)].join('|'), parsed: Q('[name="parsedVal[]"]').filter(i => !i.disabled).map(i => i.value.trim()).filter(Boolean).join('|'), ajax: !!(F('ajaxArticle') || {}).checked, nota: !!(F('allowNoTitleAuthor') || {}).checked, mcd: String((F('min_crawl_days') || {}).value || '') }; };
     async function fillFull(d) {
+      LAST = d.lastArticleText || '';
       // 값이 있던 크롤러를 새로 분석해 채우면 '신규 크롤러 등록'이 아니라 수정 메모(날짜 항목1, 항목2) — 신규 등록 메모는 빈 크롤러일 때만
       const b0 = look(), wasEmpty = !Object.keys(b0.fv).length && !b0.start.replace(/\|/g, '').replace(/^\d+/, '').trim() && !b0.parsed;
       await fillStart(d);
@@ -179,6 +184,7 @@ const FILLER_SRC = String(async function () {
       if (left.length) warn.push('빈 칸이 남았어요: ' + [...new Set(left.map(i => ({ 'fieldVal[]': '추출정보', 'allowedDomains[]': '허용 도메인', 'startUrls[]': '시작 페이지', 'parsedVal[]': '파싱 링크' })[i.name]))].join(', '));
     };
     async function fillPatch(p) {
+      LAST = p.lastArticleText || '';
       const c = p.changes || {};
       if (c.start) await fillStart(c.start);
       if (c.parsedVal && !c.start) { const pi = Q('[name="parsedVal[]"]').find(i => !i.disabled && i.value.trim() === c.parsedVal.from); if (pi) { setVal(pi, c.parsedVal.to); done.push('파싱 링크 범위'); } }
@@ -1557,5 +1563,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v134';
+const FILLER_VER = 'v135';
 const FILLER_BOOKMARKLET = 0;
