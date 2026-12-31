@@ -1,4 +1,4 @@
-/* rules-version: 141 */
+/* rules-version: 144 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -2265,6 +2265,7 @@ async function analyzeMain(input, progress, hop) {
   { const inf = R.fields.find(f => f.field === 'inserted'); if (inf && !inf.sel) { const r = commentDate(samples); if (r) { inf.sel = { ...r, type: 'inserted' }; inf.why = []; inf.notes = [...(inf.notes || []), `게재시간이 화면에는 안 보이고 HTML 주석(<!-- ${r.label} … -->) 안에만 있어 주석에서 잘라 옵니다. 데이터에서 시간이 맞게 들어오는지 한 번 확인하세요.`]; } } }
   applyLearned(R, samples);
   try { applyTemplates(R, samples); } catch (e) { }
+  try { genFields(R, samples); } catch (e) { }
   try { scorerOpinion(R, samples); } catch (e) { } // 1단계: 결과는 그대로, 의견·일치율만
   // 최종 기사 날짜: 수집 경로의 최신 기사 날짜와 기사 게재시간 중 가장 늦은 것
   const insF = R.fields.find(f => f.field === 'inserted' && f.sel && !f.sel.rendered);
@@ -2984,6 +2985,90 @@ function goldenList() { try { return JSON.parse(localStorage.getItem('woong_gold
 function goldenMerge(add) {
   if (!Array.isArray(add) || !add.length) return;
   try { const m = new Map(goldenList().map(g => [g.cid, g])); for (const g of add) if (g && g.cid && Array.isArray(g.fields)) m.set(g.cid, { cid: g.cid, media: g.media || '', cms: g.cms || [], fields: g.fields.slice(0, 20) }); localStorage.setItem('woong_golden_h', JSON.stringify([...m.values()].slice(-300))); } catch (e) { }
+}
+// ---- ③ 기사끼리 맞대어 XPath 만들기 (규칙·학습·정답 사례가 모두 못 찾은 항목에만) ----
+//   같은 매체 기사들에서 '위치(태그·class 경로)는 같은데 글자는 기사마다 다른 칸'을 모아, 항목 검사(VALID)와 채점기로 고른다.
+//   만든 값은 '(추정)'으로 표시하고, 일괄 자동 저장에는 쓰지 않는다(trustOf). 이미 찾은 항목은 건드리지 않으므로 기존 결과는 그대로.
+const GEN_FIELDS = ['title', 'author', 'inserted', 'category', 'email'];
+function genStep(el) { // 이 요소를 가리키는 한 칸: 이름(id·class)이 있으면 그것, 없으면 같은 태그 형제 중 순번
+  const tag = el.tagName.toLowerCase(), a = fbAttr(el); if (a) return { s: tag + a, anchor: true };
+  const sib = el.parentElement ? [...el.parentElement.children].filter(c => c.tagName === el.tagName) : [el];
+  return { s: sib.length > 1 ? tag + '[' + (sib.indexOf(el) + 1) + ']' : tag, anchor: false };
+}
+function genPath(el) { // 가장 가까운 이름 있는 조상에서 이 요소까지 (최대 4단계)
+  const parts = []; let e = el;
+  for (let i = 0; i < 5 && e && e.tagName && !/^(BODY|HTML)$/.test(e.tagName); i++, e = e.parentElement) { const st = genStep(e); parts.unshift(st.s); if (st.anchor) return '//' + parts.join('/'); }
+  return null; // 이름 있는 조상이 가까이 없으면 만들지 않음 (긴 위치 경로는 깨지기 쉬움)
+}
+const GEN_BAD = /relat|recom|popular|rank|best|most|list|tag|keyword|hash|sns|share|comment|reply|banner|ad[_-]|ads|footer|copyright|menu|gnb|lnb|side|widget|prev|next|paging/i;
+function genBadNear(doc, x) { // 관련 기사·태그·순위·메뉴 같은 이름이 칸이나 조상(4단계)에 있으면 버린다
+  try { let el = (xp(doc, x).nodes || []).find(z => z && z.nodeType === 1); for (let i = 0; el && el.tagName && i < 5; i++, el = el.parentElement) { if (GEN_BAD.test((el.getAttribute('class') || '') + ' ' + (el.getAttribute('id') || ''))) return true; } } catch (e) { }
+  return false;
+}
+const GEN_CATS = /^(정치|경제|사회|문화|스포츠|연예|국제|세계|지역|전국|교육|IT|과학|생활|건강|의료|오피니언|칼럼|사설|기고|산업|기업|금융|증권|부동산|환경|농업|행정|의회|종합|라이프|여행|인물|포토|영상|방송|자치|복지|노동|법률|사건사고|사건|날씨|미디어|종교|군사|외교|북한|피플|맛집|레저|자동차|게임|과학기술|정책)(\s?·\s?\S+)?$/;
+function genHint(doc, x, re) { try { let el = (xp(doc, x).nodes || []).find(z => z && z.nodeType === 1); for (let i = 0; el && el.tagName && i < 3; i++, el = el.parentElement) if (re.test((el.getAttribute('class') || '') + ' ' + (el.getAttribute('id') || '') + ' ' + (el.getAttribute('itemprop') || ''))) return true; } catch (e) { } return false; }
+function genInBody(doc, x, cbox) {
+  try { const el = (xp(doc, x).nodes || []).find(z => z && z.nodeType === 1); if (!el) return false; if (el.closest('p')) return true; return cbox.some(b => b === el || b.contains(el) || el.contains(b)); } catch (e) { return false; }
+}
+function genFields(R, samples) {
+  const miss = R.fields.filter(f => !f.sel && GEN_FIELDS.includes(f.field)), docs = samples.filter(s => s.doc && s.doc.body);
+  if (!miss.length || docs.length < 2) return;
+  const norm = t => String(t || '').replace(/\s+/g, ' ').trim();
+  // 첫 기사에서 후보 칸 경로 만들기 (글자가 짧은 칸만, 메뉴·머리말·꼬리말·스크립트 제외)
+  const paths = new Set();
+  for (const el of docs[0].doc.body.querySelectorAll('*')) {
+    if (el.children.length > 2 || /^(SCRIPT|STYLE|NOSCRIPT|OPTION|SELECT|TEXTAREA|BUTTON|INPUT|IFRAME|SVG|IMG|BR)$/.test(el.tagName)) continue;
+    const t = norm(el.textContent); if (t.length < 2 || t.length > 150) continue;
+    if (el.closest('nav,header,footer,aside') || fbInChrome(el)) continue;
+    const x = genPath(el); if (x && x.length <= 120) paths.add(x);
+    if (paths.size > 1500) break;
+  }
+  const cf = R.fields.find(f => f.field === 'content' && f.sel), cbox = cf ? (xp(docs[0].doc, cf.sel.xpath).nodes || []).filter(n => n && n.nodeType === 1) : [];
+  const used = new Set(R.fields.filter(f => f.sel).map(f => f.sel.xpath)), taken = new Set();
+  const usedVals = new Set(R.fields.filter(f => f.sel && f.sel.per).flatMap(f => f.sel.per.map(v => norm((v || [])[0])).filter(Boolean)));
+  for (const f of miss) {
+    const w = scorerW(f.field); let best = null;
+    for (const x of paths) {
+      if (used.has(x) || taken.has(x)) continue;
+      let per; try { per = docs.map(s => xp(s.doc, x).vals.map(norm).filter(Boolean)); } catch (e) { continue; }
+      if (!per.every(v => v.length >= 1 && v.length <= 3)) continue; // 모든 기사에 있고, 한 칸(많아야 3개)만 가리켜야 함
+      const firsts = per.map(v => v[0]);
+      if (new Set(firsts).size < 2) continue; // 기사마다 같은 글자 = 틀(머리말·메뉴·고정 문구)
+      if (firsts.some(v => usedVals.has(v))) continue; // 이미 다른 항목(제목 등)으로 쓴 글자
+      if (VALID[f.field] && !per.every(v => VALID[f.field](v))) continue;
+      if (f.field === 'inserted' && !firsts.every(v => v.length <= 40 && parseDate(v))) continue;
+      // 항목 모양을 엄격하게: 날짜·숫자 섞인 줄, 관련 기사·태그·순위 목록 칸은 버린다 (처음 시험에서 '등록 12월 30'·'입력 : 2026'이 기자명으로, '○○ 기자의 다른기사 보기'가 카테고리로 잡힘)
+      if (f.field === 'author' && !firsts.every(v => !/\d/.test(v) && (/^[가-힣]{2,4}(\s?(기자|특파원|에디터|객원기자|통신원|리포터|칼럼니스트))?$/.test(v) || /^[가-힣]{2,4}\s?(기자|특파원|에디터|객원기자|통신원|리포터)\b/.test(v) && v.length <= 20))) continue;
+      if (f.field === 'category' && !firsts.every(v => v.length <= 12 && !/\d/.test(v) && v.split(/\s+/).length <= 2 && !/기사|보기|더보기|기자|목록|이전|다음|댓글|공유/.test(v))) continue;
+      if (f.field === 'email' && !firsts.every(v => v.length <= 60 && /^[^@\s]{0,30}[\w.-]+@[\w-]+\.[\w.]+/.test(v))) continue;
+      if (genBadNear(docs[0].doc, x)) continue;
+      // 이름만 보고 기자명·카테고리를 구분하기 어려우므로(예: '정치'도 두 글자 한글) 직책 글자나 칸 이름(class·id)으로 한 번 더 확인
+      if (f.field === 'author' && !(firsts.filter(v => /기자|특파원|에디터|통신원|리포터/.test(v)).length >= Math.ceil(docs.length * 2 / 3) || (genHint(docs[0].doc, x, /writer|author|reporter|byline|journalist|name|기자/i) && !firsts.some(v => GEN_CATS.test(v))))) continue;
+      if (f.field === 'category' && !(firsts.every(v => GEN_CATS.test(v)) || genHint(docs[0].doc, x, /cate|section|sect|depth|location|breadcrumb|kind|part|분류/i))) continue;
+      if (f.field === 'category' && genInBody(docs[0].doc, x, cbox)) continue; // 본문 문단 안 글자는 카테고리가 아님
+      let p = 0.5; if (w) { try { p = scP(w, scorerFeat(f.field, x, docs)); } catch (e) { } }
+      if (!best || p > best.p || (p === best.p && x.length < best.x.length)) best = { x, p, per };
+    }
+    if (!best || best.p < 0.2) continue; // 모양 검사가 엄격해서 채점기는 순서 정하기에 주로 씀
+    taken.add(best.x);
+    f.sel = { xpath: best.x, type: f.field, per: best.per, gen: true }; f.why = [];
+    f.notes = [...(f.notes || []), `(추정) 미리 아는 위치에서 못 찾아, 기사 ${docs.length}건을 맞대어 만든 XPath예요. 값이 맞는지 한 번 보세요 — 일괄 자동 저장에는 쓰지 않아요.`];
+    (R.genFields = R.genFields || []).push(f.field);
+  }
+  if (R.genFields && R.genFields.length) R.notes.push(`(추정) ${R.genFields.join(', ')}은(는) 기사끼리 맞대어 새로 만든 XPath예요. 저장 전에 값을 한 번 확인하세요.`);
+}
+// ---- ⑤ 구조 지문: 저장된 XPath가 가리키는 칸의 조상 모양(태그·class 4단계). 다음 점검에서 달라지면 '🔄 구조 바뀜' ----
+function fpChain(doc, x) {
+  try {
+    const r = xp(doc, x).nodes || []; let el = r.find(z => z && z.nodeType === 1) || null;
+    if (!el && r[0]) el = r[0].nodeType === 2 ? r[0].ownerElement : r[0].parentElement;
+    const parts = [];
+    for (let i = 0; el && el.tagName && i < 4 && !/^(BODY|HTML)$/.test(el.tagName); i++, el = el.parentElement) {
+      const id = el.getAttribute('id'), tk = stableToks(el.getAttribute('class')).sort();
+      parts.unshift(el.tagName.toLowerCase() + (id && fbQ(id) && !/\d{3,}/.test(id) ? '#' + id : '') + (tk.length ? '.' + tk.slice(0, 3).join('.') : ''));
+    }
+    return parts.join('>').slice(0, 200);
+  } catch (e) { return ''; }
 }
 function applyTemplates(R, samples) {
   const G = goldenList(), cms = R.cmsAll || R.cms || []; if (!G.length || !samples.length || !R.fields.some(f => !f.sel && FIELD_CODE[f.field])) return;
@@ -4056,7 +4141,7 @@ const FILLER_SRC = String(async function () {
     window.addEventListener('click', e => {
       const t = e.target && e.target.closest && e.target.closest('[control="save-spider"]'); if (!t) return;
       if (window.__woongLintPass) { window.__woongLintPass = false; return; }
-      const L = srvLint(current()), hard = L.filter(x => x.hard); if (!hard.length) return;
+      const L = srvLint(current()), hard = L.filter(x => x.hard); if (!hard.length) { try { const W = fitLint(current(), []); if (W.length) alertLine('⚠️ ' + W[0]); } catch (e2) { } return; }
       e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
       if (!document.body.contains(P)) document.body.appendChild(P);
       clearBtns(); say('<b>⛔ 저장 전에 서버 문법 검사에서 걸렸어요</b><div style="margin-top:4px">브라우저에서는 괜찮아 보여도 크롤러 서버에서 오류가 나는 값이에요.</div>' + lintHTML(L));
@@ -4064,6 +4149,34 @@ const FILLER_SRC = String(async function () {
       btn('그래도 저장', () => { window.__woongLintPass = true; t.click(); });
       btn('닫기', () => P.remove());
     }, true);
+  }
+  // ---- ① 설정 칸끼리 맞춰 보기 (경고만 · 저장은 막지 않음 · 새 버튼 없음) ----
+  //   User Agent 모양(공백 수 포함, 브라우저 UA 금지), 기사 고유키가 실제 기사 주소에 있는지, 비교 제외키 모양
+  const UA_OK = ['KoreaNewswire (+https://www.newswire.co.kr)', 'news w i r e', 'newswire', 'news wire', 'Newswire', 'korea_newswire', 'KoreaNewswire', 'news_wire'];
+  function fitLint(cur, samples) {
+    const W = [], ua = String(cur.userAgent || '').trim();
+    if (ua && !UA_OK.includes(ua)) {
+      const sp = UA_OK.find(x => x === ua.replace(/\s+/g, ' ') || x.replace(/\s+/g, '') === ua.replace(/\s+/g, '') && /\s/.test(x) === /\s/.test(ua));
+      if (sp) W.push('User Agent 공백이 지침과 달라요: "' + ua.replace(/ /g, '␣') + '" → 지침 값 "' + sp.replace(/ /g, '␣') + '" (␣ = 공백 한 칸, 도우미는 바꾸지 않아요)');
+      else if (/mozilla|chrome|safari|webkit|gecko|edg\//i.test(ua)) W.push('User Agent에 브라우저 값은 쓰지 않아요 (지침: 뉴스와이어임을 알 수 있는 값만)');
+      else if (!/news\s*_?\s*w\s*i\s*r\s*e/i.test(ua)) W.push('User Agent "' + ua + '" — 뉴스와이어임을 알 수 있는 값이 아니에요');
+    }
+    const S = (samples || []).filter(u => /^https?:\/\//.test(u)), uq = String(cur.uniq || '').trim();
+    if (uq && S.length >= 2 && !/[^\w.-]/.test(uq)) { const re = new RegExp('[?&;]' + uq.replace(/[.]/g, '\\.') + '=|/' + uq.replace(/[.]/g, '\\.') + '/'); if (!S.some(u => re.test(u))) W.push('기사 고유키 "' + uq + '"가 확인한 기사 주소 ' + S.length + '건 어디에도 없어요 (예: ' + S[0].slice(0, 70) + ')'); }
+    const ig = String(cur.ignore || '').trim();
+    if (ig && ig.split(/[,\s]+/).some(t => t && (/[=?&\/:]/.test(t) || /^https?/i.test(t)))) W.push('비교 제외키에는 파라미터 이름만 넣어요 (예: page) — 지금 값: ' + ig.slice(0, 60));
+    return W;
+  }
+  const fitHTML = W => W.length ? '<div class="fitln" style="margin-top:6px;padding:5px 8px;border:1px solid #f59e0b;border-radius:6px;font-size:12px">⚠️ <b>설정 확인</b> · ' + W.map(esc).join('<br>⚠️ ') + '</div>' : '';
+  // ---- ⑤ 구조 지문: 점검 때 크롤러별로 기억(이 브라우저, 300곳) → 달라지면 7일 동안 '🔄 구조 바뀜' ----
+  const FPK = 'woong_fp', FP_NAME = { l: '목록', t: '제목', c: '본문' };
+  function fpNote(cid, fp) {
+    if (!cid || !fp || !(fp.l || fp.t || fp.c)) return null;
+    const all = ls.get(FPK, {}), o = all[cid], now = Date.now();
+    if (o && o.fp) { const what = Object.keys(FP_NAME).filter(k => o.fp[k] && fp[k] && o.fp[k] !== fp[k]); if (what.length) { o.chg = now; o.what = what.map(k => FP_NAME[k]); } }
+    all[cid] = { fp, ts: now, chg: o && o.chg, what: o && o.what };
+    const ks = Object.keys(all).sort((a, b) => all[b].ts - all[a].ts); ks.slice(300).forEach(k => delete all[k]); ls.set(FPK, all);
+    const r = all[cid]; return r.chg && now - r.chg < 7 * 86400000 ? r.what : null;
   }
   // ---- ⑤ 정답 사례: 사람이 고쳐 저장하고 서버 대조까지 ✅인 설정 (이 브라우저 'woong_golden', 최근 500곳) ----
   const GK = 'woong_golden';
@@ -4152,7 +4265,9 @@ const FILLER_SRC = String(async function () {
       '<textarea class="lx" rows="3" placeholder="직접 찾은 XPath (여러 줄이면 줄마다)" style="width:100%;box-sizing:border-box;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:6px;font:12px monospace"></textarea>' +
       '<input class="lm" placeholder="메모 (선택) 예: 기사마다 위치가 달라요" style="width:100%;box-sizing:border-box;margin-top:4px;background:#111827;color:#f9fafb;border:1px solid #4b5563;border-radius:6px;padding:5px">' +
       '<div style="margin-top:6px;display:flex;gap:6px"><button type="button" class="la" style="padding:4px 12px;border:0;border-radius:6px;background:#22c55e;color:#06210f;font-weight:700;cursor:pointer">담기</button><button type="button" class="lc" style="padding:4px 12px;border:0;border-radius:6px;background:#374151;color:#f9fafb;cursor:pointer">닫기</button><span class="ls" style="font-size:12px;opacity:.85;align-self:center"></span></div>';
-    P.querySelector('.msg').before(f);
+    // 누른 링크(맨 아래 줄) 바로 밑에 열고 그쪽으로 스크롤 — 예전엔 창 맨 위에 열려, 결과가 길면 안 보였음
+    const lb = P.querySelector('.logbar'); if (lb) lb.after(f); else P.querySelector('.msg').before(f);
+    try { f.scrollIntoView({ block: 'nearest' }); f.querySelector('.lx').focus({ preventScroll: true }); } catch (e) { }
     f.querySelector('.lc').onclick = () => f.remove();
     f.querySelector('.la').onclick = () => {
       const x = f.querySelector('.lx').value.trim(); if (!x) { f.querySelector('.ls').textContent = 'XPath를 넣어 주세요.'; return; }
@@ -4166,24 +4281,34 @@ const FILLER_SRC = String(async function () {
   // 일괄 점검 대기열에서 열린 매체면 '닫기' 대신 대기열 버튼(다음 매체·새로 분석 등)을 단다 (점검 결과 버튼·🤖 Claude 요청은 그대로)
   let QNAV = null;
   const endBtns = () => { if (QNAV) QNAV(); else btn('닫기', () => P.remove()); };
+  // 점검·채우기 결과 끝에 붙는 한 줄들: ① 설정 확인(경고만) ⑤ 구조 바뀜 — 문제가 있을 때만 보인다
+  function extraBox(d) {
+    const W = fitLint(current(), d.samples); if (W.length) P.querySelector('.msg').insertAdjacentHTML('beforeend', fitHTML(W));
+    { const fw = d.kind === 'patch' ? fpNote(CID, d.fp) : null; if (fw) P.querySelector('.msg').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;padding:5px 8px;border:1px solid #60a5fa;border-radius:6px;font-size:12px">🔄 <b>구조 바뀜</b> · 최근 점검 때와 사이트 ' + esc(fw.join('·')) + ' 칸 모양이 달라졌어요. 값이 이상하면 [🧭 새로 분석해서 전체 채우기]로 다시 찾으세요.</div>'); }
+  }
   async function apply(d) {
     done = []; warn = []; clearBtns();
     const last = d.lastArticleText ? '<div style="margin:2px 0 6px">📅 <b>사이트 최종 기사</b>: ' + esc(d.lastArticleText) + '</div>' : '';
     // 사이트 경고(alert: 자체 기사 없음·AI 작성·봇 차단 등)는 빨간 상자로 맨 위에, 나머지(⚠️ 추출정보 확인 등)는 그 아래
     const rows = (d.report || []).filter(r => r.key !== 'last');
+    // 신규(빈) 크롤러: '비어 있습니다' 문구 없이 채운 값만 (기존 크롤러는 그대로 자세히)
+    const fresh = d.kind === 'patch' && rows.some(r => /^시작 페이지가 비어 있습니다/.test(r.detail || '')) && rows.some(r => /^필수 항목이 비어 있습니다/.test(r.detail || ''));
+    const freshTxt = r => { if (!fresh || r.status !== 'fixed') return r.detail || ''; const t = String(r.detail || ''), ex = (t.match(/예: ([^)]*)\)/) || [])[1];
+      if (/^기본값/.test(t)) return '기본값';
+      const v = t.replace(/^(시작 페이지가 비어 있습니다|필수 항목이 비어 있습니다|비어 있던 항목 → 새로 찾음 \([^)]*\))\s*→\s*/, ''); return v + (ex && v !== t ? ' (예: ' + ex + ')' : ''); };
     const rep = rows.filter(r => r.status === 'alert').map(r => '<div style="margin:3px 0;padding:4px 6px;border-left:3px solid #ef4444;background:rgba(239,68,68,.15);color:#fca5a5"><b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('')
-      + rows.filter(r => r.status !== 'alert').map(r => '<div>' + ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·') + ' <b>' + esc(r.item) + '</b> ' + esc(r.detail || '') + '</div>').join('');
+      + rows.filter(r => r.status !== 'alert').map(r => '<div>' + (fresh && r.status === 'fixed' ? '🆕' : ({ ok: '✅', bad: '❌', unknown: '❔', fixed: '🔧', warn: '⚠️' }[r.status] || '·')) + ' <b>' + esc(r.item) + '</b> ' + esc(freshTxt(r)) + '</div>').join('');
     // 바꿀 값이 없어도 ❌ 항목(접속 실패 등)이 있으면 '문제없음'처럼 보이지 않게
     const badRows = rows.filter(r => r.status === 'bad'), noConn = badRows.some(r => /접속 실패|접속하지 못|얻지 못했|분석하지 못했/.test(r.detail || ''));
     const head = noConn ? '❌ 점검 결과: 사이트에 접속하지 못해 점검을 끝내지 못했습니다' : badRows.length ? '⚠️ 점검 결과: 자동으로 고칠 값은 없지만 ❌ 항목을 확인해 주세요' : '✅ 점검 결과: 바꿀 것이 없습니다';
     const aiLink = () => { const probs = aiNeed(d).concat(reqMissing(current(), d).map(x => '필수 추출정보 없음: ' + x), badRows.map(r => r.item + ': ' + String(r.detail || '').split('\n')[0].slice(0, 120))); if (!probs.length) return;
       const a = link('🤖 Claude 요청 복사', () => copyText(claudeBundle({ cid: CID, mid: midOf(document), media: mediaHost, url: mediaUrl, cur: current(), problems: [...new Set(probs)].slice(0, 12), arts: d.samples || [] }), () => { a.textContent = '✅ 복사됨 — Claude에 붙여 넣으세요'; })); };
     const pathBtn = () => { if (d.pathSuggest) btn('🧭 새로 분석해서 전체 채우기 (' + d.pathSuggest.label + ')', () => start('new'), true); };
-    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d), d) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
+    if (d.kind === 'patch' && !Object.keys(d.changes || {}).length) { say('<b>' + head + '</b>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d), d) + aiBox(aiNeed(d)) + (rep ? '<div style="margin-top:6px">' + rep + '</div>' : '')); extraBox(d); pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d); return; }
     const fl = mkFill(document, $); done = fl.done; warn = fl.warn;
     try { if (d.kind === 'patch') await fl.fillPatch(d); else await fl.fillFull(d); }
     catch (e) { warn.push('채우는 중 오류: ' + (e.message || e)); }
-    say('<b>' + (d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d), d) + aiBox(aiNeed(d)) +
+    say('<b>' + (fresh ? '🆕 신규 크롤러 — 비어 있던 칸을 새로 채웠어요' : d.kind === 'patch' ? '🔧 점검해서 고쳤어요' : '✅ 도우미 결과로 채웠어요') + '</b> <span style="opacity:.75">[붙여넣기 ' + VER + ']</span>' + last + reqBox(reqMissing(current(), d)) + cutBox(d) + optBox(optMissing(current(), d), d) + aiBox(aiNeed(d)) +
       '<div style="margin-top:6px">✔ ' + esc(done.join(', ') || '-') + '</div>' +
       (warn.length ? '<div style="margin-top:4px;color:#fcd34d">⚠ ' + warn.map(esc).join('<br>⚠ ') + '</div>' : '') +
       (rep ? '<div style="margin-top:8px;border-top:1px solid #4b5563;padding-top:6px">' + rep + '</div>' : '') +
@@ -4192,6 +4317,7 @@ const FILLER_SRC = String(async function () {
     keepBase(d.kind === 'patch' ? '점검' : '새 분석', d.cms);
     if (d.scorer && d.scorer.total) metric('sc', { cid: CID }, d.scorer.agree + '/' + d.scorer.total); // 채점기·규칙 일치율 (📈 효과 수치)
     pathBtn(); endBtns(); link('📋 매핑 미리보기', pvClick); aiLink(); errTagLinks(d);
+    extraBox(d);
     { const L = srvLint(current()); if (L.some(x => x.hard)) { P.querySelector('.msg').insertAdjacentHTML('beforeend', '<div style="margin-top:6px;padding:6px 8px;border:1px solid #ef4444;border-radius:6px"><b>⛔ 서버 문법 검사</b>' + lintHTML(L) + '</div>'); if (L.some(x => x.hard && x.fix && x.fix !== x.r.val)) btn('🔧 서버 문법 고친 값 넣기', () => { const n = lintApply(L.filter(x => x.hard)); alertLine(n + '칸을 고쳤어요.'); }); } }
   }
 
@@ -4362,7 +4488,7 @@ const FILLER_SRC = String(async function () {
     return 'ok';
   };
   const ST = { saved: ['💾', '저장함'], need: ['🚨', '필수값 없음'], fix: ['🔧', '고칠 값 있음'], bad: ['❌', '확인 필요'], conn: ['❌', '접속 실패'], warn: ['⚠️', '주의'], ok: ['✅', '이상 없음'], skip: ['❔', '점검 안 됨'], cut: ['⏭', '거름'], err: ['❌', '점검 못 함'] };
-  const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), pathSuggest: d.pathSuggest || null, report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
+  const slim = d => ({ src: 'woong-helper', v: 1, kind: 'patch', fp: d.fp || null, media: d.media, changes: d.changes || {}, memo: d.memo || '', lastArticleText: d.lastArticleText || '', samples: (d.samples || []).slice(0, 3), cms: (d.cms || []).slice(0, 5), pathSuggest: d.pathSuggest || null, report: (d.report || []).map(r => ({ item: r.item, status: r.status, detail: String(r.detail || '').slice(0, 400), key: r.key })) });
   const whyOf = it => whyMain(it) + ((it.opt || []).length && it.st !== 'err' ? ' · 권장값 없음: ' + it.opt.join(', ') : '') + (it.st === 'fix' && it.d ? (t => ' · 신뢰도 ' + t.s + (t.why.length ? ' (' + t.why.join(', ') + ')' : ''))(trustOf(it)) : '');
   const whyMain = it => it.saveErr ? '자동 저장 안 함: ' + it.saveErr : it.st === 'saved' ? '저장: ' + (it.savedDone || []).join(', ') : it.st === 'need' ? '없음: ' + (it.req || []).join(', ') + (it.d && fixNames(it.d).length ? ' (도우미가 고칠 값: ' + fixNames(it.d).join(', ') + ')' : '') : it.st === 'err' || it.st === 'cut' ? it.msg : it.st === 'fix' ? fixNames(it.d).join(', ') : (((it.d && it.d.report) || []).find(r => r.status === 'bad' || r.status === 'alert' || r.status === 'warn' || r.status === 'unknown') || {}).detail || '';
   // 다른 크롤러 설정 페이지를 숨은 창(같은 사이트)으로 열어 화면이 다 그려진 뒤 값을 읽는다
@@ -4437,6 +4563,7 @@ const FILLER_SRC = String(async function () {
     if (fs.some(f => f.name === 'content') && !fresh) { s -= 10; why.push('본문 바뀜'); }
     const unk = rp.filter(r => r.status === 'unknown' && /^f\d/.test(r.key || '')).length; if (unk) { s -= 15 * unk; why.push('원본으로 확인 못 한 항목 ' + unk + '개'); }
     const wn = rp.filter(r => r.status === 'warn').length; if (wn) { s -= 10 * wn; why.push('주의 ' + wn + '개'); }
+    if (rp.some(r => /\(추정 · 기사끼리/.test(r.detail || ''))) { s -= 100; why.push('추정 값(기사끼리 맞대어 만든 XPath) — 사람이 확인'); }
     const part = rp.filter(r => r.status === 'fixed' && (m => m && +m[2] < +m[1])(String(r.detail || '').match(/새로 찾음 \(기사 (\d+)건 중 (\d+)건/))).length; if (part) { s -= 10 * part; why.push('일부 기사에서만 나온 새 값 ' + part + '개'); }
     return { s: Math.max(0, s), why };
   };
@@ -5063,7 +5190,7 @@ const FILLER_SRC = String(async function () {
         const d = await hold(it.media, () => askHelper(w, c.mediaUrl, c.current));
         { const days = (PERIODS.find(x => x[0] === flt.old) || [])[1]; if (days && d.lastArticle && Date.now() - d.lastArticle > days * 86400000) { it.st = 'cut'; it.msg = '거름: 사이트 최종 기사 ' + (d.lastArticleText || '') + ' (' + flt.old + ' 넘게 새 기사 없음)'; it.cur = c.current; it.d = slim(d); doing.delete(i); it.ord = i; res.items.push(it); res.items.sort((a, b) => a.ord - b.ord); ls.set(BK, res); show(); return; } }
         it.cur = c.current; // 못 찾은 매체 묶음 내보내기(도우미 학습용)에 지금 설정을 같이 싣는다
-        it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
+        it.fpChg = fpNote(it.cid, d.fp); it.d = slim(d); it.st = stOf(d, c.current); it.req = reqMissing(c.current, d); it.opt = optMissing(c.current, d); it.ai = aiNeed(d); it.ajaxOn = !!c.current.ajaxArticle; it.fresh = !(c.current.fields || []).length && !(c.current.startUrls || []).filter(Boolean).length && !String(c.current.urlPattern || '').trim();
       } catch (e) {
         if (e.message === 'NOHELPER') { dead = true; doing.delete(i); return; }
         it.st = 'err'; it.msg = String(e.message || e).slice(0, 300);
@@ -5088,7 +5215,7 @@ const FILLER_SRC = String(async function () {
     say('<b>📚 일괄 점검 결과</b> <span style="opacity:.7">(' + kst(res.ts) + ', ' + items.length + '개)</span><div style="margin:4px 0 8px">' + esc(sum) + (res.filter ? ' <span style="opacity:.75">(거르기: ' + esc(res.filter) + ')</span>' : '') + '</div>' +
       '<div style="opacity:.8;margin-bottom:6px">💾 <b>자동으로 고치고 저장</b>: 체크한 매체 중 🔧 고칠 값이 있고 🤖·🚨·주의가 없고 신뢰도 70 이상인 매체만 설정 페이지 저장 검사를 거쳐 저장해요 (관리자 메모에 기록). 🔧 <b>하나씩 고치기</b>: 설정 페이지를 열어 📌로 채우고 직접 저장해요.</div>' +
       '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="text-align:left;border-bottom:1px solid #4b5563"><th style="padding:4px"><input type="checkbox" class="all"></th><th>크롤러</th><th>매체</th><th>결과</th><th>내용</th></tr></thead><tbody>' +
-      items.map(it => '<tr data-st="' + it.st + '" style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d && it.st !== 'saved' ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px;opacity:.9">' + esc(String(whyOf(it)).slice(0, 200)) + ((it.ai || []).length ? '<div style="color:#fcd34d">🤖 AI 재점검 권장: ' + esc(it.ai.join(' · ').slice(0, 200)) + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>');
+      items.map(it => '<tr data-st="' + it.st + '" style="border-bottom:1px solid #374151;vertical-align:top"><td style="padding:4px"><input type="checkbox" class="pick" value="' + esc(it.cid) + '"' + (it.st === 'fix' ? ' checked' : '') + (it.d && it.st !== 'saved' ? '' : ' disabled') + '></td><td style="padding:4px;white-space:nowrap"><a href="' + EDIT(esc(it.cid)) + '" style="color:#86efac">' + esc(it.cid) + '</a></td><td style="padding:4px;word-break:break-all">' + esc(it.media || '-') + '</td><td style="padding:4px;white-space:nowrap">' + ST[it.st][0] + ' ' + ST[it.st][1] + '</td><td style="padding:4px;opacity:.9">' + (it.fpChg ? '<span style="color:#93c5fd" title="최근 점검 때와 사이트 칸 모양이 달라졌어요. 값이 이상하면 새로 분석하세요.">🔄 구조 바뀜(' + esc(it.fpChg.join('·')) + ') </span>' : '') + esc(String(whyOf(it)).slice(0, 200)) + ((it.ai || []).length ? '<div style="color:#fcd34d">🤖 AI 재점검 권장: ' + esc(it.ai.join(' · ').slice(0, 200)) + '</div>' : '') + '</td></tr>').join('') + '</tbody></table>');
     const picks = () => [...P.querySelectorAll('.pick:checked')].map(x => x.value);
     const go = btn('🔧 체크한 매체 고치기', () => {
       const ids = picks(); if (!ids.length) return;
@@ -5209,7 +5336,7 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v127';
+const FILLER_VER = 'v130';
 const FILLER_BOOKMARKLET = 'javascript:(' + encodeURIComponent(FILLER_SRC.replace('__VER__', FILLER_VER)) + ')()';
 // 자동 최신 📌: 누를 때마다 GitHub의 최신 core.js에서 📌 코드만 꺼내 실행 → 한 번만 등록하면 다시 끌어다 놓을 필요 없음
 //   (GitHub에 못 닿으면 알림만 띄움 → 그럴 땐 예전 방식 📌를 쓴다)
@@ -5466,7 +5593,7 @@ async function checkCrawlerMain(job, progress) {
   } else starts = (C.startUrls || []).slice(0, 3);
   const artRows = (C.parsed || []).filter(p => p.type === 'article' && p.via === 'xpath');
   const gateRows = (C.parsed || []).filter(p => p.type === 'gate' && p.via === 'xpath');
-  let links = []; const startErr = [];
+  let links = [], fpList = ''; const startErr = [];
   let uaAlt = null, startXml = false, startText = '', startFull = '';
   for (const su of starts) {
     let r = await api(su);
@@ -5485,7 +5612,7 @@ async function checkCrawlerMain(job, progress) {
       const gp = await pool(g, 2, async u => { const rr = await api(u); return rr.ok && rr.status === 200 ? { doc: docOf(rr), base: rr.final || u } : null; });
       pages = pages.concat(gp.filter(Boolean));
     }
-    for (const pg of pages) for (const ar of artRows) links.push(...xp(pg.doc, ar.val).vals.map(v => abs(String(v).trim(), pg.base)).filter(Boolean));
+    for (const pg of pages) for (const ar of artRows) { links.push(...xp(pg.doc, ar.val).vals.map(v => abs(String(v).trim(), pg.base)).filter(Boolean)); if (!fpList && !startXml) fpList = fpChain(pg.doc, ar.val); }
   }
   links = [...new Set(links)];
   const startNow = String(C.spiderTypeID) === '2' ? C.urlPattern : (C.startUrls || []).join(' , ');
@@ -5539,6 +5666,11 @@ async function checkCrawlerMain(job, progress) {
   const samples = (await pool(artUrls, 3, async u => { const r = await api(u); return { url: u, raw: r.text, status: r.status, doc: parseHTML(r.text) }; })).filter(s => s && s.doc && s.status === 200);
   out.samples = samples.map(s => s.url).slice(0, 3); // Claude 요청 꾸러미용 확인 기사 주소
   out.cms = detectCMSAll([startText, ...samples.map(s => s.raw)]); // 📌 수정기록에 솔루션을 남겨 학습에 씀
+  { // ⑤ 구조 지문 (📌가 크롤러별로 기억해 다음 점검과 비교)
+    const xOf = c => ((C.fields || []).find(f => String(f.type) === c && f.via !== 'regex' && f.val) || {}).val, most = a => { const m = {}; a.filter(Boolean).forEach(k => { m[k] = (m[k] || 0) + 1; }); return Object.keys(m).sort((p, q) => m[q] - m[p])[0] || ''; };
+    const tx = xOf('1'), cx = xOf('5');
+    out.fp = { l: fpList, t: tx ? most(samples.map(s => fpChain(s.doc, tx))) : '', c: cx ? most(samples.map(s => fpChain(s.doc, cx))) : '' };
+  }
   const need = Math.max(1, Math.ceil(samples.length * 2 / 3));
   // AJAX(Article)를 쓰는 숨은 입력칸 사이트(랭크업 #__tmp_content__ → #article_text)는 옮겨 그린 화면을 흉내 내서 추출정보를 확인한다
   //   (원본 소스로는 본문이 안 나오고, 원본의 기자명 칸은 렌더링 후 <font> 안으로 옮겨져 크롤러에서 비기 때문)
@@ -5637,7 +5769,7 @@ async function checkCrawlerMain(job, progress) {
       if (!b.missing && vals[0] === b.rows[0].val) { if (r) r.detail += ' → 새 분석도 같은 값이라 바꾸지 않습니다 (사이트 일시 오류일 수 있음)'; continue; }
       (ch.fields = ch.fields || []).push({ code: newCode, name: FIELD_LABEL[newCode], vals });
       if (newCode !== b.code && b.rows.length) ch.fields.push({ code: b.code, name: FIELD_LABEL[b.code], vals: [] }); // 타입이 바뀌면(emails→cfemails) 옛 줄 삭제
-      if (r) { r.status = 'fixed'; r.detail += ` → ${vals[0]}`; }
+      if (r) { r.status = 'fixed'; r.detail += ` → ${vals[0]}` + (nf.sel.gen ? ' (추정 · 기사끼리 맞대어 만든 값)' : ''); }
       memoLines.push(`- ${FIELD_LABEL[newCode]}: ${b.missing ? '(비어 있음)' : shortX(oldTxt)} → ${shortX(vals.join(' | '))} (${b.missing ? '필수 항목 추가' : b.why})`);
       fixedNames.push(FIELD_LABEL[newCode] + (b.missing ? '(추가)' : ''));
       if (b.name === 'content' && R.ajax && !C.ajaxArticle) { ch.ajaxArticle = true; memoLines.push('- AJAX(Article) 체크 (본문이 자바스크립트로 그려짐)'); }
@@ -5674,7 +5806,7 @@ async function checkCrawlerMain(job, progress) {
         : genAuth ? `옛 공통 author XPath(meta 아무거나) → 기사 칸 기준 새 값 ${newOk}건 모두 정상` : `기사 ${samples.length}건 중 ${short}건에서 값이 안 나옴 → 새 값은 ${newOk}건 모두 정상`;
       (ch.fields = ch.fields || []).push({ code: pt.code, name: pt.label, vals: newX });
       const r = rep.find(x => x.item === pt.label && x.status === 'ok');
-      if (r) { r.status = 'fixed'; r.detail = `${why} → ${newX[0]}`; }
+      if (r) { r.status = 'fixed'; r.detail = `${why} → ${newX[0]}` + (nf.sel.gen ? ' (추정 · 기사끼리 맞대어 만든 값)' : ''); }
       memoLines.push(`- ${pt.label}: ${shortX(oldX.join(' | '))} → ${shortX(newX.join(' | '))} (${why})`);
       fixedNames.push(pt.label + (pt.name === 'content' ? '(본문 누락 보완)' : ''));
       recovered.add(pt.name);
@@ -5692,7 +5824,7 @@ async function checkCrawlerMain(job, progress) {
       if (ok < need) continue;
       const v0 = newCode === 14 ? '' : ((samples.map(s => xp(vdoc(s), nf.sel.xpath).vals.find(Boolean)).find(Boolean)) || '');
       (ch.fields = ch.fields || []).push({ code: newCode, name: FIELD_LABEL[newCode], vals: [nf.sel.xpath] });
-      add(FIELD_LABEL[newCode], 'fixed', '', `비어 있던 항목 → 새로 찾음 (기사 ${samples.length}건 중 ${ok}건${v0 ? ', 예: ' + String(v0).slice(0, 40) : ''}) → ${nf.sel.xpath}`, 'f' + newCode);
+      add(FIELD_LABEL[newCode], 'fixed', '', `비어 있던 항목 → 새로 찾음 (기사 ${samples.length}건 중 ${ok}건${v0 ? ', 예: ' + String(v0).slice(0, 40) : ''}) → ${nf.sel.xpath}` + (nf.sel.gen ? ' (추정 · 기사끼리 맞대어 만든 값)' : ''), 'f' + newCode);
       memoLines.push(`- ${FIELD_LABEL[newCode]}: (비어 있음) → ${shortX(nf.sel.xpath)} (추출정보 추가, 기사 ${samples.length}건 중 ${ok}건에서 확인)`);
       fixedNames.push(FIELD_LABEL[newCode] + '(추가)');
       if (om.name === 'author' && !C.allowNoTitleAuthor) ch.allowNoTitleAuthor = true;
