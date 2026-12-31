@@ -1,4 +1,4 @@
-/* rules-version: 148 */
+/* rules-version: 149 */
 /* 크롤러 설정 도우미 - 분석 엔진 (AI 없이 규칙 기반) */
 'use strict';
 const DAY = 86400000;
@@ -1293,6 +1293,9 @@ function fbPath(el, attrOf) {
 const fbOwnText = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(' ').replace(/\s+/g, ' ').trim();
 const FB_CHROME_SEL = 'nav,footer,select,option,[id*="gnb"],[class*="gnb"],[id*="menu"],[class*="menu"],[id*="footer"],[class*="footer"],[id*="weather"],[class*="weather"]'; // 날씨 위젯(예: 커리어뉴스 weather_ico의 "서울")도 사이트 공통 영역
 const fbInChrome = el => {
+  // 글자 노드(text())·속성(@href)이 들어와도 그 요소로 바꿔 본다 (예: 목화뉴스 기자명 후보 …/text() → 'el.closest is not a function'으로 분석이 멈췄음)
+  if (el && el.nodeType !== 1) el = el.nodeType === 2 ? el.ownerElement : el.parentElement;
+  if (!el || typeof el.closest !== 'function') return false;
   // body나 페이지 전체를 감싼 상자의 class에 menu가 들어간 사이트(예: 아임웹 body.fixed-menu-on)가 있어,
   // 그런 큰 감싸개는 메뉴/푸터로 보지 않는다 (문서 요소의 40% 이상을 감싸면 감싸개)
   const all = (el.ownerDocument.body || el.ownerDocument.documentElement).getElementsByTagName('*').length || 1;
