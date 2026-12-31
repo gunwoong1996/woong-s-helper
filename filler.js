@@ -1,4 +1,4 @@
-/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 147 */
+/* 크롤러 도우미 📌 코드만 따로 (core.js에서 자동으로 잘라 만든 파일 · 직접 고치지 말 것) · rules-version: 148 */
 const FILLER_SRC = String(async function () {
   const $ = window.jQuery;
   // 크롤러 설정 페이지면 채우기·점검, 그 밖의 미디어패스 관리자 화면(크롤링 미디어 목록 등)이면 여러 크롤러 일괄 점검
@@ -846,7 +846,8 @@ const FILLER_SRC = String(async function () {
         `<table>${row('title', v.title, has('title'))}${row('author', v.author, has('author'))}${row('inserted', v.inserted, has('inserted'))}${row('category', v.category, has('category'))}${row('email', v.email, has('email'))}` +
         `<tr${has('content') || has('본문') ? ' class="hot"' : ''}><th>content</th><td>${v.len ? `<b>${v.len}자</b><div class="ct">${esc(v.head)}</div>${v.tail ? `<div class="ct tail">… ${esc(v.tail)}</div>` : ''}` : '<span class="none">없음</span>'}</td></tr></table></div>`; };
     // 활성 버튼: 이미 활성이면 표시만, 아니면 두 번 눌러 저장 (미리보기·서버 확인 뒤 설정 페이지를 다시 열 필요 없이)
-    const actBtn = it => it.activated || (it.cur && it.cur.active === true) ? '<span class="tag okb">✅ 활성</span>' : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}" style="min-width:10.5em;white-space:nowrap">✅ 활성으로 저장</button>`;
+    // 원래 활성인 크롤러는 같은 자리에 [✓ 확인 완료] — 누르면 활성 저장과 똑같이 '처리 끝'으로 숨긴다 (크롤러는 바꾸지 않음)
+    const actBtn = it => it.activated ? '<span class="tag okb">✅ 활성</span>' : (it.cur && it.cur.active === true) ? `<button class="cp act done1" data-act="done" data-cid="${esc(it.cid)}" style="min-width:10.5em;white-space:nowrap" title="이미 활성인 크롤러 — 매핑 확인이 끝났으면 눌러 숨겨요">✓ 확인 완료 (활성)</button>` : `<button class="cp act" data-act="active" data-cid="${esc(it.cid)}" style="min-width:10.5em;white-space:nowrap">✅ 활성으로 저장</button>`;
     // 👍 정답 사례로: 미리보기에서 바로 (크롤러 설정을 다시 열 필요 없이). 한 번 누르면 저장 — 크롤러는 바꾸지 않고 이 브라우저의 정답 목록에만 담는다
     const goodBtn = it => !(it.cur && (it.cur.fields || []).length) || (it.pv && it.pv.status === 'err') ? '' : (it.golden || ls.get(GK, []).some(g => String(g.cid) === String(it.cid) && /사람/.test(g.why || ''))) ? '<span class="tag okb">👍 정답 사례</span>' : `<button class="cp good" data-act="good" data-cid="${esc(it.cid)}" style="white-space:nowrap">👍 정답 사례로</button>`;
     const card = it => { const d = it.pv, st = PVST[d.status] || PVST.err, sv = it.srv, srvBad = sv && sv.st !== 'ok', open = (d.status !== 'ok' && d.status !== 'skip') || srvBad;
@@ -904,7 +905,7 @@ const FILLER_SRC = String(async function () {
       `${inTab ? '' : '<span class="win"><button data-act="tab">새 탭으로 보기</button><button data-act="min">작게</button><button data-act="close">닫기 ✕</button></span>'}</header>` +
       `<div class="paste"><textarea placeholder="서버에서 돌린 결과(spdown …; scrapy crawl sp번호) 또는 '뉴스 > 데이터' 화면(전체 선택 → 복사)을 통째로 붙여 넣으세요. 여러 매체를 이어 붙여도 돼요."></textarea><div style="display:flex;gap:6px;margin-top:6px;align-items:center"><button class="pri" data-act="srvgo">대조하기</button><span class="pmsg" style="color:#4b5563;font-size:13px"></span></div></div><main>` +
       `<p class="note">${esc(kst(res.ts))} ${res.single ? (res.unsaved ? '아직 저장하지 않은 지금 화면 설정' : '지금 설정') : '일괄 점검에서 자동 저장한 매체를 저장된 설정'} 그대로 최신 기사 3건에 돌린 결과예요. 브라우저(이 PC) 기준이라 서버와 다를 수 있는 매체(AJAX·tbody·접속 실패 등)는 '🖥️ 서버 확인 필요'로 표시해요. 그런 매체와 ⚠️·❌만 서버 명령어로 확인하고, 결과를 [서버 결과 붙여 넣기]에 넣으면 기사별로 자동 대조해요.</p>` +
-      (list.some(it => it.activated) ? `<p class="note">✅ 활성으로 저장한 ${list.filter(it => it.activated).length}곳은 처리가 끝나 숨겼어요.</p>` : '') +
+      (list.some(it => it.activated) ? `<p class="note">✅ 활성으로 저장했거나 확인 완료한 ${list.filter(it => it.activated).length}곳은 처리가 끝나 숨겼어요.</p>` : '') +
       list.filter(it => !it.activated).map(card).join('') + `</main></body></html>`; // 미리보기에서 활성으로 저장한 매체는 다 끝난 것이라 숨긴다 (이미 활성이던 크롤러는 '✅ 활성' 표시로 남김)
   }
   // 미리보기 창: 이 페이지 안의 큰 창(📌 창은 그대로 보임, [작게]로 접기) + [새 탭으로 보기]를 누르면 새 탭도 진행 중에 같이 바뀐다
@@ -947,6 +948,12 @@ const FILLER_SRC = String(async function () {
       const cur = pvCur, it = cur && cur.res.items.find(x => String(x.cid) === b.dataset.cid); if (!it) return;
       const ok = goldenAdd({ cid: it.cid, media: it.media, url: it.url, mid: it.mid, cms: (it.d && it.d.cms) || [], cur: it.cur }, '사람이 표시 (매핑 미리보기' + (cur.res.unsaved ? ' · 저장 전 값' : '') + ')');
       if (ok) { it.golden = Date.now(); ls.set(cur.res.single ? PVK : BK, cur.res); b.outerHTML = '<span class="tag okb">👍 정답 사례로 담음</span>'; try { learnRefresh(); } catch (e) { } } else b.textContent = '⚠️ 설정 값이 없어 못 담아요';
+    }; });
+    d.querySelectorAll('button[data-act="done"]').forEach(b => { b.onclick = ev => { ev.preventDefault(); ev.stopPropagation();
+      const cur = pvCur, it = cur && cur.res.items.find(x => String(x.cid) === b.dataset.cid); if (!it) return;
+      it.activated = Date.now(); it.checkedOnly = true; ls.set(cur.res.single ? PVK : BK, cur.res);
+      const card0 = b.closest('details'); b.outerHTML = '<span class="tag okb">✓ 확인 완료 · 곧 숨겨요</span>';
+      if (card0) setTimeout(() => { card0.style.transition = 'opacity .4s'; card0.style.opacity = '0'; setTimeout(() => card0.remove(), 450); }, 1200);
     }; });
     // ✅ 활성으로 저장 (두 번 눌러 확인 — 저장이라서)
     d.querySelectorAll('button[data-act="active"]').forEach(b => { b.onclick = async ev => { ev.preventDefault(); ev.stopPropagation(); if (b.disabled) return;
@@ -1545,5 +1552,5 @@ const FILLER_SRC = String(async function () {
   queueBtn();
 });
 // 즐겨찾기 안에 코드가 통째로 들어가므로, 어떤 버전의 즐겨찾기인지 이름과 작은 창에 표시 (규칙 버전과 같이 올릴 것)
-const FILLER_VER = 'v132';
+const FILLER_VER = 'v133';
 const FILLER_BOOKMARKLET = 0;
